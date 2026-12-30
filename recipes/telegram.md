@@ -35,6 +35,13 @@ With a model, you just write to it:
 | `/pin TEXT`, `/save TEXT`, `/delete 12` | as on the command line |
 | `/new` | forgets the conversation, but not the notes |
 
+Tell the model who it is, and set your time zone, in `~/.config/inbox.env`:
+
+```sh
+MODEL_ABOUT="Your name is Ada. You run on a small server at home."
+TZ=Europe/Paris
+```
+
 In a conversation a small model makes things up. `/ask` does that less, because it sees nothing but your notes, and it isn't called at all when none match.
 
 Without a model, a question mark means a question, and everything else is saved as a note.

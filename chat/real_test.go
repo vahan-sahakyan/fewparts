@@ -19,10 +19,14 @@ func TestRealModel(t *testing.T) {
 	}
 	c := &Chat{Core: core.Core{
 		Memory: &coretest.FakeMemory{},
+		About:  os.Getenv("MODEL_ABOUT"),
 		Model:  llm.Client{URL: url, Name: os.Getenv("MODEL_NAME"), Key: os.Getenv("MODEL_KEY"), Timeout: 2 * time.Minute},
 	}}
 	for _, text := range []string{
 		"hey",
+		"how's it going?",
+		"which model are you?",
+		"what is the official name of the model that you are using right now?",
 		"can i chat with you?",
 		"My name is Ani and I have a cat called Miso.",
 		"What is my cat called?",

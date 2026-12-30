@@ -59,6 +59,8 @@ func (c *Chat) Reply(ctx context.Context, m Message) (string, error) {
 		return c.help(), nil
 	case "/chat":
 		return c.chat(ctx, text)
+	case "/remind":
+		return "I can't set reminders or alarms. I can save it as a note: start with \"remember\".", nil
 	case "/new":
 		c.said = nil
 		return "Forgotten. Your notes are still here.", nil
@@ -110,6 +112,9 @@ func (c *Chat) help() string {
 // remember is how people ask to save something, in English, Armenian and Russian.
 var remember = regexp.MustCompile(`(?is)^(?:please\s+)?(?:remember|հիշիր|запомни)(?:\s*[,:]\s*|\s+)(?:(?:that|to|որ|что)\s+)?(\S.*)$`)
 
+// reminder is what a small model would promise and never do, so it does not get to answer.
+var reminder = regexp.MustCompile(`(?i)^(?:(?:please|can you|could you|will you)\s+)*(?:remind me|wake me|set (?:me )?(?:a|an|the)?\s*(?:reminder|alarm|timer))\b`)
+
 // parse decides what a message is. With a model, everything without a command is a conversation,
 // except what starts with "remember". Without one, a question mark makes it a question, and
 // everything else is a note. The Armenian mark sits inside a word, not at the end.
@@ -123,6 +128,8 @@ func parse(text string, model bool) (command, rest string) {
 		first, size := utf8.DecodeRuneInString(note[1])
 		return "/save", string(unicode.ToUpper(first)) + note[1][size:]
 	case strings.HasPrefix(text, "/"):
+	case model && reminder.MatchString(text):
+		return "/remind", text
 	case model:
 		return "/chat", text
 	case question:

@@ -35,6 +35,8 @@ settings, from the environment:
   INBOX_TOKEN    required by serve
   MODEL_URL      for example http://127.0.0.1:8081/v1; empty means no model
   MODEL_NAME, MODEL_KEY, MODEL_TIMEOUT (90s)
+  MODEL_ABOUT    who the model is in a chat, for example: Your name is Ada. You run on a small server at home.
+  TZ             your time zone, for example Europe/Paris, if the server runs on another
   TELEGRAM_TOKEN, TELEGRAM_OWNER   written by "inbox telegram"
 `
 
@@ -78,7 +80,7 @@ func run(ctx context.Context, args []string) error {
 		return err
 	}
 	defer db.Close()
-	c := core.Core{Memory: db}
+	c := core.Core{Memory: db, About: os.Getenv("MODEL_ABOUT")}
 	if url := os.Getenv("MODEL_URL"); url != "" {
 		c.Model = llm.Client{URL: url, Name: os.Getenv("MODEL_NAME"), Key: os.Getenv("MODEL_KEY"), Timeout: timeout}
 	}

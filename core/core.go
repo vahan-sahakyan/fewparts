@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -57,7 +58,8 @@ type Model interface {
 
 type Core struct {
 	Memory Memory
-	Model  Model // nil means no model: Save and Find still work
+	Model  Model  // nil means no model: Save and Find still work
+	About  string // what the model should know about itself in a Chat; may be empty
 }
 
 func (c Core) Save(ctx context.Context, text string, pinned bool) (int64, error) {
@@ -122,10 +124,12 @@ func (c Core) Ask(ctx context.Context, question string) (Answer, error) {
 	return Answer{Text: text, Notes: notes, ModelErr: err}, nil
 }
 
-const chatSystem = `You are a friendly assistant in a private chat with one person. Reply in a few short sentences.
+const chatSystem = `You are a friendly assistant in a private chat. Answer what the person just said, in a few short sentences.
 Some messages come with notes that the person saved earlier. Use them only if they fit the message.
-You cannot look anything up, set reminders or do things. To save a note, the person starts a message with "remember".
-If you do not know something, say so. Today is `
+If you do not know something, say that you do not know.`
+
+// A small model repeats whatever is in its instructions, so it gets the date only when a message is about time.
+var aboutTime = regexp.MustCompile(`(?i)\b(date|day|today|tonight|tomorrow|yesterday|week|weekend|month|year|time|clock|now)\b`)
 
 // Chat answers a message in a conversation, and adds the notes that match it.
 // said is what was said before: the person, then the model, and so on. It ends with the model.
@@ -145,10 +149,13 @@ func (c Core) Chat(ctx context.Context, said []string, text string) (Answer, err
 	if all := merge(notes, pinned); len(all) > 0 {
 		message = "My notes:\n" + lines(all, maxChatNotes) + "\nMy message: " + message
 	}
+	if aboutTime.MatchString(text) {
+		message += "\n(It is " + time.Now().Format("Monday, 2 January 2006, 15:04") + ".)"
+	}
 	// What was said before goes first and stays the same, so a server that remembers
 	// the last prompt has to read only what is new.
 	said = append(said[:len(said):len(said)], message)
-	reply, err := c.Model.Complete(ctx, chatSystem+time.Now().Format("Monday, 2 January 2006."), said...)
+	reply, err := c.Model.Complete(ctx, strings.TrimSpace(chatSystem+"\n"+c.About), said...)
 	return Answer{Text: reply, Notes: notes, ModelErr: err}, nil
 }
 

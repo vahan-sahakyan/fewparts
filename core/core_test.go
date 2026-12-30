@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/vahan-sahakyan/fewparts/core"
@@ -14,14 +15,16 @@ import (
 func TestFakeMemory(t *testing.T) { coretest.Memory(t, &coretest.FakeMemory{}) }
 
 type fakeModel struct {
-	calls int
-	user  string // the last message
-	said  []string
-	err   error
+	calls  int
+	user   string // the last message
+	said   []string
+	system string
+	err    error
 }
 
-func (f *fakeModel) Complete(_ context.Context, _ string, said ...string) (string, error) {
+func (f *fakeModel) Complete(_ context.Context, system string, said ...string) (string, error) {
 	f.calls++
+	f.system = system
 	f.user, f.said = said[len(said)-1], said
 	if f.err != nil {
 		return "", f.err
@@ -108,6 +111,13 @@ func TestChat(t *testing.T) {
 	}
 	if before[:3][2] != "" {
 		t.Error("what was said before was changed")
+	}
+
+	// The date comes only with a message about time, and About goes into the instructions.
+	c.About = "Your name is Ada."
+	c.Chat(t.Context(), nil, "What day is it?")
+	if !strings.Contains(model.user, time.Now().Format("2006")) || !strings.HasSuffix(model.system, "Your name is Ada.") {
+		t.Errorf("the model saw %q and %q", model.system, model.user)
 	}
 
 	got, err = c.Chat(t.Context(), nil, "Where is my key?")

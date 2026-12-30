@@ -1,0 +1,18 @@
+# Recipes
+
+Each one says when to use it, when not to, what it costs, and what would make you switch.
+
+| You need | Start with | Status |
+|---|---|---|
+| [One small service](one-service.md) | Go, SQLite, systemd | **Measured** |
+| [A small local model](local-model.md) | llama.cpp and a 1.2B model | **Measured**, answers on 3 questions only |
+| [Several machines writing at once](postgres.md) | PostgreSQL | **Tested**, not under load |
+| [Background jobs](jobs.md) | A table in the same database | **Measured** |
+| [Something kept the way you described it](desired-state.md) | A loop, then maybe Kubernetes | Loop **tested**, Kubernetes part is advice |
+| [A public address with HTTPS](https.md) | Caddy | **Tested** on localhost, not with a public domain |
+
+**Measured** means that it ran and the numbers are from that run. **Tested** means that it ran and passed, with no useful numbers.
+**Advice** means that nobody ran it for this repository.
+
+Unless a recipe says otherwise, it ran on a cloud Linux machine with 4 cores of an Intel Xeon at 2.3 GHz, on December 30, 2026.
+Memory carries over to other machines well. Speed does not.

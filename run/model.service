@@ -1,0 +1,16 @@
+# Optional: a small local model. See recipes/local-model.md before you copy this one.
+[Unit]
+Description=Local model
+
+[Service]
+ExecStart=%h/llama/llama-server -m %h/llama/model.gguf --host 127.0.0.1 --port 8081 \
+  -c 2048 -np 1 -n 200 --temp 0.1 --cache-ram 0 --sleep-idle-seconds 300
+Restart=on-failure
+RestartSec=5
+MemoryMax=1300M
+MemorySwapMax=0
+OOMScoreAdjust=500
+Nice=10
+
+[Install]
+WantedBy=default.target

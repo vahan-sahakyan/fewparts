@@ -1,0 +1,16 @@
+[Unit]
+Description=Inbox
+
+[Service]
+Type=notify
+ExecStart=%h/bin/inbox serve
+EnvironmentFile=%h/.config/inbox.env
+Restart=on-failure
+# Slow enough that systemd never gives up (its limit is 5 starts in 10 seconds).
+RestartSec=3
+MemoryMax=64M
+Environment=GOMEMLIMIT=48MiB
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

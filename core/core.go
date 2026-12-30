@@ -1,0 +1,146 @@
+// Package core holds the rules of the program.
+// It does not know about SQLite, HTTP or any particular model.
+package core
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+	"unicode"
+)
+
+// MaxText is the longest note, in characters, that Save accepts.
+const MaxText = 2000
+
+var (
+	ErrEmpty    = errors.New("the text is empty")
+	ErrTooLong  = fmt.Errorf("the text is longer than %d characters", MaxText)
+	ErrNotFound = errors.New("no such note")
+	ErrNoModel  = errors.New("no model is set up")
+)
+
+type Note struct {
+	ID     int64     `json:"id"`
+	Text   string    `json:"text"`
+	Pinned bool      `json:"pinned"`
+	At     time.Time `json:"at"`
+}
+
+// Memory is where notes live. Every implementation must pass coretest.Memory.
+type Memory interface {
+	Save(ctx context.Context, n Note) (int64, error)
+	Search(ctx context.Context, question string, limit int) ([]Note, error)
+	Pinned(ctx context.Context) ([]Note, error)
+	Delete(ctx context.Context, id int64) error // ErrNotFound if it is not there
+}
+
+// Model turns a prompt into text. Every implementation must pass coretest.Model.
+type Model interface {
+	Complete(ctx context.Context, system, user string) (string, error)
+}
+
+type Core struct {
+	Memory Memory
+	Model  Model // nil means no model: Save and Find still work
+}
+
+func (c Core) Save(ctx context.Context, text string, pinned bool) (int64, error) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return 0, ErrEmpty
+	}
+	if len([]rune(text)) > MaxText {
+		return 0, ErrTooLong
+	}
+	return c.Memory.Save(ctx, Note{Text: text, Pinned: pinned, At: time.Now()})
+}
+
+func (c Core) Find(ctx context.Context, question string) ([]Note, error) {
+	return c.Memory.Search(ctx, question, 20)
+}
+
+func (c Core) Delete(ctx context.Context, id int64) error {
+	return c.Memory.Delete(ctx, id)
+}
+
+// Answer always carries the notes it is based on.
+// If the model failed, Text is empty, ModelErr says why, and Notes is still filled.
+type Answer struct {
+	Text     string
+	Notes    []Note
+	ModelErr error
+}
+
+const NothingSaved = "Nothing saved about that."
+
+const system = `Answer the question using only the notes below it.
+Keep it short and put the number of the note you used in brackets, like [3].
+If the notes do not answer the question, reply exactly: ` + NothingSaved
+
+// Ask answers from the notes. With no matching note it does not call the model,
+// so the model gets no chance to make something up.
+func (c Core) Ask(ctx context.Context, question string) (Answer, error) {
+	notes, err := c.Memory.Search(ctx, question, 5)
+	if err != nil {
+		return Answer{}, err
+	}
+	if len(notes) == 0 {
+		return Answer{Text: NothingSaved}, nil
+	}
+	pinned, err := c.Memory.Pinned(ctx)
+	if err != nil {
+		return Answer{}, err
+	}
+	notes = merge(notes, pinned)
+	if c.Model == nil {
+		return Answer{Notes: notes, ModelErr: ErrNoModel}, nil
+	}
+
+	var b strings.Builder
+	b.WriteString("Question: " + question + "\n\nNotes:\n")
+	for _, n := range notes {
+		fmt.Fprintf(&b, "[%d] %s  %s\n", n.ID, n.At.Format(time.DateOnly), n.Text)
+	}
+	text, err := c.Model.Complete(ctx, system, b.String())
+	return Answer{Text: text, Notes: notes, ModelErr: err}, nil
+}
+
+func merge(notes, more []Note) []Note {
+	seen := map[int64]bool{}
+	for _, n := range notes {
+		seen[n.ID] = true
+	}
+	for _, n := range more {
+		if !seen[n.ID] {
+			notes = append(notes, n)
+		}
+	}
+	return notes
+}
+
+// Words splits a question into the words worth searching for.
+func Words(question string) []string {
+	split := func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }
+	var words []string
+	for _, w := range strings.FieldsFunc(strings.ToLower(question), split) {
+		if !small[w] {
+			words = append(words, w)
+		}
+	}
+	return words
+}
+
+// Words that appear in most English sentences. Without this list,
+// "what is my ..." would match nearly every note.
+var small = map[string]bool{}
+
+func init() {
+	for _, w := range strings.Fields(`a an the and or not of to in on at by for from with about
+		i me my you your he she it its we our they their this that these those
+		is am are was were be been do does did have has had can could will would should
+		what when where which who whom whose why how s t m re ve ll d`) {
+		small[w] = true
+	}
+}

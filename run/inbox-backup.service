@@ -1,0 +1,7 @@
+[Unit]
+Description=Back up the inbox
+
+[Service]
+Type=oneshot
+ExecStart=%h/bin/inbox backup %h/backups/inbox
+EnvironmentFile=%h/.config/inbox.env

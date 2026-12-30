@@ -42,6 +42,7 @@ settings, from the environment:
   EMBED_NAME, EMBED_QUESTION, EMBED_TEXT   its name, and what it wants in front of a question and of a text
   EMBED_LEAST     how near a meaning has to be, from 0 to 1 (0.5)
   TOOL_CALLS      on: the model chooses the tools. off, the default: the program does, and the model fills in the rest
+  KEEP_SAID       on: keep what you say in a conversation, so that a later one can find it. off, the default
   TZ              your time zone, for example Europe/Paris, if the server runs on another
   TELEGRAM_TOKEN, TELEGRAM_OWNER   written by "fewparts telegram"
 `
@@ -105,11 +106,12 @@ func run(ctx context.Context, args []string) error {
 			Room:   room,
 			About:  os.Getenv("MODEL_ABOUT"),
 			Pick:   pick,
+			Keep:   os.Getenv("KEEP_SAID") == "on",
 			Calls:  os.Getenv("TOOL_CALLS") == "on",
 			Tools: []core.Tool{
 				tools.Remember{Memory: db},
 				tools.Pin{Memory: db},
-				tools.Find{Memory: db, Kinds: []string{core.Note, core.Pinned}},
+				tools.Find{Memory: db, Kinds: []string{core.Note, core.Pinned, core.Said}},
 				tools.Forget{Memory: db},
 			},
 		}

@@ -27,6 +27,7 @@ type turn struct {
 	answer   string    // what the person got back
 	messages []Message // exactly what the model saw and wrote
 	items    []int64   // from memory, that the messages have in full
+	own      int64     // the item that said became, see Agent.Keep
 }
 
 func (t *talk) begin(said, sent string, along []Item) {
@@ -44,7 +45,7 @@ func (t *talk) fresh(items []Item) []Item {
 	for _, i := range items {
 		has := slices.Contains(t.saved, i.ID)
 		for _, turn := range t.turns {
-			has = has || slices.Contains(turn.items, i.ID)
+			has = has || turn.own == i.ID || slices.Contains(turn.items, i.ID)
 		}
 		if !has {
 			fresh = append(fresh, i)
@@ -55,7 +56,7 @@ func (t *talk) fresh(items []Item) []Item {
 
 // forget drops what the conversation knows about an item, because the person wants it gone.
 func (t *talk) forget(id int64) {
-	t.turns = slices.DeleteFunc(t.turns, func(turn turn) bool { return slices.Contains(turn.items, id) })
+	t.turns = slices.DeleteFunc(t.turns, func(turn turn) bool { return turn.own == id || slices.Contains(turn.items, id) })
 	if slices.Contains(t.saved, id) {
 		t.before, t.saved = "", nil
 	}
@@ -164,7 +165,11 @@ func (a *Agent) compose(text string, recalled []Item, tool Tool) (string, []Item
 // lines writes as many items as fit, and says how many those are.
 func lines(items []Item, room int) (text string, n int) {
 	for n = 0; n < len(items); n++ {
-		line := items[n].At.Format(time.DateOnly) + "  " + items[n].Text
+		line := items[n].At.Format(time.DateOnly) + "  "
+		if items[n].Kind == Said {
+			line += "I said: "
+		}
+		line += items[n].Text
 		if n > 0 && len(line) > room {
 			break
 		}

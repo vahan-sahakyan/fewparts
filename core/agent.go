@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -30,6 +31,10 @@ type Agent struct {
 	// Calls lets the model choose tools by itself, with tool calls. A model has to be good enough for it.
 	// Without it, the program chooses the tool and the model only fills in what the tool needs to know.
 	Calls bool
+
+	// Keep puts what the person says into memory, so that a later conversation can find it.
+	// Questions are not kept: they would be found in place of the answers.
+	Keep bool
 
 	// Pick chooses a tool for a message that names none, if Calls is off. It may be nil.
 	Pick Picker
@@ -206,8 +211,9 @@ func (a *Agent) converse(ctx context.Context, in Input, tool Tool) (_ string, er
 			a.talk.add(m)
 		}
 		if len(m.Calls) == 0 {
-			if !strings.ContainsAny(in.Text, "?՞") { // below a question they show where the answer is from
+			if !isQuestion(in.Text) { // below a question they show where the answer is from
 				recalled = nil
+				a.keep(ctx, in)
 			}
 			return a.talk.end(m.Text) + under(recalled), nil
 		}
@@ -246,6 +252,25 @@ func (a *Agent) converse(ctx context.Context, in Input, tool Tool) (_ string, er
 	}
 	return a.talk.end("I stopped after " + strconv.Itoa(maxSteps) + " steps without an answer. Try to ask in another way."), nil
 }
+
+// keep saves what the person said, if there is something in it.
+func (a *Agent) keep(ctx context.Context, in Input) {
+	if !a.Keep || len(Words(in.Text)) < 3 || utf8.RuneCountInString(in.Text) > MaxText {
+		return
+	}
+	i := Item{Kind: Said, Text: in.Text, At: in.At}
+	if in.Key != "" {
+		i.Key = "said:" + in.Key
+	}
+	id, err := a.Memory.Save(ctx, i)
+	if err != nil {
+		log.Print("not kept: ", err) // no reason to lose the answer
+		return
+	}
+	a.talk.turns[len(a.talk.turns)-1].own = id
+}
+
+func isQuestion(text string) bool { return strings.ContainsAny(text, "?՞") }
 
 // find looks up the tool of a call that the model made, and uses it.
 func (a *Agent) find(ctx context.Context, call Call) (Outcome, error, error) {
@@ -315,7 +340,7 @@ func After(text string, starts []string) (rest string, ok bool) {
 		}
 		return false
 	}
-	asked := strings.ContainsAny(text, "?՞")
+	asked := isQuestion(text)
 	for cut(polite) {
 		asked = false
 	}
@@ -327,7 +352,7 @@ func After(text string, starts []string) (rest string, ok bool) {
 
 // recall finds what may help with a message.
 func (a *Agent) recall(ctx context.Context, text string) ([]Item, error) {
-	found, err := a.Memory.Search(ctx, text, maxRecall, Note)
+	found, err := a.Memory.Search(ctx, text, maxRecall, Note, Said)
 	if err != nil {
 		return nil, err
 	}
@@ -371,7 +396,11 @@ func list(items []Item) string {
 }
 
 func (i Item) String() string {
-	return fmt.Sprintf("[%d] %s  %s", i.ID, i.At.Format(time.DateOnly), i.Text)
+	text := i.Text
+	if i.Kind == Said {
+		text = "You said: " + text
+	}
+	return fmt.Sprintf("[%d] %s  %s", i.ID, i.At.Format(time.DateOnly), text)
 }
 
 func sentence(text string) string {

@@ -332,6 +332,35 @@ func TestRecallsOnce(t *testing.T) {
 	times(0, "the fern is red")
 }
 
+// What was said in one conversation is there in the next one.
+func TestKeepsWhatWasSaid(t *testing.T) {
+	memory := &coretest.FakeMemory{}
+	var last string
+	first := 0
+	newAgent := func() *Agent {
+		return &Agent{Memory: memory, Keep: true, Model: coretest.FakeModel(func(p Prompt) (Message, error) {
+			last, first = p.Messages[len(p.Messages)-1].Text, len(p.Messages)
+			return text("I see."), nil
+		})}
+	}
+	a := newAgent()
+	for _, s := range []string{"I have a cat called Miso", "Which cat food is best?", "Nice", "My cat is old and sleeps a lot"} {
+		say(t, a, s)
+	}
+	say(t, a, "I have a cat called Miso") // delivered again
+	if kept, _ := memory.List(t.Context(), Said); len(kept) != 2 {
+		t.Fatalf("kept %v, want 2: no questions, nothing short, nothing twice", kept)
+	}
+	if say(t, a, "What is my cat called?"); last != "What is my cat called?" {
+		t.Errorf("the conversation already has it, and still the model saw %q", last)
+	}
+	a = newAgent() // a restart
+	got := say(t, a, "What is my cat called?")
+	if first != 1 || !strings.Contains(last, "I said: I have a cat called Miso") || !strings.Contains(got, "[1] ") || !strings.Contains(got, "You said: I have a cat") {
+		t.Errorf("after a restart: got %q, the model saw %q", got, last)
+	}
+}
+
 // saves and removes are tools that change the memory, like the real ones.
 type saves struct {
 	*tool

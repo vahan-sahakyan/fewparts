@@ -33,6 +33,7 @@ type Item struct {
 const (
 	Note   = "note"
 	Pinned = "pinned" // goes along with every message
+	Said   = "said"   // what the person said in a conversation, see Agent.Keep
 )
 
 // Memory is where items live. Every implementation must pass coretest.Memory.

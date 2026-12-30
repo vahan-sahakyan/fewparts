@@ -113,6 +113,7 @@ func run(ctx context.Context, args []string) error {
 				tools.Pin{Memory: db},
 				tools.Find{Memory: db, Kinds: []string{core.Note, core.Pinned, core.Said}},
 				tools.Forget{Memory: db},
+				tools.Status{},
 			},
 		}
 	}

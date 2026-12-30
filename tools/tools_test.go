@@ -1,6 +1,10 @@
 package tools
 
 import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -40,4 +44,39 @@ func TestMemoryTools(t *testing.T) {
 			t.Errorf("%T took %.20q", bad.tool, bad.text)
 		}
 	}
+}
+
+func TestStatus(t *testing.T) {
+	root := t.TempDir()
+	for path, text := range map[string]string{
+		"proc/uptime":                          "1036800.55 2000.1",
+		"proc/loadavg":                         "0.10 0.32 0.40 1/234 5678",
+		"proc/meminfo":                         "MemTotal:        3700000 kB\nMemFree:          100000 kB\nMemAvailable:    1900000 kB\n",
+		"sys/class/thermal/thermal_zone0/temp": "41000\n",
+		"sys/class/thermal/thermal_zone1/temp": "47500\n",
+	} {
+		os.MkdirAll(filepath.Join(root, filepath.Dir(path)), 0o755)
+		os.WriteFile(filepath.Join(root, path), []byte(text), 0o644)
+	}
+	failed := "model.service loaded failed failed Local model\n"
+	command := func(_ context.Context, name string, _ ...string) (string, error) {
+		if name == "df" {
+			return "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda2 229700000 120000000 101000000 54% /\n", nil
+		}
+		return failed, nil
+	}
+	got := coretest.Tool(t, Status{root, command}, core.Call{Text: "How is the server?"}).Text
+	want := "On for 12 days.\nProcessor: 0.3 tasks at a time over the last 5 minutes, 48 °C.\nMemory: 1.9 of 3.7 GB free.\nDisk: 101 of 230 GB free.\nServices that failed: model.service."
+	if got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+	failed = ""
+	if got := coretest.Tool(t, Status{root, command}, core.Call{}).Text; !strings.HasSuffix(got, "none has failed.") {
+		t.Errorf("got %q", got)
+	}
+	nothing := func(context.Context, string, ...string) (string, error) { return "", errors.New("not found") }
+	if got := coretest.Tool(t, Status{t.TempDir(), nothing}, core.Call{}).Text; !strings.Contains(got, "can't see") {
+		t.Errorf("on a machine that shows nothing: got %q", got)
+	}
+	t.Log(coretest.Tool(t, Status{}, core.Call{}).Text) // this machine
 }

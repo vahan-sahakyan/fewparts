@@ -228,6 +228,10 @@ func (a *Agent) converse(ctx context.Context, in Input, tool Tool) (_ string, er
 			if err != nil {
 				return "", err
 			}
+			var unclear Unclear
+			if errors.As(bad, &unclear) {
+				return a.talk.end(string(unclear)), nil
+			}
 			if bad != nil {
 				outcome.Text = "This call is wrong: " + bad.Error() + ". Try once more."
 				if wrong++; wrong == maxWrong {
@@ -404,5 +408,8 @@ func (i Item) String() string {
 }
 
 func sentence(text string) string {
+	if strings.HasSuffix(text, "?") || strings.HasSuffix(text, ".") {
+		return text
+	}
 	return strings.ToUpper(text[:1]) + text[1:] + "."
 }

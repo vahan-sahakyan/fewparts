@@ -107,6 +107,11 @@ type Call struct {
 	Key  string
 }
 
+// Unclear is an error from Check that only the person can clear up. It is a question for them.
+type Unclear string
+
+func (u Unclear) Error() string { return string(u) }
+
 // Outcome is what a tool has to say. If it is Final, the person gets it as it is.
 // Otherwise the model gets it, and answers with it.
 type Outcome struct {

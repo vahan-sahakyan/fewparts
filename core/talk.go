@@ -157,7 +157,7 @@ func (a *Agent) compose(text string, recalled []Item, tool Tool) (string, []Item
 		sent += "\n(It is " + time.Now().Format("Monday, 2 January 2006, 15:04") + ".)"
 	}
 	if tool != nil {
-		sent += "\n\nFill in the form for \"" + tool.About().Name + "\". " + tool.About().Hint
+		sent += "\n\nFill in the form for \"" + tool.About().Name + "\", as JSON. " + tool.About().Hint
 	}
 	return clean(sent), along
 }

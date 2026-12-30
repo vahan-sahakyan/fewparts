@@ -100,7 +100,7 @@ func run(ctx context.Context, args []string) error {
 	}
 	// Every way in gets an agent of its own, which is a conversation of its own.
 	newAgent := func() *core.Agent {
-		return &core.Agent{
+		a := &core.Agent{
 			Memory: db,
 			Model:  model,
 			Room:   room,
@@ -116,6 +116,10 @@ func run(ctx context.Context, args []string) error {
 				tools.Status{},
 			},
 		}
+		if os.Getenv("TELEGRAM_TOKEN") != "" { // the only way in that can speak first
+			a.Tools = append(a.Tools, tools.Remind{Memory: db}, tools.Reminders{Memory: db})
+		}
+		return a
 	}
 
 	switch {

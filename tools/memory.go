@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -129,6 +128,3 @@ func lines(items []core.Item, none string) string {
 	}
 	return strings.Join(all, "\n")
 }
-
-// day writes a time the way people say it.
-func day(t time.Time) string { return t.Format("Monday, 2 January, 15:04") }

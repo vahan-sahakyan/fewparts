@@ -10,10 +10,12 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/vahan-sahakyan/fewparts/core"
 	"github.com/vahan-sahakyan/fewparts/telegram"
+	"github.com/vahan-sahakyan/fewparts/tools"
 )
 
 // startBot starts the way in for a phone, if there is a token for it. stop waits until the bot let go of the memory.
@@ -31,12 +33,11 @@ func startBot(ctx context.Context, a *core.Agent) (stop func(), err error) {
 		return nil, errors.New("TELEGRAM_OWNER must be the number of your account, run: fewparts telegram")
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		telegram.Bot{Client: client, Agent: a, Owner: owner}.Run(ctx)
-	}()
-	return func() { cancel(); <-done }, nil
+	bot := telegram.Bot{Client: client, Agent: a, Owner: owner}
+	var running sync.WaitGroup
+	running.Go(func() { bot.Run(ctx) })
+	running.Go(func() { tools.Deliver(ctx, a.Memory, 10*time.Second, bot.Say) })
+	return func() { cancel(); running.Wait() }, nil
 }
 
 // connectTelegram asks for the token here, so that it is in no command, no history and no chat.

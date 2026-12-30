@@ -5,7 +5,7 @@ Each one says when to use it, when not to, what it costs, and what would make yo
 | You need | Start with | Status |
 |---|---|---|
 | [One small service](one-service.md) | Go, SQLite, systemd | **Measured** |
-| [A small local model](local-model.md) | llama.cpp and a 1.2B model | **Measured**, answers on 3 questions only |
+| [A small local model](local-model.md) | llama.cpp and a 1.2B model | **Measured**, answers on 3 questions only. The model for meanings: not yet |
 | [Several machines writing at once](postgres.md) | PostgreSQL | **Tested**, not under load |
 | [Background jobs](jobs.md) | A table in the same database | **Measured** |
 | [Something kept the way you described it](desired-state.md) | A loop, then maybe Kubernetes | Loop **tested**, Kubernetes part is advice |

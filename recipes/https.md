@@ -9,7 +9,7 @@
 ## The whole configuration
 
 ```
-notes.example.com {
+bot.example.com {
 	reverse_proxy 127.0.0.1:8080
 }
 ```
@@ -19,14 +19,14 @@ Keep Caddy's data folder: the certificates live there.
 
 ## What it costs
 
-A second program. Built from source it was 78 MB on disk and used about 52 MB of memory after a few requests, more than the starter itself.
+A second program. Built from source it was 78 MB on disk and used about 52 MB of memory after a few requests, more than fewparts itself.
 
 ## Tested
 
 With `localhost` and a certificate that Caddy made for itself: requests with the token went through over HTTPS, and plain HTTP was redirected.
 **Not tested:** a real domain with a public certificate.
 
-The starter has one shared token and no limit on wrong guesses. Its random 32 characters are not guessable in practice, but add real accounts before you let strangers in.
+fewparts has one shared token and no limit on wrong guesses. Its random 32 characters are not guessable in practice, but add real accounts before you let strangers in.
 
 ## Switch when
 

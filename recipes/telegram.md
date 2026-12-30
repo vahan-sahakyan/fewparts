@@ -1,7 +1,7 @@
 # From your phone, with Telegram
 
-**A Telegram bot** that calls the same core as the command line and the HTTP API. The code is in [`telegram/`](../telegram/bot.go) and `bot.go`,
-and what a message means is decided in [`chat/`](../chat/chat.go).
+**A Telegram bot** as a way in to the harness. The code is in [`telegram/`](../telegram/bot.go) and `bot.go`,
+and what a message means is decided in [`core/`](../core/agent.go).
 
 **Use it when** you want your program in your pocket, for you alone. The program asks Telegram for new messages, so no port is opened and no domain is needed.
 
@@ -13,53 +13,53 @@ and what a message means is decided in [`chat/`](../chat/chat.go).
 2. In a terminal, after `deploy.sh` ran once:
 
    ```sh
-   ssh -t user@host 'bin/inbox telegram && systemctl --user restart inbox'
+   ssh -t user@host 'bin/fewparts telegram && systemctl --user restart fewparts'
    ```
 
    Paste the token when it asks. It stays invisible, and it is in no command and no history.
 3. The terminal shows a code. Send it to your bot from your own account. The bot answers "Paired", and from then on it answers only you.
 
-The token and your account number are now in `~/.config/inbox.env`, which only your user can read.
+The token and your account number are now in `~/.config/fewparts.env`, which only your user can read.
 
 ## Use it
 
-With a model, you just write to it:
+You just write to it:
 
 | You send | It does |
 |---|---|
-| `What could I cook tonight?` | talks to you, and remembers the last few messages |
-| `Remember the lamp is on the top shelf` | saves it, and offers an undo. `Հիշիր` and `Запомни` work too |
-| `Where is the lamp?` | answers with your notes in mind, and shows the notes that match |
-| `/ask where is the lamp` | answers from the notes alone, or says that nothing is saved |
-| `/find lamp` | lists the notes with that word, without the model |
-| `/pin TEXT`, `/save TEXT`, `/delete 12` | as on the command line |
-| `/new` | forgets the conversation, but not the notes |
+| `What could I cook tonight?` | talks to you, with the conversation so far and what fits from memory |
+| `Remember the lamp is on the top shelf` | keeps it in your own words, and offers an undo. `Հիշիր` and `Запомни` work too |
+| `Where is the lamp?` | answers with what is in memory, and shows it below the answer |
+| `Remind me tomorrow at 9 to call mom` | shows you what it understood, and sets it after your yes |
+| `How is the server doing?` | needs a [model for meanings](local-model.md). `/status` always works |
+| `/find lamp`, `/forget 12`, `/pin TEXT`, `/reminders` | without the model |
+| `/new` | forgets the conversation, but not what is in memory |
 
-Tell the model who it is, and set your time zone, in `~/.config/inbox.env`:
+Tell the model who it is, and set your time zone, in `~/.config/fewparts.env`:
 
 ```sh
 MODEL_ABOUT="Your name is Ada. You run on a small server at home."
 TZ=Europe/Paris
 ```
 
-In a conversation a small model makes things up. `/ask` does that less, because it sees nothing but your notes, and it isn't called at all when none match.
+With `KEEP_SAID=on`, what you say in a conversation goes into memory by itself, so that the bot still knows it next week.
+Questions and short remarks do not. `/find` shows it, and `/forget` deletes it.
 
-Without a model, a question mark means a question, and everything else is saved as a note.
-
-The conversation is kept in memory only, about 1,800 bytes of it. A restart forgets it.
+A small model makes things up. What stands below an answer, after "From memory", is what you really told it.
 
 ## How it keeps every message
 
 Telegram keeps a message until the program says that it is done, for [at most 24 hours](https://core.telegram.org/bots/api#getting-updates).
 The program says so only after it saved the note and sent the reply. A crash in between means that the same message comes again,
-so each note carries a key, and the same key is saved once.
+so each thing that is saved carries a key, and the same key is saved once.
+A reminder is deleted only after it was sent, so in the worst moment for a crash it comes twice.
 
 ## What it costs
 
 | | |
 |---|---|
 | Dependencies | none |
-| Binary | 0.2 MB more |
+| Binary | 0.2 MB of 11.9 MB |
 | Memory of the whole program, with the bot working | 19 MB |
 
 ## What happened when it broke
@@ -68,10 +68,11 @@ Against a stand-in for Telegram, over HTTPS:
 
 | | |
 |---|---|
-| `kill -9` while messages kept coming, 91 times | 350 notes sent, 350 saved, none twice. Some replies came twice |
+| `kill -9` while messages kept coming, 91 times | 350 things to remember sent, 350 saved, none twice. Some replies came twice |
+| `kill -9` between a yes and its reminder | the reminder came, once |
 | Lost connections, errors and "too many requests" at every step | nothing lost, nothing twice |
 | Strangers, and the owner in a group | no reply, nothing read, nothing saved |
-| The model stopped | you get the matching notes instead |
+| The model stopped | you get what is in memory instead |
 | A model that took long | "typing" until the answer, and a message after 20 seconds |
 | The token | in no log and no error message |
 
@@ -80,23 +81,23 @@ Against a stand-in for Telegram, over HTTPS:
 Good to know:
 
 - If the program is off for more than 24 hours, Telegram drops what you sent before that.
-- Messages are handled one by one. A note sent while the model works is saved after the answer.
-- About a minute after a save, the model gives the note a hidden title with other words for it, so that `I'm locked out` can find the spare key.
-  Your own words count double, and a poor title only means that the note is found by its own words, or now and then when it shouldn't be.
+- Messages are handled one by one. What you send while the model works waits for the answer.
+- Reminders come once. There is no "every day" yet.
 - Only text is read. Photos, voice messages and edits get a reply that says so.
 - The token got out? Get a new one from @BotFather, then repeat step 2.
 
 ## Switch when
 
-- Others should use it too: then notes need an owner, and the bot needs a list of accounts.
+- Others should use it too: then memory needs an owner, and the bot needs a list of accounts.
 - The texts must not pass through Telegram: put a web page on `web.go`, behind an SSH tunnel or a private network.
 
 ## Another messenger
 
-`chat/` knows nothing about Telegram, and `core/` knows nothing about chats. For Slack, Signal or anything else, write a package next to `telegram/` that
+`core/` knows nothing about Telegram. For Slack, Signal or anything else, write a package next to `telegram/` that
 
 1. receives messages, and lets through only yours,
-2. keeps one `&chat.Chat{Core: c}` and calls its `Reply` with the text, the time and a key that stays the same when a message is delivered again,
-3. sends the reply, and tells the messenger that the message is done only after that, if it allows it.
+2. keeps one `*core.Agent` and calls its `Reply` with the text, the time and a key that stays the same when a message is delivered again,
+3. sends the reply, and tells the messenger that the message is done only after that, if it allows it,
+4. gives a function that sends a text to `tools.Deliver`, if you want reminders there.
 
 Then start it in `main.go`, next to the Telegram bot. No other messenger was built or tested yet.

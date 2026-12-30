@@ -2,7 +2,7 @@
 
 **llama.cpp + LFM2.5-1.2B-Instruct**, behind the `Model` interface.
 
-**Use it when** the job is narrow (answer from given text, pull out fields, sort into groups), the data should stay at home, and half a minute is fine.
+**Use it when** the job is narrow (short talk, answer from given text, fill in a form), the data should stay at home, and some seconds are fine.
 
 **Not when** plain code can do it, or the task needs real reasoning. Use a bigger machine or a paid API then. Only the settings change.
 
@@ -39,27 +39,67 @@ Put `llama-server` and the model in `~/llama`, the model as `model.gguf`. Copy `
 
 ```sh
 systemctl --user enable --now model
-echo "MODEL_URL=http://127.0.0.1:8081/v1" >> ~/.config/inbox.env
-systemctl --user restart inbox
+echo "MODEL_URL=http://127.0.0.1:8081/v1" >> ~/.config/fewparts.env
+systemctl --user restart fewparts
 ```
 
 llama.cpp picks its own number of threads. If a test shows that another number is faster, as 4 was here, set it with
 `systemctl --user edit model` and these two lines: `[Service]` and `Environment=LLAMA_ARG_THREADS=4`.
 
-For `ask`, the program sends at most 600 bytes of the question and 2,500 of notes, best match first, so that the prompt fits and the wait stays bearable.
-In a chat it sends at most 1,000 of each, after about 1,800 bytes of what was said before.
+The program cuts what it sends to fit `MODEL_CONTEXT`, 2,048 tokens unless you say otherwise. It has to be the same number as `-c` in the unit.
 
 Check the connection from the repository: `MODEL_URL=http://127.0.0.1:8081/v1 go test -v ./llm`
 
-The unit changes four defaults that hurt on a small machine: a short context (`-c 2048`), one request at a time (`-np 1`),
-no prompt cache (`--cache-ram 0`), and unloading when idle (`--sleep-idle-seconds 300`).
+The unit changes defaults that hurt here: a short context (`-c 2048`), one request at a time (`-np 1`),
+no second prompt cache (`--cache-ram 0`), unloading when idle (`--sleep-idle-seconds 300`), and the two that matter for reading less:
 
-**Tested:** `model.service` and the `llm` adapter, with a real llama-server and a tiny model of random weights. That proves the connection, the idle sleep, and that you still get your notes while the model is down.
-**Not tested:** the program and LFM2.5 together, and the memory limit in `model.service`.
+## Read less
+
+Reading is most of the wait, and llama.cpp keeps what it has read. But this family of models can't step back in what it read, only go on from the end
+or from a restore point. So the harness never changes what it already sent. We counted what the server read again, with llama.cpp b13815 and a tiny model
+of the same type with random weights. It writes nonsense, but the counting is the same:
+
+| | Read for a new message in a conversation |
+|---|---|
+| Older messages change a little, LFM2.5 | up to 516 tokens, plus the new message |
+| Older messages stay as they were | the new message |
+| The same, with a list of tools in the prompt | the new message |
+
+- `--prompt-hints off`: llama.cpp adds a remark about tools to your last message, and takes it out again with the next one. Then it reads again from there.
+- `-ub 64`: the restore point is that much, and 4 more, before the end of the prompt. The default is 512. This makes it cheap when a prompt does change.
+  Smaller steps may make reading a little slower. **Not measured yet** on the Pentium.
+
+## A second model, for meanings
+
+"I'm locked out" and "The spare key is under the flowerpot" share no word. A model that turns texts into vectors knows that they belong together.
+It writes nothing, and it is quick because it is small. Put one in `~/llama/embed.gguf`, copy `run/embed.service` as above, and add this to `~/.config/fewparts.env`.
+The two prefixes are for EmbeddingGemma. Other models want other ones, or none:
+
+```sh
+EMBED_URL=http://127.0.0.1:8082/v1
+EMBED_QUESTION="task: search result | query: "
+EMBED_TEXT="title: none | text: "
+```
+
+Then let it show you how near is near enough, and set `EMBED_LEAST` and `EMBED_LEAST_TOOL`:
+
+```sh
+EMBED_URL=http://127.0.0.1:8082/v1 EMBED_QUESTION="task: search result | query: " EMBED_TEXT="title: none | text: " \
+  go test -v -count=1 -run 'Find|Pick' ./measure
+```
+
+Words alone find 6 of the 18 notes in that test. **Not measured yet:** how many it finds with a model for meanings.
+
+## A model that thinks first
+
+Its thoughts stay out of the replies and out of the conversation. Give it room for them: `-n 200` in the unit is too little.
+
+**Tested:** `model.service` and the `llm` adapter, with a real llama-server and a tiny model of random weights. That proves the connection, the forms, the tool messages and the idle sleep.
+**Not tested:** the memory limit in `model.service`.
 
 llama.cpp changes daily, so keep the build that works. The model has its own licence with conditions for large companies. Read it before commercial use.
 
 ## Switch when
 
-- Answers are wrong too often: write 20 fixed questions first, then compare models on them.
+- Answers are wrong too often: compare models with `go test -v ./measure` first.
 - It is too slow: fewer notes in the prompt, then a faster machine, then a paid API.

@@ -1,12 +1,27 @@
 # fewparts
 
-A small Go service, under 2,000 lines, that you can read in one sitting, copy, and run on one cheap Linux machine.
-Next to it are short recipes: which tools to combine, what they cost, and when to switch.
+A small, efficient harness for language models, in Go: the loop, the memory and the tools around a model, made so that even a 1-billion-parameter model on an old computer is useful.
 
-- **One binary, one database file.** SQLite is built in. No containers, no C compiler.
-- **Swap only what you will swap.** Storage and the model sit behind small interfaces. The rest is plain code.
-- **A shared test for every adapter.** If a new adapter passes it, the swap is safe.
-- **Deploy with one command** over SSH. If the new version does not start, the old one goes back.
+Big assistants send a model thousands of tokens of instructions before you say a word. A small model on a slow machine can't afford that, and doesn't choose well from a long list anyway.
+So fewparts turns it around: **code does what code can do, and the model does only the rest.** Give it a bigger model, and the same loop lets the model do more.
+
+- **One loop.** It builds a prompt that fits, asks the model, checks and runs a tool, and gives the result back. You can read all of it in `core/`.
+- **Every part swaps.** Model, memory, tools and the chat app sit behind small interfaces. A shared test for each one makes a swap safe.
+- **Real tool calls**, checked before they run. A bad call never runs, and the model gets one more try. What changes something waits for your yes.
+- **It reads little.** A conversation only grows at its end, so a model server that keeps what it read has to read only your new message.
+- **One binary, one file.** Under 3,000 lines, about 20 MB of memory, no containers. SQLite is built in.
+
+```
+you ──> way in ──────> loop ──────> model
+        Telegram       │   ▲        llama.cpp, Ollama, a paid API
+        HTTP           ▼   │
+        terminal     check, ask,
+                     run a tool ──> tools      remember, find, status, remind, yours
+                         │
+                         └────────> memory     SQLite, by words and by meaning
+```
+
+The program in `main.go` is an assistant built from these parts. It runs at home, talks over Telegram, remembers what you tell it, looks at its server and reminds you of things.
 
 ## Try it
 
@@ -14,30 +29,71 @@ You need Go 1.26 or newer.
 
 ```sh
 git clone https://github.com/vahan-sahakyan/fewparts && cd fewparts
-go build -o bin/inbox .
+go build -o bin/fewparts .
 
-bin/inbox save "The spare key is under the flowerpot"
-bin/inbox find spare keys
-bin/inbox ask "Where is my spare key?"
+bin/fewparts say "Remember that the spare key is under the flowerpot"
+bin/fewparts say "/find spare keys"
+MODEL_URL=http://127.0.0.1:8081/v1 bin/fewparts chat
 ```
 
-The example program, `inbox`, keeps notes. `ask` can use a small language model to answer from them.
-Without a model it shows you the matching notes, so nothing here depends on one.
+The last line needs a model server. [A small local one](recipes/local-model.md) is enough.
+Without a model, commands and messages that start with "remember" still work.
+
+## Who chooses the tool
+
+| | `TOOL_CALLS=off`, the default | `TOOL_CALLS=on` |
+|---|---|---|
+| Who chooses | the program: by a command, by how a message starts, or by its meaning | the model, with tool calls |
+| What the model does | fills in a form, if the tool needs one. The server makes sure that it fits | chooses the tool and writes the arguments |
+| Costs | nothing for messages without a tool | the model reads every tool's description once for a conversation |
+| Good for | about 1 to 4 billion parameters | models that are good at tool calls |
+
+Don't guess which one your model needs. `go test -v ./measure` tries both on your machine and prints the score.
+
+## Write a tool
+
+A tool is one small type with three methods. This one is complete:
+
+```go
+type Dice struct{}
+
+func (Dice) About() core.About {
+	return core.About{
+		Name:     "dice",
+		What:     "Roll a dice.",
+		Examples: []string{"roll a dice", "give me a number from 1 to 6", "let luck decide"},
+	}
+}
+
+func (Dice) Check(context.Context, core.Call) (string, error) { return "Roll a dice", nil }
+
+func (Dice) Run(context.Context, core.Call) (core.Outcome, error) {
+	return core.Outcome{Text: fmt.Sprint(1 + rand.IntN(6)), Final: true}, nil
+}
+```
+
+Add it to the list in `main.go`, and test it with `coretest.Tool`. It works with `/dice` and with tool calls, and by its meaning if [a model for meanings](recipes/local-model.md) is connected.
+
+- `Args` is a JSON schema, for a tool that has to know more. See [`tools/remind.go`](tools/remind.go).
+- `Asks: true` makes the harness ask the person first. Set it for everything that is hard to undo.
+- `Final: false` gives the text to the model, which then answers with it. Do that only if the model is good enough not to change your numbers.
 
 ## What is where
 
 | File | What it does |
 |---|---|
-| `core/core.go` | The rules and the two interfaces. Knows nothing about SQLite or HTTP |
-| `core/coretest/` | The shared tests for adapters |
-| `sqlite/` | Storage, word search, schema changes, backups |
+| `core/agent.go` | The loop: commands, choosing a tool, tool calls, asking first |
+| `core/talk.go` | The conversation and the prompt: what goes in, what gets cut and when |
+| `core/core.go`, `core/meaning.go` | The interfaces: `Model`, `Memory`, `Tool`, `Meaning`, `Picker` |
+| `core/coretest/` | The shared test for each interface |
+| `tools/` | Remember, find, forget, status, remind |
 | `llm/` | Any server with an OpenAI-style API: llama.cpp, Ollama, paid services |
-| `main.go` | Settings, commands, and the lines that pick the adapters |
-| `web.go` | The HTTP API |
-| `chat/` | What a message means and what to answer, for any messenger |
-| `telegram/`, `bot.go` | A Telegram bot that answers only you. Off until you connect one |
+| `sqlite/` | Memory in one file: search, schema changes, backups |
+| `telegram/`, `bot.go`, `web.go` | Ways in |
+| `measure/` | How good are your models at this, on your machine? |
+| `main.go` | Settings, and the lines that pick the parts |
 | `run/`, `deploy.sh` | systemd units and the deploy script |
-| `recipes/` | Combinations of tools, tested or clearly marked as not |
+| `recipes/` | Building blocks around it, tested or clearly marked as not |
 | `choosing.md` | Five questions to ask before you add any tool |
 
 ## Put it on a server
@@ -46,38 +102,30 @@ Without a model it shows you the matching notes, so nothing here depends on one.
 sh deploy.sh user@host      # GOARCH=arm64 sh deploy.sh user@host for ARM
 ```
 
-It needs SSH access and systemd, and no root. The first run makes a random token in `~/.config/inbox.env` on the server,
+It needs SSH access and systemd, and no root. The first run makes a random token in `~/.config/fewparts.env` on the server,
 and tells you the one `sudo` command that lets the program start at boot. Backups run every night and before each deploy.
 
-The API listens on `127.0.0.1:8080` of the server. From your own machine:
+[Connect a Telegram bot](recipes/telegram.md) to talk to it from your phone. Nothing has to be opened to the internet for that.
+Other programs use HTTP, on `127.0.0.1:8080` of the server:
 
 ```sh
 ssh -N -L 8080:127.0.0.1:8080 user@host &
-curl -H "Authorization: Bearer $TOKEN" -d '{"text":"Buy lamp oil"}' localhost:8080/notes
-curl -H "Authorization: Bearer $TOKEN" "localhost:8080/notes?q=lamp"
+curl -H "Authorization: Bearer $TOKEN" -d '{"text":"Where is the spare key?"}' localhost:8080/say
 ```
-
-To use it from your phone without opening anything, [connect a Telegram bot](recipes/telegram.md).
-To open it to the internet, see [HTTPS](recipes/https.md).
-
-## Make it yours
-
-1. Copy it under your own name:
-   `go run golang.org/x/tools/cmd/gonew@latest github.com/vahan-sahakyan/fewparts example.com/you/app`
-2. Replace the rules in `core/core.go` and the table in `sqlite/sqlite.go` with your own.
-3. Change `coretest` to say what your storage must do, then make the adapter pass it.
-4. Rename `inbox` in `main.go`, `run/` and `deploy.sh`.
-5. Delete what you don't use. `llm/`, `chat/` with `telegram/` and `bot.go`, and `recipes/` go without breaking anything else, apart from the lines in `main.go` that mention them.
 
 ## What a swap looks like
 
-[PostgreSQL instead of SQLite](recipes/postgres.md) is one new file and one changed line in `main.go`:
+[PostgreSQL instead of SQLite](recipes/postgres.md) is one new file and one changed line in `main.go`. It passes the same test.
+A bigger model is `MODEL_URL`, `MODEL_CONTEXT` and `TOOL_CALLS`. Another messenger is a package like `telegram/` that calls `Agent.Reply`.
 
-```go
-db, err := postgres.Open(ctx, os.Getenv("DATABASE_URL"))
-```
+## Whose ideas these are
 
-It passes the same test as SQLite. Moving from a local model to a paid one changes only `MODEL_URL`, `MODEL_NAME` and `MODEL_KEY`.
+The code is new, the ideas are not:
+
+- [Hermes Agent](https://github.com/NousResearch/hermes-agent): earlier conversations are searched without a model, and nothing that was sent is changed afterwards.
+- [OpenClaw](https://github.com/openclaw/openclaw/blob/main/docs/concepts/memory-search.md): search by meaning and by words together, and keep the person's own words when a conversation gets shortened.
+- [PicoClaw](https://github.com/sipeed/picoclaw): one Go binary, and a call is checked against its schema before it runs.
+- [little-coder](https://github.com/itayinbarr/little-coder) and [SmallCode](https://github.com/Doorman11991/smallcode): with a small model, the program chooses, and guidance goes to the end of the prompt.
 
 ## Tests
 

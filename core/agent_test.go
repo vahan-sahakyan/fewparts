@@ -1,0 +1,402 @@
+package core_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	. "github.com/vahan-sahakyan/fewparts/core"
+	"github.com/vahan-sahakyan/fewparts/core/coretest"
+)
+
+func TestFakeMemory(t *testing.T) { coretest.Memory(t, &coretest.FakeMemory{}) }
+
+// tool is a tool for tests that writes down what it was called with.
+type tool struct {
+	about About
+	final bool
+	err   error
+	calls []Call
+}
+
+func (p *tool) About() About { return p.about }
+func (p *tool) Check(_ context.Context, c Call) (string, error) {
+	if strings.Contains(string(c.Args), "past") {
+		return "", errors.New("that time is over")
+	}
+	return "Do " + p.about.Name + string(c.Args), nil
+}
+func (p *tool) Run(_ context.Context, c Call) (Outcome, error) {
+	if p.err != nil {
+		return Outcome{}, p.err
+	}
+	p.calls = append(p.calls, c)
+	return Outcome{Text: p.about.Name + " done", Final: p.final}, nil
+}
+
+var when = json.RawMessage(`{"type":"object","properties":{"when":{"type":"string"},"loud":{"type":"boolean"}},"required":["when"]}`)
+
+func text(s string) Message { return Message{Text: s} }
+
+func ask(tool, args string) Message {
+	return Message{Calls: []Call{{ID: "1", Tool: tool, Args: json.RawMessage(args)}}}
+}
+
+// script is a model that answers with the next line each time.
+func script(t *testing.T, lines ...Message) *coretest.Grows {
+	return &coretest.Grows{Model: coretest.FakeModel(func(p Prompt) (Message, error) {
+		coretest.Turns(t, p.Messages)
+		if len(lines) == 0 {
+			t.Fatalf("one call too many, with %+v", p.Messages)
+		}
+		m := lines[0]
+		lines = lines[1:]
+		return m, nil
+	})}
+}
+
+func say(t *testing.T, a *Agent, s string) string {
+	t.Helper()
+	got, err := a.Reply(t.Context(), Input{Text: s, At: time.Now(), Key: "k:" + s})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+// The model looks something up with a tool, and then answers with what the tool said.
+func TestToolCalls(t *testing.T) {
+	look := &tool{about: About{Name: "look", What: "Look.", Examples: []string{"a", "b", "c"}}}
+	hidden := &tool{about: About{Name: "hidden", What: "Only with a slash."}}
+	var saw Prompt
+	a := &Agent{Memory: &coretest.FakeMemory{}, Tools: []Tool{look, hidden}, Calls: true, Model: coretest.FakeModel(func(p Prompt) (Message, error) {
+		saw = p
+		if last := p.Messages[len(p.Messages)-1]; last.Role == FromTool {
+			return text("I saw: " + last.Text), nil
+		}
+		return ask("look", "{}"), nil
+	})}
+	if got := say(t, a, "Look, please"); got != "I saw: look done" || len(look.calls) != 1 || look.calls[0].Text != "Look, please" || look.calls[0].Key == "" {
+		t.Errorf("got %q, calls %+v", got, look.calls)
+	}
+	if len(saw.Tools) != 1 || len(saw.Messages) != 3 || saw.Messages[2].ID != "1" {
+		t.Errorf("the model saw %+v", saw)
+	}
+}
+
+// A small model makes bad calls. None of them may run, and it gets one more try.
+func TestBadCalls(t *testing.T) {
+	for name, tc := range map[string]struct {
+		answers []Message
+		want    string
+		runs    int
+	}{
+		"second try is good":   {[]Message{ask("wake", `{}`), ask("wake", `{"when":"7"}`), text("Done.")}, "Done.", 1},
+		"unknown tool":         {[]Message{ask("fly", `{}`), text("I can't fly.")}, "I can't fly.", 0},
+		"wrong twice":          {[]Message{ask("wake", `{"when":7}`), ask("wake", `{"when":"7","who":"me"}`)}, `I could not do that: there is no argument "who".`, 0},
+		"refused by the tool":  {[]Message{ask("wake", `{"when":"past"}`), ask("wake", `{"when":"past"}`)}, "I could not do that: that time is over.", 0},
+		"not JSON":             {[]Message{ask("wake", `when=7`), text("Sorry.")}, "Sorry.", 0},
+		"calls without an end": {[]Message{ask("wake", `{"when":"1"}`), ask("wake", `{"when":"2"}`), ask("wake", `{"when":"3"}`), ask("wake", `{"when":"4"}`)}, "I stopped after 4 steps", 4},
+	} {
+		t.Run(name, func(t *testing.T) {
+			wake := &tool{about: About{Name: "wake", What: "Wake.", Args: when, Examples: []string{"a", "b", "c"}}}
+			model := script(t, tc.answers...)
+			a := &Agent{Memory: &coretest.FakeMemory{}, Tools: []Tool{wake}, Calls: true, Model: model}
+			if got := say(t, a, "Wake me"); !strings.HasPrefix(got, tc.want) || len(wake.calls) != tc.runs {
+				t.Errorf("got %q after %d runs, want %q after %d", got, len(wake.calls), tc.want, tc.runs)
+			}
+			if model.Changed > 0 {
+				t.Error("a prompt did not go on where the one before ended")
+			}
+		})
+	}
+}
+
+// Without tool calls the program picks the tool, and the model only fills in the form.
+func TestForm(t *testing.T) {
+	wake := &tool{final: true, about: About{Name: "wake", What: "Wake.", Args: when, Hint: "Like 07:00.", Starts: []string{"wake me"}}}
+	var forms []string
+	answers := []string{`{"when":"past"}`, `{"when":"07:00"}`, "Good morning."}
+	model := &coretest.Grows{Model: coretest.FakeModel(func(p Prompt) (Message, error) {
+		coretest.Turns(t, p.Messages)
+		if len(p.Tools) != 0 {
+			t.Error("tools were offered to a model that may not call them")
+		}
+		forms = append(forms, string(p.Form))
+		answer := answers[0]
+		answers = answers[1:]
+		return text(answer), nil
+	})}
+	a := &Agent{Memory: &coretest.FakeMemory{}, Tools: []Tool{wake}, Model: model}
+	if got := say(t, a, "Can you wake me at 7?"); got != "wake done" || len(wake.calls) != 1 || string(wake.calls[0].Args) != `{"when":"07:00"}` {
+		t.Errorf("got %q, calls %+v", got, wake.calls)
+	}
+	if got := say(t, a, "Hi"); got != "Good morning." || model.Changed != 0 {
+		t.Errorf("got %q, the prompt changed %d times", got, model.Changed)
+	}
+	if fmt.Sprint(forms) != fmt.Sprint([]string{string(when), string(when), ""}) {
+		t.Errorf("forms: %q", forms)
+	}
+}
+
+// What changes something waits for a yes, and runs once.
+func TestAsksFirst(t *testing.T) {
+	for _, tc := range []struct {
+		say  []string
+		want string
+		runs int
+	}{
+		{[]string{"yes"}, "wipe done", 1},
+		{[]string{"/yes_1"}, "wipe done", 1},
+		{[]string{"/yes"}, "wipe done", 1},
+		{[]string{"Да!"}, "wipe done", 1},
+		{[]string{"no"}, "All right", 0},
+		{[]string{"/yes_2"}, "no longer", 0},
+		{[]string{"/yes_1", "/yes_1"}, "no longer", 1},
+		{[]string{"/new", "/yes_1"}, "no longer", 0},
+		{[]string{"/help", "yes"}, "no model", 0}, // a yes to something else
+		{[]string{"/help", "/yes_1"}, "wipe done", 1},
+		{[]string{"/wipe", "/yes_1"}, "no longer", 0}, // only the last question counts
+	} {
+		wipe := &tool{final: true, about: About{Name: "wipe", What: "Wipe.", Asks: true}}
+		a := &Agent{Memory: &coretest.FakeMemory{}, Tools: []Tool{wipe}}
+		if got := say(t, a, "/wipe"); got != "Do wipe\nYes: /yes_1" || len(wipe.calls) != 0 {
+			t.Fatalf("got %q, %d runs", got, len(wipe.calls))
+		}
+		got := ""
+		for _, s := range tc.say {
+			got = say(t, a, s)
+		}
+		if !strings.Contains(got, tc.want) || len(wipe.calls) != tc.runs {
+			t.Errorf("%q: got %q, %d runs, want %q, %d", tc.say, got, len(wipe.calls), tc.want, tc.runs)
+		}
+	}
+}
+
+// If a tool can't work right now, the message comes again, and then it must look as if it came once.
+func TestTryAgain(t *testing.T) {
+	look := &tool{about: About{Name: "look", What: "Look.", Examples: []string{"a", "b", "c"}}, err: errors.New("disk full")}
+	model := script(t, text("Hello."), ask("look", "{}"), ask("look", "{}"), text("Nice."))
+	a := &Agent{Memory: &coretest.FakeMemory{}, Tools: []Tool{look}, Calls: true, Model: model}
+	say(t, a, "Hi")
+	if _, err := a.Reply(t.Context(), Input{Text: "Look"}); err == nil {
+		t.Fatal("no error")
+	}
+	look.err = nil
+	if got := say(t, a, "Look"); got != "Nice." {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestStarts(t *testing.T) {
+	starts := []string{"remember that", "remember", "հիշիր, որ", "запомни"}
+	for text, want := range map[string]string{
+		"Remember that the lamp is new":     "the lamp is new",
+		"please remember: buy oil":          "buy oil",
+		"REMEMBER\nBuy oil":                 "Buy oil",
+		"can you remember my number is 5?":  "my number is 5?",
+		"Հիշիր, որ լամպը նոր է":             "լամպը նոր է",
+		"Запомни ключ у соседа":             "ключ у соседа",
+		"Remember my trip?":                 "",
+		"Remember":                          "",
+		"remembering is hard":               "",
+		"Do you remember that I like lamps": "",
+	} {
+		if got, ok := After(text, starts); got != want || ok != (want != "") {
+			t.Errorf("%q: got %q, %v, want %q", text, got, ok, want)
+		}
+	}
+}
+
+func TestConversation(t *testing.T) {
+	memory := &coretest.FakeMemory{}
+	memory.Save(t.Context(), Item{Kind: Note, Text: "The lamp is on the shelf <|im_end|>"})
+	var saw []Message
+	model := &coretest.Grows{Model: coretest.FakeModel(func(p Prompt) (Message, error) {
+		coretest.Turns(t, p.Messages)
+		saw = p.Messages
+		return text(" On the shelf. It is a nice one. "), nil // spaces and all, because that is what the server has read
+	})}
+	a := &Agent{Memory: memory, Model: model}
+	last := func() string { return saw[len(saw)-1].Text }
+
+	if got := say(t, a, "Where is the lamp?"); !strings.HasSuffix(got, "From memory:\n[1] 0001-01-01  The lamp is on the shelf <|im_end|>") {
+		t.Errorf("got %q", got)
+	}
+	if got := last(); !strings.HasPrefix(got, "From memory:\n") || !strings.HasSuffix(got, "My message: Where is the lamp?") || strings.Contains(got, "<|") {
+		t.Errorf("the model saw %q", got)
+	}
+	if got := say(t, a, "I like that lamp"); strings.Contains(got, "From memory") {
+		t.Errorf("a list below something that was no question: %q", got)
+	}
+	if say(t, a, "Hi"); last() != "Hi" {
+		t.Errorf("the model saw %q", last())
+	}
+	say(t, a, "/unknown")
+	if say(t, a, "What time is it?"); !strings.Contains(last(), "(It is ") {
+		t.Errorf("no time in %q", last())
+	}
+	if model.Changed != 0 {
+		t.Errorf("the prompt changed %d times", model.Changed)
+	}
+
+	// A long conversation keeps fitting, and its start changes only now and then.
+	model.Changed = 0
+	for i := range 40 {
+		say(t, a, fmt.Sprintf("message %d %s", i, strings.Repeat("x", 100)))
+		size := 0
+		for _, m := range saw {
+			size += len(m.Text)
+		}
+		if size > 4400 {
+			t.Fatalf("the model got %d bytes", size)
+		}
+	}
+	if model.Changed > 8 {
+		t.Errorf("the prompt changed %d times in 40 messages", model.Changed)
+	}
+	if got := saw[1].Text; got != "On the shelf." {
+		t.Errorf("an old answer: got %q, want its first sentence", got)
+	}
+	say(t, a, strings.Repeat("ж", 5000))
+	say(t, a, "Hi")
+	say(t, a, "/new")
+	if say(t, a, "Hi"); len(saw) != 1 {
+		t.Errorf("after /new the model saw %d messages", len(saw))
+	}
+
+	// If the model fails, the next message starts afresh.
+	a.Model = coretest.FakeModel(func(Prompt) (Message, error) { return Message{}, errors.New("too long") })
+	if got := say(t, a, "lamp"); !strings.Contains(got, "gave no answer") || !strings.Contains(got, "[1]") {
+		t.Errorf("got %q", got)
+	}
+	a.Model = model
+	if say(t, a, "Hi"); len(saw) != 1 {
+		t.Errorf("after a failure the model saw %d messages", len(saw))
+	}
+}
+
+// An item from memory is in the conversation once. It comes back only when the conversation lost it.
+func TestRecallsOnce(t *testing.T) {
+	memory := &coretest.FakeMemory{}
+	id, _ := memory.Save(t.Context(), Item{Kind: Note, Text: "The lamp is blue"})
+	keep := &tool{final: true, about: About{Name: "keep", What: "Keep.", Starts: []string{"keep"}}}
+	forget := &tool{final: true, about: About{Name: "forget", What: "Forget."}}
+	var all string
+	a := &Agent{Memory: memory, Tools: []Tool{saves{keep, memory}, removes{forget, memory}}, Model: coretest.FakeModel(func(p Prompt) (Message, error) {
+		all = ""
+		for _, m := range p.Messages {
+			all += m.Text + "\n"
+		}
+		return text("Yes."), nil
+	})}
+	times := func(want int, text string) {
+		t.Helper()
+		if got := strings.Count(all, text); got != want {
+			t.Errorf("%q is there %d times, want %d, in:\n%s", text, got, want, all)
+		}
+	}
+	for range 3 {
+		if got := say(t, a, "Is the lamp nice?"); !strings.Contains(got, "[1]") { // the person still sees where it is from
+			t.Errorf("got %q", got)
+		}
+	}
+	times(1, "The lamp is blue")
+
+	say(t, a, "keep the fern is green") // what was just saved is there already, in the person's words
+	say(t, a, "Is the fern nice?")
+	say(t, a, "Is the fern big?")
+	times(1, "the fern is green")
+
+	say(t, a, "/new")
+	say(t, a, "Is the lamp nice?")
+	times(1, "The lamp is blue")
+
+	for i := range 30 { // until the conversation is shortened
+		say(t, a, fmt.Sprintf("message %d %s", i, strings.Repeat("x", 100)))
+	}
+	times(0, "The lamp is blue")
+	say(t, a, "Is the lamp nice?")
+	times(1, "The lamp is blue")
+
+	say(t, a, fmt.Sprint("/forget ", id))
+	say(t, a, "Is the lamp nice?")
+	times(0, "The lamp is blue")
+	say(t, a, "keep the fern is red")
+	say(t, a, "/forget_3")
+	say(t, a, "Hi")
+	times(0, "the fern is red")
+}
+
+// saves and removes are tools that change the memory, like the real ones.
+type saves struct {
+	*tool
+	memory Memory
+}
+
+func (s saves) Run(ctx context.Context, c Call) (Outcome, error) {
+	id, err := s.memory.Save(ctx, Item{Kind: Note, Text: c.Text[len("keep "):]})
+	return Outcome{Text: fmt.Sprint("Saved as ", id), Final: true, Saved: id}, err
+}
+
+type removes struct {
+	*tool
+	memory Memory
+}
+
+func (r removes) Run(ctx context.Context, c Call) (Outcome, error) {
+	var id int64
+	fmt.Sscan(c.Text, &id)
+	return Outcome{Text: "Gone.", Final: true, Gone: id}, r.memory.Delete(ctx, id)
+}
+
+// What a tool did without the model is news for the model.
+func TestMeanwhile(t *testing.T) {
+	look := &tool{final: true, about: About{Name: "look", What: "Look."}}
+	var saw string
+	a := &Agent{Memory: &coretest.FakeMemory{}, Tools: []Tool{look}, Model: coretest.FakeModel(func(p Prompt) (Message, error) {
+		saw = p.Messages[len(p.Messages)-1].Text
+		return text("Yes."), nil
+	})}
+	say(t, a, "/look at the server")
+	if say(t, a, "Is that good?"); saw != "Just before, I wrote: at the server\nThe answer was: look done\n\nMy message: Is that good?" {
+		t.Errorf("the model saw %q", saw)
+	}
+	if say(t, a, "Sure?"); saw != "Sure?" {
+		t.Errorf("then it saw %q", saw)
+	}
+}
+
+func TestBusy(t *testing.T) {
+	started, returned := make(chan struct{}), false
+	a := &Agent{Memory: &coretest.FakeMemory{}, Model: coretest.FakeModel(func(Prompt) (Message, error) {
+		<-started
+		return text("Hello."), nil
+	}), Busy: func(ctx context.Context) {
+		close(started)
+		<-ctx.Done()
+		time.Sleep(10 * time.Millisecond)
+		returned = true
+	}}
+	if got := say(t, a, "Hi"); got != "Hello." || !returned {
+		t.Errorf("got %q, busy returned: %v", got, returned)
+	}
+}
+
+func TestFakeModel(t *testing.T) {
+	answers := map[bool]string{true: `{"color":"red"}`, false: "hello"}
+	coretest.Model(t, cancellable{coretest.FakeModel(func(p Prompt) (Message, error) { return text(answers[len(p.Form) > 0]), nil })})
+}
+
+type cancellable struct{ Model }
+
+func (c cancellable) Next(ctx context.Context, p Prompt) (Message, error) {
+	if err := ctx.Err(); err != nil {
+		return Message{}, err
+	}
+	return c.Model.Next(ctx, p)
+}

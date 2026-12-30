@@ -12,6 +12,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/vahan-sahakyan/fewparts/core"
 )
 
 type Client struct {
@@ -24,25 +26,119 @@ type Client struct {
 type message struct {
 	Role    string `json:"role"`
 	Content string `json:"content"`
+	Calls   []call `json:"tool_calls,omitempty"`
+	CallID  string `json:"tool_call_id,omitempty"`
 }
 
-// Complete sends only the fields that every server accepts.
-// Set temperature and answer length on the server.
-func (c Client) Complete(ctx context.Context, system string, said ...string) (string, error) {
+type call struct {
+	ID       string `json:"id"`
+	Type     string `json:"type"`
+	Function struct {
+		Name      string `json:"name"`
+		Arguments string `json:"arguments"` // JSON inside a string
+	} `json:"function"`
+}
+
+// Next sends only what every server accepts. Set temperature and answer length on the server.
+func (c Client) Next(ctx context.Context, p core.Prompt) (core.Message, error) {
+	in := map[string]any{"model": c.Name, "messages": messages(p)}
+	if len(p.Tools) > 0 {
+		in["tools"] = tools(p.Tools)
+	}
+	if len(p.Form) > 0 {
+		in["response_format"] = map[string]any{"type": "json_schema", "json_schema": map[string]any{"name": "form", "schema": p.Form}}
+		if len(p.Tools) > 0 {
+			in["tool_choice"] = "none" // the tools stay in the prompt, so that the server need not read it again
+		}
+	}
+	var out struct {
+		Choices []struct {
+			Message message `json:"message"`
+		} `json:"choices"`
+	}
+	if err := c.post(ctx, "/chat/completions", in, &out); err != nil {
+		return core.Message{}, err
+	}
+	if len(out.Choices) == 0 {
+		return core.Message{}, errors.New("model server: empty answer")
+	}
+	got := out.Choices[0].Message
+	// The text goes back to the server as it came, or it would have to read it again.
+	m := core.Message{Role: core.FromModel, Text: answer(got.Content)}
+	for i, one := range got.Calls {
+		if one.ID == "" {
+			one.ID = fmt.Sprintf("call%05d", i)
+		}
+		args := one.Function.Arguments
+		if strings.TrimSpace(args) == "" {
+			args = "{}"
+		}
+		m.Calls = append(m.Calls, core.Call{ID: one.ID, Tool: one.Function.Name, Args: json.RawMessage(args)})
+	}
+	if strings.TrimSpace(m.Text) == "" && len(m.Calls) == 0 {
+		return core.Message{}, errors.New("model server: empty answer")
+	}
+	return m, nil
+}
+
+// answer leaves out what a model thought first, if the server did not take it out already.
+// A model that ran out of room while it was thinking has no answer.
+func answer(text string) string {
+	if i := strings.LastIndex(text, "</think>"); i >= 0 {
+		return strings.TrimSpace(text[i+len("</think>"):])
+	}
+	if strings.HasPrefix(strings.TrimSpace(text), "<think>") {
+		return ""
+	}
+	return text
+}
+
+func messages(p core.Prompt) []message {
+	all := []message{{Role: "system", Content: p.System}}
+	for _, m := range p.Messages {
+		one := message{Role: "user", Content: m.Text}
+		switch {
+		case m.Role == core.FromModel:
+			one.Role = "assistant"
+			for _, c := range m.Calls {
+				out := call{ID: c.ID, Type: "function"}
+				out.Function.Name, out.Function.Arguments = c.Tool, string(c.Args)
+				one.Calls = append(one.Calls, out)
+			}
+		case m.Role == core.FromTool && m.ID != "": // without an ID there was no call, so it reads like a message
+			one.Role, one.CallID = "tool", m.ID
+		}
+		all = append(all, one)
+	}
+	return all
+}
+
+func tools(all []core.About) []any {
+	var out []any
+	for _, t := range all {
+		args := t.Args
+		if len(args) == 0 {
+			args = json.RawMessage(`{"type":"object","properties":{}}`)
+		}
+		what := t.What
+		if t.Hint != "" {
+			what += " " + t.Hint
+		}
+		out = append(out, map[string]any{"type": "function", "function": map[string]any{"name": t.Name, "description": what, "parameters": args}})
+	}
+	return out
+}
+
+func (c Client) post(ctx context.Context, path string, in, out any) error {
 	ctx, cancel := context.WithTimeout(ctx, c.Timeout)
 	defer cancel()
-
-	messages := []message{{"system", system}}
-	for i, text := range said {
-		messages = append(messages, message{[]string{"user", "assistant"}[i%2], text})
-	}
-	body, err := json.Marshal(map[string]any{"model": c.Name, "messages": messages})
+	body, err := json.Marshal(in)
 	if err != nil {
-		return "", err
+		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, "POST", strings.TrimSuffix(c.URL, "/")+"/chat/completions", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, "POST", strings.TrimSuffix(c.URL, "/")+path, bytes.NewReader(body))
 	if err != nil {
-		return "", err
+		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if c.Key != "" {
@@ -50,26 +146,18 @@ func (c Client) Complete(ctx context.Context, system string, said ...string) (st
 	}
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer res.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+	data, err := io.ReadAll(io.LimitReader(res.Body, 16<<20))
 	if err != nil {
-		return "", err
+		return err
 	}
 	if res.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("model server: %s: %.200s", res.Status, data)
+		return fmt.Errorf("model server: %s: %.200s", res.Status, data)
 	}
-	var out struct {
-		Choices []struct {
-			Message message `json:"message"`
-		} `json:"choices"`
+	if err := json.Unmarshal(data, out); err != nil {
+		return fmt.Errorf("model server: %w", err)
 	}
-	if err := json.Unmarshal(data, &out); err != nil {
-		return "", fmt.Errorf("model server: %w", err)
-	}
-	if len(out.Choices) == 0 || strings.TrimSpace(out.Choices[0].Message.Content) == "" {
-		return "", errors.New("model server: empty answer")
-	}
-	return strings.TrimSpace(out.Choices[0].Message.Content), nil
+	return nil
 }

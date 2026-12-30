@@ -1,11 +1,12 @@
-// Package coretest holds the tests that every adapter has to pass.
+// Package coretest holds the tests that every part has to pass.
 // That shared test is what makes a swap safe.
 package coretest
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
-	"slices"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -18,99 +19,82 @@ func Memory(t *testing.T, m core.Memory) {
 	t.Helper()
 	ctx := t.Context()
 	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	save := func(n core.Note) int64 {
+	save := func(i core.Item) int64 {
 		t.Helper()
-		id, err := m.Save(ctx, n)
+		if i.Kind == "" {
+			i.Kind = core.Note
+		}
+		id, err := m.Save(ctx, i)
 		if err != nil {
-			t.Fatalf("save %q: %v", n.Text, err)
+			t.Fatalf("save %q: %v", i.Text, err)
 		}
 		return id
 	}
-	search := func(q string, limit int) []core.Note {
+	search := func(q string, limit int, kinds ...string) []core.Item {
 		t.Helper()
-		notes, err := m.Search(ctx, q, limit)
+		found, err := m.Search(ctx, q, limit, kinds...)
 		if err != nil {
 			t.Fatalf("search %q: %v", q, err)
 		}
-		return notes
+		return found
 	}
 
-	key := save(core.Note{Text: "The spare key is under the flowerpot", At: at})
-	wifi := save(core.Note{Text: "The router is behind the TV", Pinned: true, At: at})
+	key := save(core.Item{Text: "The spare key is under the flowerpot", At: at})
+	router := save(core.Item{Text: "The router is behind the TV", Kind: core.Pinned, At: at.Add(time.Hour)})
+	first := save(core.Item{Text: "The TV is on loan", Kind: core.Pinned, At: at})
 
 	// Found by word, by word ending, and with characters that mean something to a database.
 	for _, q := range []string{"flowerpot", "where are my spare keys?", `key" OR * ') --`} {
-		got := search(q, 5)
-		if len(got) != 1 || got[0].ID != key {
-			t.Fatalf("search %q: got %v, want only note %d", q, got, key)
+		if got := search(q, 5, core.Note); len(got) != 1 || got[0].ID != key {
+			t.Fatalf("search %q: got %v, want only item %d", q, got, key)
 		}
 	}
-	if got := search("flowerpot", 5)[0]; got.Text != "The spare key is under the flowerpot" || got.Pinned || !got.At.Equal(at) {
-		t.Fatalf("the note came back changed: %+v", got)
+	if got := search("flowerpot", 5, core.Note)[0]; got.Text != "The spare key is under the flowerpot" || got.Kind != core.Note || !got.At.Equal(at) {
+		t.Fatalf("the item came back changed: %+v", got)
 	}
 
 	// Small words alone, or nothing at all, find nothing.
 	for _, q := range []string{"what is my shoe size?", "where is the", "", "?!"} {
-		if got := search(q, 5); len(got) != 0 {
+		if got := search(q, 5, core.Note); len(got) != 0 {
 			t.Fatalf("search %q: got %v, want nothing", q, got)
 		}
 	}
 
-	pinned, err := m.Pinned(ctx)
-	if err != nil || len(pinned) != 1 || pinned[0].ID != wifi || !pinned[0].Pinned {
-		t.Fatalf("pinned: got %v, %v, want only note %d", pinned, err, wifi)
+	// Only the kinds that were asked for.
+	if got := search("router", 5, core.Note); len(got) != 0 {
+		t.Fatalf("got %v, want nothing of another kind", got)
+	}
+	if got := search("key router", 5, core.Note, core.Pinned); len(got) != 2 {
+		t.Fatalf("two kinds: got %v, want 2 items", got)
+	}
+	if got, err := m.List(ctx, core.Pinned); err != nil || len(got) != 2 || got[0].ID != first || got[1].ID != router {
+		t.Fatalf("list: got %v, %v, want items %d and %d, oldest first", got, err, first, router)
 	}
 
 	for range 3 {
-		save(core.Note{Text: "Buy lamp oil", At: at})
+		save(core.Item{Text: "Buy lamp oil", At: at})
 	}
-	if got := search("lamp", 2); len(got) != 2 {
-		t.Fatalf("limit 2: got %d notes", len(got))
-	}
-
-	// The same key twice is one note. Different keys, and no key, are different notes.
-	first := save(core.Note{Text: "Water the ferns", Key: "a", At: at})
-	if again := save(core.Note{Text: "Water the ferns", Key: "a", At: at}); again != first {
-		t.Fatalf("same key: got note %d, want %d again", again, first)
-	}
-	if other := save(core.Note{Text: "Water the ferns", Key: "b", At: at}); other == first {
-		t.Fatal("another key: got the same note")
-	}
-	if got := search("ferns", 5); len(got) != 2 {
-		t.Fatalf("two keys, three saves: got %d notes, want 2", len(got))
+	if got := search("lamp", 2, core.Note); len(got) != 2 {
+		t.Fatalf("limit 2: got %d items", len(got))
 	}
 
-	// A title is one more way to find a note. Setting it does not change the note.
-	untitled, err := m.Untitled(ctx, 2)
-	if err != nil || len(untitled) != 2 || untitled[0].ID != key || untitled[0].Text != "The spare key is under the flowerpot" {
-		t.Fatalf("untitled: got %v, %v, want 2 notes, first %d", untitled, err, key)
+	// The same key twice is one item. Different keys, and no key, are different items.
+	fern := save(core.Item{Text: "Water the ferns", Key: "a", At: at})
+	if again := save(core.Item{Text: "Water the ferns", Key: "a", At: at}); again != fern {
+		t.Fatalf("same key: got item %d, want %d again", again, fern)
 	}
-	for _, title := range []string{"garden", "locked out door"} { // the second replaces the first
-		if err := m.SetTitle(ctx, key, title); err != nil {
-			t.Fatalf("set title: %v", err)
-		}
+	if other := save(core.Item{Text: "Water the ferns", Key: "b", At: at}); other == fern {
+		t.Fatal("another key: got the same item")
 	}
-	if got := search("who locked the door?", 5); len(got) != 1 || got[0].ID != key || got[0].Text != "The spare key is under the flowerpot" {
-		t.Fatalf("search by title: got %v, want only note %d", got, key)
-	}
-	if got := search("garden", 5); len(got) != 0 {
-		t.Fatalf("an old title is still found: %v", got)
-	}
-	if err := m.SetTitle(ctx, wifi, ""); err != nil {
-		t.Fatalf("empty title: %v", err)
-	}
-	if untitled, err = m.Untitled(ctx, 1); err != nil || len(untitled) != 1 || untitled[0].ID == key || untitled[0].ID == wifi {
-		t.Fatalf("untitled after two titles: got %v, %v", untitled, err)
-	}
-	if err := m.SetTitle(ctx, 1<<40, "nothing"); !errors.Is(err, core.ErrNotFound) {
-		t.Fatalf("title for no note: got %v, want ErrNotFound", err)
+	if got := search("ferns", 5, core.Note); len(got) != 2 {
+		t.Fatalf("two keys, three saves: got %d items, want 2", len(got))
 	}
 
 	if err := m.Delete(ctx, key); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
-	if got := search("flowerpot locked", 5); len(got) != 0 {
-		t.Fatalf("a deleted note is still found: %v", got)
+	if got := search("flowerpot", 5, core.Note); len(got) != 0 {
+		t.Fatalf("a deleted item is still found: %v", got)
 	}
 	if err := m.Delete(ctx, key); !errors.Is(err, core.ErrNotFound) {
 		t.Fatalf("second delete: got %v, want ErrNotFound", err)
@@ -120,93 +104,85 @@ func Memory(t *testing.T, m core.Memory) {
 // Model checks a core.Model that is reachable and working.
 func Model(t *testing.T, m core.Model) {
 	t.Helper()
-	text, err := m.Complete(t.Context(), "Reply with one word.", "Say hello.")
-	if err != nil {
-		t.Fatalf("complete: %v", err)
+	next := func(p core.Prompt) core.Message {
+		t.Helper()
+		got, err := m.Next(t.Context(), p)
+		if err != nil {
+			t.Fatalf("next: %v", err)
+		}
+		if strings.TrimSpace(got.Text) == "" && len(got.Calls) == 0 {
+			t.Fatal("next: got an empty message and no error")
+		}
+		return got
 	}
-	if strings.TrimSpace(text) == "" {
-		t.Fatal("complete: got an empty answer and no error")
+	hello := core.Message{Role: core.FromPerson, Text: "Say hello."}
+	next(core.Prompt{System: "Reply with one word.", Messages: []core.Message{hello}})
+	next(core.Prompt{System: "Reply with one word.", Messages: []core.Message{hello,
+		{Role: core.FromModel, Text: "Hello."}, {Role: core.FromPerson, Text: "Now say goodbye."}}})
+
+	form := json.RawMessage(`{"type":"object","properties":{"color":{"type":"string","enum":["red","blue"]}},"required":["color"]}`)
+	filled := next(core.Prompt{Messages: []core.Message{{Role: core.FromPerson, Text: "The sky is blue. Which color?"}}, Form: form})
+	var got struct{ Color string }
+	if err := json.Unmarshal([]byte(filled.Text), &got); err != nil || got.Color != "red" && got.Color != "blue" {
+		t.Fatalf("form: got %q, want JSON with a color, red or blue", filled.Text)
 	}
-	if _, err := m.Complete(t.Context(), "Reply with one word.", "Say hello.", "Hello.", "Now say goodbye."); err != nil {
-		t.Fatalf("complete with what was said before: %v", err)
+
+	paint := core.About{Name: "paint", What: "Paint the wall.", Args: form}
+	asked := []core.Message{{Role: core.FromPerson, Text: "Paint the wall blue."}}
+	m1 := next(core.Prompt{Messages: asked, Tools: []core.About{paint}})
+	for _, c := range m1.Calls { // whether it calls is up to the model, but a call has to be complete
+		if c.Tool != "paint" || !json.Valid(c.Args) {
+			t.Fatalf("call: got %+v", c)
+		}
 	}
+	call := core.Call{ID: "abc123def", Tool: "paint", Args: json.RawMessage(`{"color":"blue"}`)}
+	next(core.Prompt{Tools: []core.About{paint}, Messages: append(asked,
+		core.Message{Role: core.FromModel, Calls: []core.Call{call}},
+		core.Message{Role: core.FromTool, Text: "It is blue now.", ID: call.ID})})
+
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := m.Complete(ctx, "", "Say hello."); err == nil {
-		t.Fatal("complete: a cancelled call must return an error")
+	if _, err := m.Next(ctx, core.Prompt{Messages: []core.Message{hello}}); err == nil {
+		t.Fatal("next: a cancelled call must return an error")
 	}
 }
 
-// FakeMemory keeps notes in a slice. It is for tests, and it passes Memory too.
-type FakeMemory struct {
-	notes  []core.Note
-	titles map[int64]string
-	last   int64
-}
-
-func (f *FakeMemory) Save(_ context.Context, n core.Note) (int64, error) {
-	for _, old := range f.notes {
-		if n.Key != "" && n.Key == old.Key {
-			return old.ID, nil
+// Tool checks a tool with a call that is good for it. It runs the call twice.
+func Tool(t *testing.T, tool core.Tool, good core.Call) core.Outcome {
+	t.Helper()
+	about := tool.About()
+	if !regexp.MustCompile(`^[a-z]+$`).MatchString(about.Name) {
+		t.Errorf("name %q: want lower-case letters only", about.Name)
+	}
+	if about.What == "" || len(about.What) > 100 || strings.Contains(about.What, "\n") {
+		t.Errorf("what %q: want one line of at most 100 bytes, because the model reads it every time", about.What)
+	}
+	if len(about.Args) > 0 {
+		var schema struct {
+			Type       string
+			Properties map[string]any
+		}
+		if err := json.Unmarshal(about.Args, &schema); err != nil || schema.Type != "object" || len(schema.Properties) == 0 {
+			t.Errorf("args: want the JSON schema of an object, got %s, %v", about.Args, err)
+		}
+		if _, err := tool.Check(t.Context(), core.Call{Tool: about.Name, Args: json.RawMessage(`{}`), At: good.At}); err == nil {
+			t.Error("check: a call without arguments has to be refused")
 		}
 	}
-	f.last++
-	n.ID = f.last
-	f.notes = append(f.notes, n)
-	return n.ID, nil
-}
+	if len(about.Examples) > 0 && len(about.Examples) < 3 {
+		t.Error("examples: want none, or at least 3")
+	}
 
-func (f *FakeMemory) Search(_ context.Context, question string, limit int) ([]core.Note, error) {
-	var found []core.Note
-	for _, n := range f.notes {
-		text := strings.ToLower(n.Text + " " + f.titles[n.ID])
-		hit := slices.ContainsFunc(core.Words(question), func(w string) bool {
-			return strings.Contains(text, strings.TrimSuffix(w, "s"))
-		})
-		if hit && len(found) < limit {
-			found = append(found, n)
-		}
+	good.Tool = about.Name
+	if would, err := tool.Check(t.Context(), good); err != nil || would == "" {
+		t.Fatalf("check: got %q, %v", would, err)
 	}
-	return found, nil
-}
-
-func (f *FakeMemory) Pinned(context.Context) ([]core.Note, error) {
-	var found []core.Note
-	for _, n := range f.notes {
-		if n.Pinned {
-			found = append(found, n)
-		}
+	outcome, err := tool.Run(t.Context(), good)
+	if err != nil || outcome.Text == "" {
+		t.Fatalf("run: got %+v, %v", outcome, err)
 	}
-	return found, nil
-}
-
-func (f *FakeMemory) Untitled(_ context.Context, limit int) ([]core.Note, error) {
-	var found []core.Note
-	for _, n := range f.notes {
-		if _, ok := f.titles[n.ID]; !ok && len(found) < limit {
-			found = append(found, n)
-		}
+	if _, err := tool.Run(t.Context(), good); err != nil { // the caller checks that it was done once
+		t.Fatalf("run again: %v", err)
 	}
-	return found, nil
-}
-
-func (f *FakeMemory) SetTitle(_ context.Context, id int64, title string) error {
-	if !slices.ContainsFunc(f.notes, func(n core.Note) bool { return n.ID == id }) {
-		return core.ErrNotFound
-	}
-	if f.titles == nil {
-		f.titles = map[int64]string{}
-	}
-	f.titles[id] = title
-	return nil
-}
-
-func (f *FakeMemory) Delete(_ context.Context, id int64) error {
-	for i, n := range f.notes {
-		if n.ID == id {
-			f.notes = slices.Delete(f.notes, i, i+1)
-			return nil
-		}
-	}
-	return core.ErrNotFound
+	return outcome
 }

@@ -1,6 +1,6 @@
 // Package telegram is a way in from your phone: a Telegram bot that answers one person.
 // It asks Telegram for new messages itself, so nothing has to be opened to the internet.
-// What a message means is decided in package chat.
+// What a message means is decided in package core.
 package telegram
 
 import (
@@ -9,22 +9,19 @@ import (
 	"log"
 	"time"
 
-	"github.com/vahan-sahakyan/fewparts/chat"
 	"github.com/vahan-sahakyan/fewparts/core"
 )
 
 type Bot struct {
 	Client Client
-	Core   core.Core
+	Agent  *core.Agent
 	Owner  int64 // the only account that gets an answer
-
-	chat *chat.Chat
 }
 
 // Run answers messages one by one until ctx ends. An update counts as done only after
 // it was handled and answered. Until then Telegram keeps it, for up to 24 hours.
 func (b Bot) Run(ctx context.Context) {
-	b.chat = &chat.Chat{Core: b.Core, Busy: b.busy}
+	b.Agent.Busy = b.busy
 	log.Print("telegram: waiting for messages")
 	var done, told int64
 	for ctx.Err() == nil {
@@ -49,7 +46,7 @@ func (b Bot) Run(ctx context.Context) {
 				log.Print("telegram: a message has to wait: ", err)
 				if told != u.ID {
 					told = u.ID
-					b.say(ctx, "I can't reach the notes right now. I'll keep trying, so don't send it again.")
+					b.say(ctx, "I can't reach my memory right now. I'll keep trying, so don't send it again.")
 				}
 				sleep(ctx, 10*second)
 			}
@@ -71,7 +68,7 @@ func (b Bot) handle(ctx context.Context, u update) error {
 	if u.Edited != nil {
 		return b.say(ctx, "I don't follow edits. Send it again as a new message.")
 	}
-	reply, err := b.chat.Reply(ctx, chat.Message{
+	reply, err := b.Agent.Reply(ctx, core.Input{
 		Text: m.Text, At: time.Unix(m.Date, 0),
 		Key: fmt.Sprintf("telegram:%s:%d:%d", b.Client.bot, u.ID, m.Date),
 	})

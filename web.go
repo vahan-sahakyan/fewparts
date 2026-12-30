@@ -4,57 +4,36 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
-	"errors"
 	"log"
 	"net"
 	"net/http"
 	"os"
-	"strconv"
+	"sync"
 	"time"
 
 	"github.com/vahan-sahakyan/fewparts/core"
 )
 
-// handler is a second way in, next to the command line. Both call the same core.
-func handler(c core.Core, token string, ping func(context.Context) error) http.Handler {
+// handler is the way in for other programs. They share one conversation.
+func handler(a *core.Agent, token string, ping func(context.Context) error) http.Handler {
 	api := http.NewServeMux()
-	api.HandleFunc("POST /notes", func(w http.ResponseWriter, r *http.Request) {
+	var one sync.Mutex // an agent handles one message at a time
+	api.HandleFunc("POST /say", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
-			Text   string `json:"text"`
-			Pinned bool   `json:"pinned"`
+			Text string `json:"text"`
+			Key  string `json:"key"` // send the same one again after a lost connection
 		}
-		if !read(w, r, &in) {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&in); err != nil {
+			http.Error(w, "bad JSON: "+err.Error(), http.StatusBadRequest)
 			return
 		}
-		id, err := c.Save(r.Context(), in.Text, in.Pinned)
-		write(w, map[string]int64{"id": id}, err)
-	})
-	api.HandleFunc("GET /notes", func(w http.ResponseWriter, r *http.Request) {
-		notes, err := c.Find(r.Context(), r.FormValue("q"))
-		write(w, list(notes), err)
-	})
-	api.HandleFunc("DELETE /notes/{id}", func(w http.ResponseWriter, r *http.Request) {
-		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-		if err != nil {
-			err = core.ErrNotFound
-		} else {
-			err = c.Delete(r.Context(), id)
+		if in.Key != "" {
+			in.Key = "http:" + in.Key
 		}
-		write(w, map[string]int64{"deleted": id}, err)
-	})
-	api.HandleFunc("POST /ask", func(w http.ResponseWriter, r *http.Request) {
-		var in struct {
-			Question string `json:"question"`
-		}
-		if !read(w, r, &in) {
-			return
-		}
-		answer, err := c.Ask(r.Context(), in.Question)
-		out := map[string]any{"answer": answer.Text, "notes": list(answer.Notes)}
-		if answer.ModelErr != nil {
-			out["model_error"] = answer.ModelErr.Error()
-		}
-		write(w, out, err)
+		one.Lock()
+		defer one.Unlock()
+		reply, err := a.Reply(r.Context(), core.Input{Text: in.Text, At: time.Now(), Key: in.Key})
+		write(w, map[string]string{"reply": reply}, err)
 	})
 
 	all := http.NewServeMux()
@@ -72,34 +51,14 @@ func handler(c core.Core, token string, ping func(context.Context) error) http.H
 	return all
 }
 
-func list(notes []core.Note) []core.Note {
-	if notes == nil {
-		return []core.Note{} // [] in JSON, not null
-	}
-	return notes
-}
-
-func read(w http.ResponseWriter, r *http.Request, in any) bool {
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(in); err != nil {
-		http.Error(w, "bad JSON: "+err.Error(), http.StatusBadRequest)
-		return false
-	}
-	return true
-}
-
 func write(w http.ResponseWriter, out any, err error) {
-	switch {
-	case errors.Is(err, core.ErrEmpty), errors.Is(err, core.ErrTooLong):
-		http.Error(w, err.Error(), http.StatusBadRequest)
-	case errors.Is(err, core.ErrNotFound):
-		http.Error(w, err.Error(), http.StatusNotFound)
-	case err != nil:
+	if err != nil {
 		log.Print(err)
 		http.Error(w, "something went wrong, see the log", http.StatusInternalServerError)
-	default:
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(out)
+		return
 	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(out)
 }
 
 // serve runs until ctx ends, then lets open requests finish.

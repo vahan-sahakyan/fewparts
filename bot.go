@@ -16,8 +16,8 @@ import (
 	"github.com/vahan-sahakyan/fewparts/telegram"
 )
 
-// startBot is a third way in, if there is a token for it. stop waits until the bot let go of the notes.
-func startBot(ctx context.Context, c core.Core) (stop func(), err error) {
+// startBot starts the way in for a phone, if there is a token for it. stop waits until the bot let go of the memory.
+func startBot(ctx context.Context, a *core.Agent) (stop func(), err error) {
 	token := os.Getenv("TELEGRAM_TOKEN")
 	if token == "" {
 		return func() {}, nil
@@ -34,7 +34,7 @@ func startBot(ctx context.Context, c core.Core) (stop func(), err error) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		telegram.Bot{Client: client, Core: c, Owner: owner}.Run(ctx)
+		telegram.Bot{Client: client, Agent: a, Owner: owner}.Run(ctx)
 	}()
 	return func() { cancel(); <-done }, nil
 }

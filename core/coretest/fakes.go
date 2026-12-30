@@ -1,0 +1,111 @@
+package coretest
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/vahan-sahakyan/fewparts/core"
+)
+
+// FakeMemory keeps items in a slice. It is for tests, and it passes Memory too.
+type FakeMemory struct {
+	items []core.Item
+	last  int64
+}
+
+func (f *FakeMemory) Save(_ context.Context, i core.Item) (int64, error) {
+	for _, old := range f.items {
+		if i.Key != "" && i.Key == old.Key {
+			return old.ID, nil
+		}
+	}
+	f.last++
+	i.ID = f.last
+	f.items = append(f.items, i)
+	return i.ID, nil
+}
+
+func (f *FakeMemory) Search(_ context.Context, question string, limit int, kinds ...string) ([]core.Item, error) {
+	var found []core.Item
+	for _, i := range f.items {
+		hit := slices.ContainsFunc(core.Words(question), func(w string) bool {
+			return strings.Contains(strings.ToLower(i.Text), strings.TrimSuffix(w, "s"))
+		})
+		if hit && slices.Contains(kinds, i.Kind) && len(found) < limit {
+			found = append(found, i)
+		}
+	}
+	return found, nil
+}
+
+func (f *FakeMemory) List(_ context.Context, kind string) ([]core.Item, error) {
+	var found []core.Item
+	for _, i := range f.items {
+		if i.Kind == kind {
+			found = append(found, i)
+		}
+	}
+	slices.SortStableFunc(found, func(a, b core.Item) int { return a.At.Compare(b.At) })
+	return found, nil
+}
+
+func (f *FakeMemory) Delete(_ context.Context, id int64) error {
+	before := len(f.items)
+	f.items = slices.DeleteFunc(f.items, func(i core.Item) bool { return i.ID == id })
+	if len(f.items) == before {
+		return core.ErrNotFound
+	}
+	return nil
+}
+
+// FakeModel answers with a function.
+type FakeModel func(p core.Prompt) (core.Message, error)
+
+func (f FakeModel) Next(_ context.Context, p core.Prompt) (core.Message, error) { return f(p) }
+
+// Grows is a model that watches another one: every prompt has to begin with all of the one before,
+// answer included. A server that keeps what it has read then reads only what is new.
+// Changed counts the times that it did not, which should happen only when a conversation got too long.
+type Grows struct {
+	Model   core.Model
+	Changed int
+	Read    int // bytes that a server has to read, if it can only go on from the very end
+	seen    []core.Message
+}
+
+func (g *Grows) Next(ctx context.Context, p core.Prompt) (core.Message, error) {
+	same := len(p.Messages) > len(g.seen)
+	for i := range g.seen {
+		same = same && equal(p.Messages[i], g.seen[i])
+	}
+	start := len(g.seen)
+	if !same {
+		g.Changed++
+		start = 0
+		g.Read += len(p.System)
+	}
+	for _, m := range p.Messages[start:] {
+		g.Read += len(m.Text)
+	}
+	m, err := g.Model.Next(ctx, p)
+	m.Role = core.FromModel
+	g.seen = append(slices.Clone(p.Messages), m)
+	return m, err
+}
+
+func equal(a, b core.Message) bool {
+	return a.Role == b.Role && a.Text == b.Text && a.ID == b.ID && len(a.Calls) == len(b.Calls)
+}
+
+// Turns checks that a conversation has the order that model servers ask for.
+func Turns(t *testing.T, messages []core.Message) {
+	t.Helper()
+	for i, m := range messages {
+		if fromModel := m.Role == core.FromModel; fromModel != (i%2 == 1) && !(m.Role == core.FromTool && m.ID != "") {
+			t.Errorf("message %d of %d is from %s: %+v", i, len(messages), m.Role, messages)
+			return
+		}
+	}
+}

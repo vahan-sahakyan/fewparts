@@ -23,6 +23,7 @@ import (
 	"github.com/vahan-sahakyan/fewparts/core"
 	"github.com/vahan-sahakyan/fewparts/core/coretest"
 	"github.com/vahan-sahakyan/fewparts/sqlite"
+	"github.com/vahan-sahakyan/fewparts/tools"
 )
 
 const (
@@ -222,56 +223,58 @@ func (f *fakeTelegram) client() Client {
 }
 
 // start runs a bot. stop ends it the way a restart does.
-func (f *fakeTelegram) start(c core.Core) (stop func()) {
+func (f *fakeTelegram) start(a *core.Agent) (stop func()) {
 	ctx, cancel := context.WithCancel(f.t.Context())
 	done := make(chan struct{})
 	go func() {
-		Bot{Client: f.client(), Core: c, Owner: owner}.Run(ctx)
+		Bot{Client: f.client(), Agent: a, Owner: owner}.Run(ctx)
 		close(done)
 	}()
 	return func() { cancel(); <-done }
 }
 
+// agent has a memory, the tools for it, and a model if there is one.
+func agent(m core.Memory, model func(ctx context.Context, user string) (string, error)) *core.Agent {
+	a := &core.Agent{Memory: m, Tools: []core.Tool{tools.Remember{Memory: m}, tools.Pin{Memory: m}, tools.Find{Memory: m, Kinds: []string{core.Note}}, tools.Forget{Memory: m}}}
+	if model != nil {
+		a.Model = modelFunc(model)
+	}
+	return a
+}
+
 type modelFunc func(ctx context.Context, user string) (string, error)
 
-func (m modelFunc) Complete(ctx context.Context, _ string, said ...string) (string, error) {
-	return m(ctx, said[len(said)-1])
+func (m modelFunc) Next(ctx context.Context, p core.Prompt) (core.Message, error) {
+	text, err := m(ctx, p.Messages[len(p.Messages)-1].Text)
+	return core.Message{Text: text}, err
+}
+
+func save(t *testing.T, m core.Memory, text string) {
+	t.Helper()
+	if _, err := m.Save(t.Context(), core.Item{Kind: core.Note, Text: text, At: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestConversation(t *testing.T) {
-	model := modelFunc(func(_ context.Context, user string) (string, error) {
+	f := newFake(t)
+	defer f.start(agent(&coretest.FakeMemory{}, func(_ context.Context, user string) (string, error) {
 		if strings.Contains(user, "Where is the lamp?") {
 			return "On the top shelf.", nil
 		}
-		if user == "How are you?" {
-			return "Fine.", nil
-		}
-		return core.NothingSaved, nil
-	})
-	f := newFake(t)
-	defer f.start(core.Core{Memory: &coretest.FakeMemory{}, Model: model})()
+		return "Fine.", nil
+	}))()
 	for _, step := range []struct{ write, want string }{
-		{"Remember the lamp is on the top shelf", "Saved as 1. Undo: /delete_1"},
+		{"Remember the lamp is on the top shelf", "Saved as 1. Undo: /forget_1"},
 		{"How are you?", "Fine."},
-		{"/pin We live in number 12", "Saved as 2. Undo: /delete_2"},
-		{"Where is the lamp?", "On the top shelf.\n\nNotes that match:\n[1] 2026-01-01  The lamp is on the top shelf"},
-		{"Որտե՞ղ է lamp", "Notes that match:\n[1]"},
-		{"/ask shelf", "Notes that match:\n[1]"},
-		{"/ask What is my shoe size?", core.NothingSaved},
-		{"/save Buy oil?", "Saved as 3."},
-		{"/find oil", "[3] 2026-01-01  Buy oil?"},
-		{"/find nothing", core.NothingSaved},
-		{"/FIND", "like this: /find lamp"},
-		{"/ask", "like this: /ask"},
-		{"/delete_3", "Deleted 3."},
-		{"/delete 3", "There is no note 3."},
-		{"/delete the lamp", "like this: /delete 12"},
+		{"/pin We live in number 12", "Saved as 2. Undo: /forget_2"},
+		{"Where is the lamp?", "On the top shelf.\n\nFrom memory:\n[1] 2026-01-01  The lamp is on the top shelf"},
+		{"/find shelf", "[1] 2026-01-01  The lamp"},
+		{"/forget_1", "Forgotten: 1."},
 		{"/etc/hosts is broken", "I don't know /etc/hosts"},
-		{"/start", "I save it"},
-		{"/new", "Forgotten."},
 		{"", "plain text"}, // a photo or a voice message has no text
-		{"/save " + strings.Repeat("a", core.MaxText+1), "Not saved: the text is longer than 2000 characters."},
-		{"/save <b>5 < 6 & *stars*</b>", "Saved as 4."},
+		{"/remember " + strings.Repeat("a", core.MaxText+1), "The text is longer than 2000 characters."},
+		{"/remember <b>5 < 6 & *stars*</b>", "Saved as 3."},
 	} {
 		before := len(f.replies())
 		f.write(step.write)
@@ -291,11 +294,10 @@ func TestConversation(t *testing.T) {
 
 func TestStrangers(t *testing.T) {
 	memory := &coretest.FakeMemory{}
-	c := core.Core{Memory: memory}
-	c.Save(t.Context(), "The spare key is under the flowerpot", false)
+	save(t, memory, "The spare key is under the flowerpot")
 	f := newFake(t)
-	stop := f.start(c)
-	for _, text := range []string{"/start", "Where is the key?", "/find key", "/delete 1", "I was here"} {
+	stop := f.start(agent(memory, nil))
+	for _, text := range []string{"/start", "Where is the key?", "/find key", "/forget 1", "I was here"} {
 		f.add(stranger, stranger, text, false)
 		f.add(owner, -1000, text, false)    // the owner, in a group
 		f.add(stranger, -1000, text, false) // someone else, in a group
@@ -311,7 +313,7 @@ func TestStrangers(t *testing.T) {
 	if got := f.replies(); len(got) != 0 || f.actions != 0 {
 		t.Errorf("a stranger got something: %q, %d actions", got, f.actions)
 	}
-	if notes, _ := memory.Search(t.Context(), "key here", 10); len(notes) != 1 {
+	if notes, _ := memory.Search(t.Context(), "key here", 10, core.Note); len(notes) != 1 {
 		t.Errorf("a stranger changed the notes: %v", notes)
 	}
 }
@@ -344,7 +346,7 @@ func TestNothingLostNothingTwice(t *testing.T) {
 	const count = 60
 	go func() {
 		for i := range count {
-			f.write(fmt.Sprintf("lamp number%d", i))
+			f.write(fmt.Sprintf("Remember lamp number%d", i))
 			time.Sleep(3 * time.Millisecond)
 		}
 	}()
@@ -355,7 +357,7 @@ func TestNothingLostNothingTwice(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		stop := f.start(core.Core{Memory: db})
+		stop := f.start(agent(db, nil))
 		time.Sleep(time.Duration(restarts%40) * time.Millisecond)
 		stop()
 		db.Close()
@@ -365,7 +367,7 @@ func TestNothingLostNothingTwice(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	notes, err := db.Search(t.Context(), "lamp", 1000)
+	notes, err := db.Search(t.Context(), "lamp", 1000, core.Note)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -389,30 +391,30 @@ func TestNothingLostNothingTwice(t *testing.T) {
 func TestNumbersStartLower(t *testing.T) {
 	memory := &coretest.FakeMemory{}
 	f := newFake(t)
-	defer f.start(core.Core{Memory: memory})()
-	f.write("first lamp")
+	defer f.start(agent(memory, nil))()
+	f.write("/remember first lamp")
 	f.settled()
 	time.Sleep(30 * time.Millisecond) // an empty answer or two
 	f.mu.Lock()
 	f.next = 5
 	f.mu.Unlock()
-	f.write("second lamp")
+	f.write("/remember second lamp")
 	f.settled()
-	if notes, _ := memory.Search(t.Context(), "lamp", 10); len(notes) != 2 {
+	if notes, _ := memory.Search(t.Context(), "lamp", 10, core.Note); len(notes) != 2 {
 		t.Fatalf("got %v, want 2 notes", notes)
 	}
 }
 
 func TestSlowAndStoppedModel(t *testing.T) {
 	memory := &coretest.FakeMemory{}
-	core.Core{Memory: memory}.Save(t.Context(), "The lamp is on the top shelf", false)
+	save(t, memory, "The lamp is on the top shelf")
 
 	t.Run("slow", func(t *testing.T) {
 		f := newFake(t)
-		defer f.start(core.Core{Memory: memory, Model: modelFunc(func(context.Context, string) (string, error) {
+		defer f.start(agent(memory, func(context.Context, string) (string, error) {
 			time.Sleep(30 * second)
 			return "On the top shelf.", nil
-		})})()
+		}))()
 		f.write("Where is the lamp?", "Remember to buy oil")
 		f.settled()
 		got := f.replies()
@@ -426,9 +428,9 @@ func TestSlowAndStoppedModel(t *testing.T) {
 
 	t.Run("stopped", func(t *testing.T) {
 		f := newFake(t)
-		defer f.start(core.Core{Memory: memory, Model: modelFunc(func(context.Context, string) (string, error) {
+		defer f.start(agent(memory, func(context.Context, string) (string, error) {
 			return "", errors.New("connection refused")
-		})})()
+		}))()
 		f.write("Where is the lamp?")
 		f.settled()
 		if got := f.replies(); len(got) != 1 || !strings.Contains(got[0], "gave no answer") || !strings.Contains(got[0], "top shelf") {
@@ -439,17 +441,17 @@ func TestSlowAndStoppedModel(t *testing.T) {
 	t.Run("restart while it thinks", func(t *testing.T) {
 		f := newFake(t)
 		thinking := make(chan struct{}, 1)
-		stop := f.start(core.Core{Memory: memory, Model: modelFunc(func(ctx context.Context, _ string) (string, error) {
+		stop := f.start(agent(memory, func(ctx context.Context, _ string) (string, error) {
 			thinking <- struct{}{}
 			<-ctx.Done()
 			return "", ctx.Err()
-		})})
+		}))
 		f.write("Where is the lamp?")
 		<-thinking
 		stop()
-		defer f.start(core.Core{Memory: memory, Model: modelFunc(func(context.Context, string) (string, error) {
+		defer f.start(agent(memory, func(context.Context, string) (string, error) {
 			return "On the top shelf.", nil
-		})})()
+		}))()
 		f.settled()
 		if got := f.replies(); len(got) == 0 || !strings.HasPrefix(got[len(got)-1], "On the top shelf") {
 			t.Errorf("the question got lost: %q", got)
@@ -463,20 +465,20 @@ type brokenMemory struct {
 	left int
 }
 
-func (b *brokenMemory) Save(ctx context.Context, n core.Note) (int64, error) {
+func (b *brokenMemory) Save(ctx context.Context, i core.Item) (int64, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.left > 0 {
 		b.left--
 		return 0, errors.New("disk full")
 	}
-	return b.Memory.Save(ctx, n)
+	return b.Memory.Save(ctx, i)
 }
 
 func TestStorageTrouble(t *testing.T) {
 	f := newFake(t)
-	defer f.start(core.Core{Memory: &brokenMemory{Memory: &coretest.FakeMemory{}, left: 3}})()
-	f.write("Buy lamp oil")
+	defer f.start(agent(&brokenMemory{Memory: &coretest.FakeMemory{}, left: 3}, nil))()
+	f.write("Remember to buy lamp oil")
 	f.settled()
 	got := f.replies()
 	if len(got) != 2 || !strings.Contains(got[0], "keep trying") || !strings.HasPrefix(got[1], "Saved as 1.") {
@@ -487,10 +489,10 @@ func TestStorageTrouble(t *testing.T) {
 func TestLongAnswer(t *testing.T) {
 	memory := &coretest.FakeMemory{}
 	for range 5 {
-		core.Core{Memory: memory}.Save(t.Context(), "lamp "+strings.Repeat("Ջահ 💡 ", 300), false)
+		save(t, memory, "lamp "+strings.Repeat("Ջահ 💡 ", 300))
 	}
 	f := newFake(t)
-	defer f.start(core.Core{Memory: memory})()
+	defer f.start(agent(memory, nil))()
 	f.write("/find lamp")
 	f.settled()
 	got := f.replies()

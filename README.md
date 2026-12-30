@@ -1,6 +1,6 @@
 # fewparts
 
-A small Go service, about 1,500 lines, that you can read in one sitting, copy, and run on one cheap Linux machine.
+A small Go service, under 2,000 lines, that you can read in one sitting, copy, and run on one cheap Linux machine.
 Next to it are short recipes: which tools to combine, what they cost, and when to switch.
 
 - **One binary, one database file.** SQLite is built in. No containers, no C compiler.

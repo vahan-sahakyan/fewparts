@@ -133,3 +133,45 @@ func TestChat(t *testing.T) {
 		t.Errorf("a message of %d bytes", len(model.user))
 	}
 }
+
+type titler func(note string) (string, error)
+
+func (f titler) Complete(_ context.Context, _ string, said ...string) (string, error) {
+	return f(said[len(said)-1])
+}
+
+func TestWriteTitles(t *testing.T) {
+	memory := &coretest.FakeMemory{}
+	c := core.Core{Memory: memory}
+	c.Save(t.Context(), "The spare key is under the flowerpot", false)
+	c.Save(t.Context(), "Buy lamp oil", false)
+	if err := c.WriteTitles(t.Context()); !errors.Is(err, core.ErrNoModel) {
+		t.Errorf("no model: got %v", err)
+	}
+
+	// The model stops after the first note. The next call goes on with the second.
+	calls := 0
+	c.Model = titler(func(note string) (string, error) {
+		if calls++; calls == 2 {
+			return "", errors.New("down")
+		}
+		if strings.Contains(note, "flowerpot") {
+			return "Title: Locked out, door, door, DOOR", nil
+		}
+		return "?!", nil // no usable word: the note is not tried again
+	})
+	if err := c.WriteTitles(t.Context()); err == nil {
+		t.Error("the model was down, and there was no error")
+	}
+	for range 2 {
+		if err := c.WriteTitles(t.Context()); err != nil {
+			t.Error(err)
+		}
+	}
+	if calls != 3 {
+		t.Errorf("%d model calls, want 3", calls)
+	}
+	if got, err := c.Find(t.Context(), "I'm locked out"); err != nil || len(got) != 1 || !strings.Contains(got[0].Text, "flowerpot") {
+		t.Errorf("got %v, %v", got, err)
+	}
+}

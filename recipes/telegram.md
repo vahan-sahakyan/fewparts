@@ -81,6 +81,8 @@ Good to know:
 
 - If the program is off for more than 24 hours, Telegram drops what you sent before that.
 - Messages are handled one by one. A note sent while the model works is saved after the answer.
+- About a minute after a save, the model gives the note a hidden title with other words for it, so that `I'm locked out` can find the spare key.
+  Your own words count double, and a poor title only means that the note is found by its own words, or now and then when it shouldn't be.
 - Only text is read. Photos, voice messages and edits get a reply that says so.
 - The token got out? Get a new one from @BotFather, then repeat step 2.
 

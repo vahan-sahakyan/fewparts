@@ -84,3 +84,41 @@ func TestRefusesNewerFile(t *testing.T) {
 		t.Fatal("opened a file from a newer version of the program")
 	}
 }
+
+// A file from before there were titles keeps its notes, finds them, and lets them have titles.
+func TestOldFileGetsTitles(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "notes.db")
+	all := migrations
+	migrations = all[:2]
+	old, err := Open(t.Context(), path)
+	migrations = all
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		"INSERT INTO notes (text, pinned, at) VALUES ('The spare key is under the flowerpot', 0, 1)",
+		"INSERT INTO notes (text, pinned, at) VALUES ('Buy lamp oil', 0, 1)",
+		"DELETE FROM notes WHERE id = 2",
+	} {
+		if _, err := old.db.ExecContext(t.Context(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old.Close()
+
+	db := openTest(t, path)
+	if err := db.SetTitle(t.Context(), 1, "locked door"); err != nil {
+		t.Fatal(err)
+	}
+	for question, want := range map[string]int{"flowerpot": 1, "door": 1, "lamp": 0} {
+		if got, err := db.Search(t.Context(), question, 5); err != nil || len(got) != want {
+			t.Errorf("%q: got %v, %v, want %d", question, got, err, want)
+		}
+	}
+	if err := db.Delete(t.Context(), 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.db.ExecContext(t.Context(), "INSERT INTO notes_fts(notes_fts, rank) VALUES ('integrity-check', 1)"); err != nil {
+		t.Errorf("the search index does not fit the notes: %v", err)
+	}
+}

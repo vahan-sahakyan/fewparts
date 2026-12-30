@@ -33,6 +33,23 @@ var migrations = []string{
 	END;`,
 	`ALTER TABLE notes ADD COLUMN key TEXT;
 	CREATE UNIQUE INDEX notes_key ON notes(key);`,
+	// title is NULL until there is one. The search index is made again, with the title next to the text.
+	`ALTER TABLE notes ADD COLUMN title TEXT;
+	DROP TRIGGER notes_insert;
+	DROP TRIGGER notes_delete;
+	DROP TABLE notes_fts;
+	CREATE VIRTUAL TABLE notes_fts USING fts5(text, title, content='notes', content_rowid='id', tokenize='porter unicode61');
+	CREATE TRIGGER notes_insert AFTER INSERT ON notes BEGIN
+		INSERT INTO notes_fts(rowid, text, title) VALUES (new.id, new.text, new.title);
+	END;
+	CREATE TRIGGER notes_delete AFTER DELETE ON notes BEGIN
+		INSERT INTO notes_fts(notes_fts, rowid, text, title) VALUES ('delete', old.id, old.text, old.title);
+	END;
+	CREATE TRIGGER notes_title AFTER UPDATE OF title ON notes BEGIN
+		INSERT INTO notes_fts(notes_fts, rowid, text, title) VALUES ('delete', old.id, old.text, old.title);
+		INSERT INTO notes_fts(rowid, text, title) VALUES (new.id, new.text, new.title);
+	END;
+	INSERT INTO notes_fts(notes_fts) VALUES ('rebuild');`,
 }
 
 type DB struct{ db *sql.DB }
@@ -108,14 +125,23 @@ func (d *DB) Search(ctx context.Context, question string, limit int) ([]core.Not
 	if len(words) == 0 {
 		return nil, nil
 	}
+	// The person's own words count twice as much as the title.
 	// Words holds only letters and digits, so quoting each one is enough.
 	match := `"` + strings.Join(words, `" OR "`) + `"`
 	return d.query(ctx, `SELECT n.id, n.text, n.pinned, n.at FROM notes_fts f JOIN notes n ON n.id = f.rowid
-		WHERE notes_fts MATCH ? ORDER BY f.rank LIMIT ?`, match, limit)
+		WHERE notes_fts MATCH ? ORDER BY bm25(notes_fts, 2, 1) LIMIT ?`, match, limit)
 }
 
 func (d *DB) Pinned(ctx context.Context) ([]core.Note, error) {
 	return d.query(ctx, "SELECT id, text, pinned, at FROM notes WHERE pinned ORDER BY id")
+}
+
+func (d *DB) Untitled(ctx context.Context, limit int) ([]core.Note, error) {
+	return d.query(ctx, "SELECT id, text, pinned, at FROM notes WHERE title IS NULL ORDER BY id LIMIT ?", limit)
+}
+
+func (d *DB) SetTitle(ctx context.Context, id int64, title string) error {
+	return one(d.db.ExecContext(ctx, "UPDATE notes SET title = ? WHERE id = ?", title, id))
 }
 
 func (d *DB) query(ctx context.Context, q string, args ...any) ([]core.Note, error) {
@@ -138,7 +164,11 @@ func (d *DB) query(ctx context.Context, q string, args ...any) ([]core.Note, err
 }
 
 func (d *DB) Delete(ctx context.Context, id int64) error {
-	res, err := d.db.ExecContext(ctx, "DELETE FROM notes WHERE id = ?", id)
+	return one(d.db.ExecContext(ctx, "DELETE FROM notes WHERE id = ?", id))
+}
+
+// one turns "nothing was changed" into ErrNotFound.
+func one(res sql.Result, err error) error {
 	if err != nil {
 		return err
 	}

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/vahan-sahakyan/fewparts/core"
 )
@@ -19,7 +20,11 @@ const schema = `CREATE TABLE IF NOT EXISTS notes (
 	key    text        UNIQUE
 );
 ALTER TABLE notes ADD COLUMN IF NOT EXISTS key text UNIQUE; -- tables from before there was a key
-CREATE INDEX IF NOT EXISTS notes_words ON notes USING gin (to_tsvector('english', text));`
+ALTER TABLE notes ADD COLUMN IF NOT EXISTS title text; -- NULL until there is one
+DROP INDEX IF EXISTS notes_words;
+CREATE INDEX IF NOT EXISTS notes_all_words ON notes USING gin (to_tsvector('english', text || ' ' || coalesce(title, '')));`
+
+const words = "to_tsvector('english', text || ' ' || coalesce(title, ''))"
 
 type DB struct{ pool *pgxpool.Pool }
 
@@ -46,13 +51,21 @@ func (d *DB) Save(ctx context.Context, n core.Note) (id int64, err error) {
 
 func (d *DB) Search(ctx context.Context, question string, limit int) ([]core.Note, error) {
 	return d.query(ctx, `SELECT id, text, pinned, at, coalesce(key, '') FROM notes, websearch_to_tsquery('english', $1) q
-		WHERE to_tsvector('english', text) @@ q
-		ORDER BY ts_rank(to_tsvector('english', text), q) DESC, id LIMIT $2`,
+		WHERE `+words+` @@ q
+		ORDER BY ts_rank(`+words+`, q) DESC, id LIMIT $2`,
 		strings.Join(core.Words(question), " OR "), limit)
 }
 
 func (d *DB) Pinned(ctx context.Context) ([]core.Note, error) {
 	return d.query(ctx, "SELECT id, text, pinned, at, coalesce(key, '') FROM notes WHERE pinned ORDER BY id")
+}
+
+func (d *DB) Untitled(ctx context.Context, limit int) ([]core.Note, error) {
+	return d.query(ctx, "SELECT id, text, pinned, at, coalesce(key, '') FROM notes WHERE title IS NULL ORDER BY id LIMIT $1", limit)
+}
+
+func (d *DB) SetTitle(ctx context.Context, id int64, title string) error {
+	return one(d.pool.Exec(ctx, "UPDATE notes SET title = $1 WHERE id = $2", title, id))
 }
 
 func (d *DB) query(ctx context.Context, q string, args ...any) ([]core.Note, error) {
@@ -64,7 +77,11 @@ func (d *DB) query(ctx context.Context, q string, args ...any) ([]core.Note, err
 }
 
 func (d *DB) Delete(ctx context.Context, id int64) error {
-	tag, err := d.pool.Exec(ctx, "DELETE FROM notes WHERE id = $1", id)
+	return one(d.pool.Exec(ctx, "DELETE FROM notes WHERE id = $1", id))
+}
+
+// one turns "nothing was changed" into ErrNotFound.
+func one(tag pgconn.CommandTag, err error) error {
 	if err == nil && tag.RowsAffected() == 0 {
 		err = core.ErrNotFound
 	}

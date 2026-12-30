@@ -25,6 +25,9 @@ const (
 
 	maxMessage   = 1000 // the same for Chat, which needs room for what was said before
 	maxChatNotes = 1000
+
+	maxTitled = 600 // of a note, when the model writes its title
+	maxTitle  = 150
 )
 
 var (
@@ -48,6 +51,11 @@ type Memory interface {
 	Search(ctx context.Context, question string, limit int) ([]Note, error)
 	Pinned(ctx context.Context) ([]Note, error)
 	Delete(ctx context.Context, id int64) error // ErrNotFound if it is not there
+
+	// Search also finds a note by the words of its title. Untitled returns the notes that
+	// SetTitle was never called for, oldest first. An empty title counts as one.
+	Untitled(ctx context.Context, limit int) ([]Note, error)
+	SetTitle(ctx context.Context, id int64, title string) error // ErrNotFound if it is not there
 }
 
 // Model turns a conversation into the next reply. Every implementation must pass coretest.Model.
@@ -85,6 +93,44 @@ func (c Core) Find(ctx context.Context, question string) ([]Note, error) {
 
 func (c Core) Delete(ctx context.Context, id int64) error {
 	return c.Memory.Delete(ctx, id)
+}
+
+const titleSystem = `You write search words for a note, so that the person finds it later with other words.
+Reply with one line: a short title, then five or six everyday words the person might use when they need the note.
+Do not explain.`
+
+// WriteTitles gives every note without a title one, so that Search finds it by more than its own words.
+// It is slow with a small model, so run it on the side. After an error, call it again later.
+func (c Core) WriteTitles(ctx context.Context) error {
+	if c.Model == nil {
+		return ErrNoModel
+	}
+	for {
+		notes, err := c.Memory.Untitled(ctx, 1) // one at a time, because a note can be deleted meanwhile
+		if err != nil || len(notes) == 0 {
+			return err
+		}
+		reply, err := c.Model.Complete(ctx, titleSystem, "Note: "+cut(notes[0].Text, maxTitled))
+		if err != nil {
+			return err
+		}
+		if err := c.Memory.SetTitle(ctx, notes[0].ID, title(reply)); err != nil && !errors.Is(err, ErrNotFound) {
+			return err
+		}
+	}
+}
+
+// title keeps the words worth searching for, each once: a small model likes to repeat itself.
+func title(reply string) string {
+	seen := map[string]bool{}
+	var words []string
+	for _, w := range Words(cut(reply, maxTitle)) {
+		if !seen[w] && w != "title" && w != "note" && w != "search" && w != "words" {
+			seen[w] = true
+			words = append(words, w)
+		}
+	}
+	return strings.Join(words, " ")
 }
 
 // Answer always carries the notes that match, also those the model had no room for.

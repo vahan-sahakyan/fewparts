@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"log"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -136,11 +137,37 @@ func run(ctx context.Context, args []string) error {
 			return err
 		}
 		defer stopBot()
+		stopTitles := keepTitled(ctx, c, time.Minute)
+		defer stopTitles()
 		return serve(ctx, env("INBOX_ADDR", "127.0.0.1:8080"), handler(c, token, db.Ping), timeout)
 	default:
 		return errUsage
 	}
 	return nil
+}
+
+// keepTitled looks for notes without a title now and then: new ones, and those the model missed while
+// it was down. Not at once after a save, because the next message should not have to wait for a title.
+func keepTitled(ctx context.Context, c core.Core, every time.Duration) (stop func()) {
+	if c.Model == nil {
+		return func() {}
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(every):
+			}
+			if err := c.WriteTitles(ctx); err != nil && ctx.Err() == nil {
+				log.Print("titles: ", err)
+			}
+		}
+	}()
+	return func() { cancel(); <-done }
 }
 
 func env(name, fallback string) string {

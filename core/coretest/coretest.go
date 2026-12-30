@@ -80,10 +80,36 @@ func Memory(t *testing.T, m core.Memory) {
 		t.Fatalf("two keys, three saves: got %d notes, want 2", len(got))
 	}
 
+	// A title is one more way to find a note. Setting it does not change the note.
+	untitled, err := m.Untitled(ctx, 2)
+	if err != nil || len(untitled) != 2 || untitled[0].ID != key || untitled[0].Text != "The spare key is under the flowerpot" {
+		t.Fatalf("untitled: got %v, %v, want 2 notes, first %d", untitled, err, key)
+	}
+	for _, title := range []string{"garden", "locked out door"} { // the second replaces the first
+		if err := m.SetTitle(ctx, key, title); err != nil {
+			t.Fatalf("set title: %v", err)
+		}
+	}
+	if got := search("who locked the door?", 5); len(got) != 1 || got[0].ID != key || got[0].Text != "The spare key is under the flowerpot" {
+		t.Fatalf("search by title: got %v, want only note %d", got, key)
+	}
+	if got := search("garden", 5); len(got) != 0 {
+		t.Fatalf("an old title is still found: %v", got)
+	}
+	if err := m.SetTitle(ctx, wifi, ""); err != nil {
+		t.Fatalf("empty title: %v", err)
+	}
+	if untitled, err = m.Untitled(ctx, 1); err != nil || len(untitled) != 1 || untitled[0].ID == key || untitled[0].ID == wifi {
+		t.Fatalf("untitled after two titles: got %v, %v", untitled, err)
+	}
+	if err := m.SetTitle(ctx, 1<<40, "nothing"); !errors.Is(err, core.ErrNotFound) {
+		t.Fatalf("title for no note: got %v, want ErrNotFound", err)
+	}
+
 	if err := m.Delete(ctx, key); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
-	if got := search("flowerpot", 5); len(got) != 0 {
+	if got := search("flowerpot locked", 5); len(got) != 0 {
 		t.Fatalf("a deleted note is still found: %v", got)
 	}
 	if err := m.Delete(ctx, key); !errors.Is(err, core.ErrNotFound) {
@@ -113,8 +139,9 @@ func Model(t *testing.T, m core.Model) {
 
 // FakeMemory keeps notes in a slice. It is for tests, and it passes Memory too.
 type FakeMemory struct {
-	notes []core.Note
-	last  int64
+	notes  []core.Note
+	titles map[int64]string
+	last   int64
 }
 
 func (f *FakeMemory) Save(_ context.Context, n core.Note) (int64, error) {
@@ -132,7 +159,7 @@ func (f *FakeMemory) Save(_ context.Context, n core.Note) (int64, error) {
 func (f *FakeMemory) Search(_ context.Context, question string, limit int) ([]core.Note, error) {
 	var found []core.Note
 	for _, n := range f.notes {
-		text := strings.ToLower(n.Text)
+		text := strings.ToLower(n.Text + " " + f.titles[n.ID])
 		hit := slices.ContainsFunc(core.Words(question), func(w string) bool {
 			return strings.Contains(text, strings.TrimSuffix(w, "s"))
 		})
@@ -151,6 +178,27 @@ func (f *FakeMemory) Pinned(context.Context) ([]core.Note, error) {
 		}
 	}
 	return found, nil
+}
+
+func (f *FakeMemory) Untitled(_ context.Context, limit int) ([]core.Note, error) {
+	var found []core.Note
+	for _, n := range f.notes {
+		if _, ok := f.titles[n.ID]; !ok && len(found) < limit {
+			found = append(found, n)
+		}
+	}
+	return found, nil
+}
+
+func (f *FakeMemory) SetTitle(_ context.Context, id int64, title string) error {
+	if !slices.ContainsFunc(f.notes, func(n core.Note) bool { return n.ID == id }) {
+		return core.ErrNotFound
+	}
+	if f.titles == nil {
+		f.titles = map[int64]string{}
+	}
+	f.titles[id] = title
+	return nil
 }
 
 func (f *FakeMemory) Delete(_ context.Context, id int64) error {

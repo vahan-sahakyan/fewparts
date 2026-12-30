@@ -40,7 +40,8 @@ settings, from the environment:
   MODEL_ABOUT     who the model is, for example: Your name is Ada. You run on a small server at home.
   EMBED_URL       a model that compares meanings, for example http://127.0.0.1:8082/v1; empty means words only
   EMBED_NAME, EMBED_QUESTION, EMBED_TEXT   its name, and what it wants in front of a question and of a text
-  EMBED_LEAST     how near a meaning has to be, from 0 to 1 (0.5)
+  EMBED_LEAST     how near a meaning has to be, from 0 to 1 (0.5). go test ./measure shows a good number
+  EMBED_LEAST_TOOL   the same for choosing a tool (EMBED_LEAST)
   TOOL_CALLS      on: the model chooses the tools. off, the default: the program does, and the model fills in the rest
   KEEP_SAID       on: keep what you say in a conversation, so that a later one can find it. off, the default
   TZ              your time zone, for example Europe/Paris, if the server runs on another
@@ -92,11 +93,15 @@ func run(ctx context.Context, args []string) error {
 		if err != nil {
 			return fmt.Errorf("EMBED_LEAST: %w", err)
 		}
+		leastTool, err := strconv.ParseFloat(env("EMBED_LEAST_TOOL", fmt.Sprint(least)), 64)
+		if err != nil {
+			return fmt.Errorf("EMBED_LEAST_TOOL: %w", err)
+		}
 		db.Least, db.Meaning = least, &llm.Embedder{
 			Client:   llm.Client{URL: url, Name: os.Getenv("EMBED_NAME"), Timeout: 20 * time.Second},
 			Question: os.Getenv("EMBED_QUESTION"), Text: os.Getenv("EMBED_TEXT"),
 		}
-		pick = &core.ByMeaning{Meaning: db.Meaning, Least: least}
+		pick = &core.ByMeaning{Meaning: db.Meaning, Least: leastTool}
 	}
 	// Every way in gets an agent of its own, which is a conversation of its own.
 	newAgent := func() *core.Agent {

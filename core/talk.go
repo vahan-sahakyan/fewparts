@@ -141,11 +141,11 @@ var aboutTime = regexp.MustCompile(`(?i)\b(date|day|today|tonight|tomorrow|yeste
 // compose writes the text that the model gets for a message: what may help, then the message,
 // then how to fill in the form, if there is one. It returns the items that it had space for.
 func (a *Agent) compose(text string, recalled []Item, tool Tool) (string, []Item) {
-	a.talk.shorten(a.room(40)) // first, because after that some items are fresh again
+	a.talk.shorten(a.room(50)) // first, because after that some items are fresh again
 	sent := a.talk.before
 	along := a.talk.fresh(recalled)
 	if len(along) > 0 {
-		list, n := lines(along, a.room(22))
+		list, n := lines(along, a.room(20))
 		sent += "From memory:\n" + list + "\n"
 		along = along[:n]
 	}

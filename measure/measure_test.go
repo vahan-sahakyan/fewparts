@@ -1,0 +1,325 @@
+// Package measure tells you how good your models are at this job, on your machine:
+//
+//	MODEL_URL=http://127.0.0.1:8081/v1 EMBED_URL=http://127.0.0.1:8082/v1 go test -v -count=1 -timeout 60m ./measure
+//
+// Without the addresses it does nothing. It uses made-up texts and never opens your memory.
+// Pick one part with -run Find, -run Pick, -run ToolsByProgram, -run ToolsByModel or -run Talk.
+package measure
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	_ "embed"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/vahan-sahakyan/fewparts/core"
+	"github.com/vahan-sahakyan/fewparts/llm"
+	"github.com/vahan-sahakyan/fewparts/sqlite"
+	"github.com/vahan-sahakyan/fewparts/tools"
+)
+
+//go:embed messages.json
+var raw []byte
+
+var data struct {
+	Notes   []string
+	Find    [][3]any    // a message, the number of its note, and whether it uses the words of the note
+	Nothing []string    // messages that no note fits
+	Tools   [][3]string // a message, its tool, and the time in it
+}
+
+// spent adds up what a llama.cpp server says about its work. Other servers don't say it.
+var spent struct {
+	Cached float64 `json:"cache_n"`
+	Read   float64 `json:"prompt_n"`
+	Wrote  float64 `json:"predicted_n"`
+}
+
+type listen struct{ http.RoundTripper }
+
+func (l listen) RoundTrip(r *http.Request) (*http.Response, error) {
+	res, err := l.RoundTripper.RoundTrip(r)
+	if err != nil {
+		return nil, err
+	}
+	body, err := io.ReadAll(res.Body)
+	res.Body.Close()
+	res.Body = io.NopCloser(bytes.NewReader(body))
+	one := struct {
+		Timings *struct {
+			Cached float64 `json:"cache_n"`
+			Read   float64 `json:"prompt_n"`
+			Wrote  float64 `json:"predicted_n"`
+		} `json:"timings"`
+	}{}
+	if json.Unmarshal(body, &one) == nil && one.Timings != nil {
+		spent.Cached += one.Timings.Cached
+		spent.Read += one.Timings.Read
+		spent.Wrote += one.Timings.Wrote
+	}
+	return res, err
+}
+
+func TestMain(m *testing.M) {
+	if err := json.Unmarshal(raw, &data); err != nil {
+		panic(err)
+	}
+	http.DefaultTransport = listen{http.DefaultTransport}
+	os.Exit(m.Run())
+}
+
+func model(t *testing.T) core.Model {
+	url := os.Getenv("MODEL_URL")
+	if url == "" {
+		t.Skip("MODEL_URL is not set")
+	}
+	return llm.Client{URL: url, Name: os.Getenv("MODEL_NAME"), Key: os.Getenv("MODEL_KEY"), Timeout: 5 * time.Minute}
+}
+
+func meaning() core.Meaning {
+	url := os.Getenv("EMBED_URL")
+	if url == "" {
+		return nil
+	}
+	return &llm.Embedder{Client: llm.Client{URL: url, Name: os.Getenv("EMBED_NAME"), Timeout: time.Minute},
+		Question: os.Getenv("EMBED_QUESTION"), Text: os.Getenv("EMBED_TEXT")}
+}
+
+func least(names ...string) float64 {
+	for _, name := range names {
+		if n, err := strconv.ParseFloat(os.Getenv(name), 64); err == nil {
+			return n
+		}
+	}
+	return 0.5
+}
+
+var steps = []float64{0.2, 0.25, 0.3, 0.35, 0.4, 0.45, 0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85}
+
+func memory(t *testing.T) *sqlite.DB {
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "memory.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	return db
+}
+
+// Does memory find the right note, and does it stay quiet when there is none? One line for each EMBED_LEAST.
+func TestFind(t *testing.T) {
+	db := memory(t)
+	for _, n := range data.Notes {
+		if _, err := db.Save(t.Context(), core.Item{Kind: core.Note, Text: n, At: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	search := func(text string) []core.Item {
+		found, err := db.Search(t.Context(), text, 3, core.Note) // as many as a message gets
+		if err != nil {
+			t.Fatal(err)
+		}
+		return found
+	}
+	score := func(name string, details bool) {
+		first, three, quiet, missed := 0, 0, 0, ""
+		began := time.Now()
+		for _, f := range data.Find {
+			place := slices.IndexFunc(search(f[0].(string)), func(i core.Item) bool { return i.ID == int64(f[1].(float64)) })
+			if place == 0 {
+				first++
+			}
+			if place >= 0 {
+				three++
+			} else {
+				missed += "\n    missed: " + f[0].(string)
+			}
+		}
+		for _, text := range data.Nothing {
+			if len(search(text)) == 0 {
+				quiet++
+			}
+		}
+		took := time.Since(began).Seconds() / float64(len(data.Find)+len(data.Nothing))
+		if !details {
+			missed = ""
+		}
+		fmt.Printf("%-14s right note %2d of %d, first in the list %2d. Quiet when nothing fits: %2d of %d. %.2f s for a message%s\n",
+			name, three, len(data.Find), first, quiet, len(data.Nothing), took, missed)
+	}
+	score("words", false)
+	if db.Meaning = meaning(); db.Meaning == nil {
+		fmt.Println("EMBED_URL is not set, so there is nothing to compare")
+		return
+	}
+	began := time.Now()
+	search("hello")
+	fmt.Printf("%d notes got their vectors in %.1f s\n", len(data.Notes), time.Since(began).Seconds())
+	for _, db.Least = range steps {
+		score(fmt.Sprintf("meaning %.2f", db.Least), false)
+	}
+	db.Least = least("EMBED_LEAST")
+	score("EMBED_LEAST", true)
+}
+
+// Does the meaning of a message lead to its tool? This needs no chat model. One line for each EMBED_LEAST_TOOL.
+func TestPick(t *testing.T) {
+	m := meaning()
+	if m == nil {
+		t.Skip("EMBED_URL is not set")
+	}
+	all := []core.Tool{tools.Remember{}, tools.Status{}, tools.Remind{}}
+	pick := &core.ByMeaning{Meaning: m}
+	for _, pick.Least = range steps {
+		right, wanted, wrong, alarms, plain := 0, 0, 0, 0, len(data.Find)
+		tool := func(text string) string {
+			got, err := pick.Pick(t.Context(), text, all)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got == nil {
+				return ""
+			}
+			return got.About().Name
+		}
+		for _, line := range data.Tools {
+			got := tool(line[0])
+			switch {
+			case line[1] == "":
+				if plain++; got != "" {
+					alarms++
+				}
+			case got == line[1]:
+				right++
+				wanted++
+			default:
+				if wanted++; got != "" {
+					wrong++
+				}
+			}
+		}
+		for _, f := range data.Find { // questions about notes need no tool
+			if tool(f[0].(string)) != "" {
+				alarms++
+			}
+		}
+		fmt.Printf("%.2f  right tool %2d of %d, another one %d. A tool that nobody asked for: %d of %d\n", pick.Least, right, wanted, wrong, alarms, plain)
+	}
+}
+
+// spy is a tool that does nothing, and tells which calls were good enough to run.
+type spy struct {
+	core.Tool
+	used *string
+}
+
+func (s spy) About() core.About {
+	about := s.Tool.About()
+	about.Asks = false
+	return about
+}
+
+func (s spy) Check(ctx context.Context, c core.Call) (string, error) {
+	would, err := s.Tool.Check(ctx, c)
+	if _, unclear := err.(core.Unclear); err == nil || unclear {
+		*s.used += strings.TrimSpace(s.About().Name + " " + string(c.Args))
+	}
+	return would, err
+}
+
+func (s spy) Run(context.Context, core.Call) (core.Outcome, error) {
+	return core.Outcome{Text: "Done.", Final: true}, nil
+}
+
+func agent(t *testing.T, used *string) *core.Agent {
+	db := memory(t)
+	a := &core.Agent{Memory: db, Model: model(t), About: os.Getenv("MODEL_ABOUT"),
+		Tools: []core.Tool{spy{tools.Remember{Memory: db}, used}, spy{tools.Status{}, used}, spy{tools.Remind{Memory: db}, used}}}
+	if m := meaning(); m != nil {
+		a.Pick = &core.ByMeaning{Meaning: m, Least: least("EMBED_LEAST_TOOL", "EMBED_LEAST")}
+	}
+	return a
+}
+
+// The program chooses the tool, and the model fills in the form.
+func TestToolsByProgram(t *testing.T) { toolCalls(t, false) }
+
+// The model chooses the tool by itself, with tool calls.
+func TestToolsByModel(t *testing.T) { toolCalls(t, true) }
+
+func toolCalls(t *testing.T, byModel bool) {
+	var used string
+	a := agent(t, &used)
+	a.Calls = byModel
+	var took []float64
+	right, all := map[string]int{}, map[string]int{}
+	times, timed, before := 0, 0, spent
+	for _, line := range data.Tools {
+		text, want, when := line[0], cmp.Or(line[1], "none"), line[2]
+		a.Reply(t.Context(), core.Input{Text: "/new", At: time.Now()})
+		used = ""
+		began := time.Now()
+		reply, err := a.Reply(t.Context(), core.Input{Text: text, At: time.Now()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		took = append(took, time.Since(began).Seconds())
+		got, args, _ := strings.Cut(cmp.Or(used, "none"), " ")
+		all[want]++
+		mark := "WRONG"
+		if got == want {
+			right[want]++
+			mark = "ok"
+		}
+		if when != "" {
+			timed++
+			var in struct{ When string }
+			json.Unmarshal([]byte(args), &in)
+			if got == want && strings.EqualFold(in.When, when) {
+				times++
+			} else {
+				mark = "WRONG, the time is " + when
+			}
+		}
+		fmt.Printf("%5.1f s  %-5s %s  ->  %s %s  | %.90q\n", took[len(took)-1], mark, text, got, args, reply)
+	}
+	slices.Sort(took)
+	n := float64(len(took))
+	fmt.Printf("\n== right tool: remember %d of %d, status %d of %d, remind %d of %d. No tool when none is needed: %d of %d. Right time: %d of %d\n",
+		right["remember"], all["remember"], right["status"], all["status"], right["remind"], all["remind"], right["none"], all["none"], times, timed)
+	fmt.Printf("== middle %.1f s, longest %.1f s. For a message: %.0f tokens read, %.0f already known, %.0f written\n",
+		took[len(took)/2], took[len(took)-1], (spent.Read-before.Read)/n, (spent.Cached-before.Cached)/n, (spent.Wrote-before.Wrote)/n)
+}
+
+// One conversation, for you to judge. The numbers show whether the server reads old messages again:
+// "read" should stay about as long as the message and what goes along with it, however long the conversation is.
+func TestTalk(t *testing.T) {
+	var used string
+	a := agent(t, &used)
+	a.Calls = os.Getenv("TOOL_CALLS") == "on"
+	a.Keep = true
+	for _, text := range []string{
+		"hey, how's it going?", "who are you?", "My name is Ani and I have a cat called Miso.", "What is my cat called?",
+		"The car inspection is on 14 March, and the garage is called Tigran Motors.", "when is the car inspection?", "what is my shoe size?",
+		"give me two ideas for a rainy evening", "make the first one shorter", "remind me tomorrow at 9 to call mom", "thanks!",
+		"are you able to forget things?", "/new", "What is my cat called?", "who fixes my car?",
+	} {
+		before, began := spent, time.Now()
+		reply, err := a.Reply(t.Context(), core.Input{Text: text, At: began})
+		if err != nil {
+			t.Fatal(err)
+		}
+		fmt.Printf("\n> %s\n%s\n   (%.1f s, %.0f tokens read, %.0f already known, %.0f written)\n", text, reply, time.Since(began).Seconds(),
+			spent.Read-before.Read, spent.Cached-before.Cached, spent.Wrote-before.Wrote)
+	}
+}

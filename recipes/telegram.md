@@ -23,16 +23,23 @@ The token and your account number are now in `~/.config/inbox.env`, which only y
 
 ## Use it
 
+With a model, you just write to it:
+
 | You send | It does |
 |---|---|
-| `The lamp is on the top shelf` | saves it, and offers an undo |
-| `Where is the lamp?` | answers from the notes, and shows the notes that match |
+| `What could I cook tonight?` | talks to you, and remembers the last few messages |
+| `Remember the lamp is on the top shelf` | saves it, and offers an undo. `Հիշիր` and `Запомни` work too |
+| `Where is the lamp?` | answers with your notes in mind, and shows the notes that match |
+| `/ask where is the lamp` | answers from the notes alone, or says that nothing is saved |
 | `/find lamp` | lists the notes with that word, without the model |
-| `/pin TEXT`, `/delete 12` | as on the command line |
-| `/save TEXT`, `/ask TEXT` | when the question mark would decide wrong |
+| `/pin TEXT`, `/save TEXT`, `/delete 12` | as on the command line |
+| `/new` | forgets the conversation, but not the notes |
 
-A question mark makes it a question, and everything else is a note. That rule can be wrong, but you see at once what it did, and undo is one tap.
-Letting a small model decide would take seconds for each note, and it would be wrong in ways you cannot predict.
+In a conversation a small model makes things up. `/ask` does that less, because it sees nothing but your notes, and it isn't called at all when none match.
+
+Without a model, a question mark means a question, and everything else is saved as a note.
+
+The conversation is kept in memory only, about 1,800 bytes of it. A restart forgets it.
 
 ## How it keeps every message
 
@@ -58,7 +65,7 @@ Against a stand-in for Telegram, over HTTPS:
 | Lost connections, errors and "too many requests" at every step | nothing lost, nothing twice |
 | Strangers, and the owner in a group | no reply, nothing read, nothing saved |
 | The model stopped | you get the matching notes instead |
-| A model that took 24 seconds | a message after 2 seconds, then "typing" until the answer |
+| A model that took long | "typing" until the answer, and a message after 20 seconds |
 | The token | in no log and no error message |
 
 **Not tested:** Telegram itself, and several days without a restart.
@@ -80,7 +87,7 @@ Good to know:
 `chat/` knows nothing about Telegram, and `core/` knows nothing about chats. For Slack, Signal or anything else, write a package next to `telegram/` that
 
 1. receives messages, and lets through only yours,
-2. calls `chat.Chat{Core: c}.Reply` with the text, the time and a key that stays the same when a message is delivered again,
+2. keeps one `&chat.Chat{Core: c}` and calls its `Reply` with the text, the time and a key that stays the same when a message is delivered again,
 3. sends the reply, and tells the messenger that the message is done only after that, if it allows it.
 
 Then start it in `main.go`, next to the Telegram bot. No other messenger was built or tested yet.

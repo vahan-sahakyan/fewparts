@@ -20,8 +20,13 @@ func TestContract(t *testing.T) {
 		}
 		json.NewDecoder(r.Body).Decode(&in)
 		if r.URL.Path != "/v1/chat/completions" || r.Header.Get("Authorization") != "Bearer secret" ||
-			in.Model != "small" || len(in.Messages) != 2 || in.Messages[0].Role != "system" {
+			in.Model != "small" || len(in.Messages) < 2 || in.Messages[0].Role != "system" {
 			t.Errorf("bad request: %s %+v", r.URL.Path, in)
+		}
+		for i, m := range in.Messages[1:] {
+			if m.Role != []string{"user", "assistant"}[i%2] {
+				t.Errorf("message %d is from %s", i, m.Role)
+			}
 		}
 		w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":" Hello \n"}}]}`))
 	}))

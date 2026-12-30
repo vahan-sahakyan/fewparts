@@ -15,13 +15,14 @@ func TestFakeMemory(t *testing.T) { coretest.Memory(t, &coretest.FakeMemory{}) }
 
 type fakeModel struct {
 	calls int
-	user  string
+	user  string // the last message
+	said  []string
 	err   error
 }
 
-func (f *fakeModel) Complete(_ context.Context, _, user string) (string, error) {
+func (f *fakeModel) Complete(_ context.Context, _ string, said ...string) (string, error) {
 	f.calls++
-	f.user = user
+	f.user, f.said = said[len(said)-1], said
 	if f.err != nil {
 		return "", f.err
 	}
@@ -90,5 +91,35 @@ func TestAskKeepsThePromptShort(t *testing.T) {
 		if len(model.user) > 3300 || !utf8.ValidString(model.user) || !strings.Contains(model.user, "tomatoes") {
 			t.Errorf("a prompt of %d bytes:\n%.200s", len(model.user), model.user)
 		}
+	}
+}
+
+func TestChat(t *testing.T) {
+	model := &fakeModel{}
+	c := core.Core{Memory: &coretest.FakeMemory{}, Model: model}
+	c.Save(t.Context(), "The spare key is under the flowerpot", false)
+
+	// No matching note: the message goes to the model as it is, after what was said before.
+	before := make([]string, 2, 10)
+	before[0], before[1] = "Hi", "Hello!"
+	got, err := c.Chat(t.Context(), before, "How are you?")
+	if err != nil || got.Text == "" || len(got.Notes) != 0 || strings.Join(model.said, "|") != "Hi|Hello!|How are you?" {
+		t.Fatalf("got %+v, %v, the model saw %q", got, err, model.said)
+	}
+	if before[:3][2] != "" {
+		t.Error("what was said before was changed")
+	}
+
+	got, err = c.Chat(t.Context(), nil, "Where is my key?")
+	if err != nil || len(got.Notes) != 1 || !strings.Contains(model.user, "flowerpot") || !strings.Contains(model.user, "Where is my key?") {
+		t.Fatalf("got %+v, %v, the model saw %q", got, err, model.said)
+	}
+
+	for range 4 {
+		c.Save(t.Context(), "tomatoes "+strings.Repeat("ա", core.MaxText-9), true)
+	}
+	c.Chat(t.Context(), nil, "tomatoes "+strings.Repeat("ա", 5000))
+	if len(model.user) > 2100 || !utf8.ValidString(model.user) {
+		t.Errorf("a message of %d bytes", len(model.user))
 	}
 }

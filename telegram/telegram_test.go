@@ -234,24 +234,30 @@ func (f *fakeTelegram) start(c core.Core) (stop func()) {
 
 type modelFunc func(ctx context.Context, user string) (string, error)
 
-func (m modelFunc) Complete(ctx context.Context, _, user string) (string, error) { return m(ctx, user) }
+func (m modelFunc) Complete(ctx context.Context, _ string, said ...string) (string, error) {
+	return m(ctx, said[len(said)-1])
+}
 
 func TestConversation(t *testing.T) {
 	model := modelFunc(func(_ context.Context, user string) (string, error) {
-		if strings.Contains(user, "Question: Where is the lamp?") {
+		if strings.Contains(user, "Where is the lamp?") {
 			return "On the top shelf.", nil
+		}
+		if user == "How are you?" {
+			return "Fine.", nil
 		}
 		return core.NothingSaved, nil
 	})
 	f := newFake(t)
 	defer f.start(core.Core{Memory: &coretest.FakeMemory{}, Model: model})()
 	for _, step := range []struct{ write, want string }{
-		{"The lamp is on the top shelf", "Saved as 1. Undo: /delete_1"},
+		{"Remember the lamp is on the top shelf", "Saved as 1. Undo: /delete_1"},
+		{"How are you?", "Fine."},
 		{"/pin We live in number 12", "Saved as 2. Undo: /delete_2"},
 		{"Where is the lamp?", "On the top shelf.\n\nNotes that match:\n[1] 2026-01-01  The lamp is on the top shelf"},
 		{"Որտե՞ղ է lamp", "Notes that match:\n[1]"},
 		{"/ask shelf", "Notes that match:\n[1]"},
-		{"What is my shoe size?", core.NothingSaved},
+		{"/ask What is my shoe size?", core.NothingSaved},
 		{"/save Buy oil?", "Saved as 3."},
 		{"/find oil", "[3] 2026-01-01  Buy oil?"},
 		{"/find nothing", core.NothingSaved},
@@ -262,9 +268,10 @@ func TestConversation(t *testing.T) {
 		{"/delete the lamp", "like this: /delete 12"},
 		{"/etc/hosts is broken", "I don't know /etc/hosts"},
 		{"/start", "I save it"},
+		{"/new", "Forgotten."},
 		{"", "plain text"}, // a photo or a voice message has no text
-		{strings.Repeat("a", core.MaxText+1), "Not saved: the text is longer than 2000 characters."},
-		{"<b>5 < 6 & *stars*</b>", "Saved as 4."},
+		{"/save " + strings.Repeat("a", core.MaxText+1), "Not saved: the text is longer than 2000 characters."},
+		{"/save <b>5 < 6 & *stars*</b>", "Saved as 4."},
 	} {
 		before := len(f.replies())
 		f.write(step.write)
@@ -403,10 +410,10 @@ func TestSlowAndStoppedModel(t *testing.T) {
 	t.Run("slow", func(t *testing.T) {
 		f := newFake(t)
 		defer f.start(core.Core{Memory: memory, Model: modelFunc(func(context.Context, string) (string, error) {
-			time.Sleep(15 * second)
+			time.Sleep(30 * second)
 			return "On the top shelf.", nil
 		})})()
-		f.write("Where is the lamp?", "Buy oil")
+		f.write("Where is the lamp?", "Remember to buy oil")
 		f.settled()
 		got := f.replies()
 		if len(got) != 3 || !strings.Contains(got[0], "can take a minute") || !strings.HasPrefix(got[1], "On the top shelf") || !strings.HasPrefix(got[2], "Saved") {
@@ -424,7 +431,7 @@ func TestSlowAndStoppedModel(t *testing.T) {
 		})})()
 		f.write("Where is the lamp?")
 		f.settled()
-		if got := f.replies(); len(got) != 1 || !strings.Contains(got[0], "No answer from the model") || !strings.Contains(got[0], "top shelf") {
+		if got := f.replies(); len(got) != 1 || !strings.Contains(got[0], "gave no answer") || !strings.Contains(got[0], "top shelf") {
 			t.Errorf("got %q", got)
 		}
 	})

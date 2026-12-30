@@ -21,6 +21,9 @@ const MaxText = 2000
 const (
 	maxQuestion = 600
 	maxNotes    = 2500
+
+	maxMessage   = 1000 // the same for Chat, which needs room for what was said before
+	maxChatNotes = 1000
 )
 
 var (
@@ -46,9 +49,10 @@ type Memory interface {
 	Delete(ctx context.Context, id int64) error // ErrNotFound if it is not there
 }
 
-// Model turns a prompt into text. Every implementation must pass coretest.Model.
+// Model turns a conversation into the next reply. Every implementation must pass coretest.Model.
 type Model interface {
-	Complete(ctx context.Context, system, user string) (string, error)
+	// said is what the person and the model said in turn. The person is first and last.
+	Complete(ctx context.Context, system string, said ...string) (string, error)
 }
 
 type Core struct {
@@ -118,10 +122,43 @@ func (c Core) Ask(ctx context.Context, question string) (Answer, error) {
 	return Answer{Text: text, Notes: notes, ModelErr: err}, nil
 }
 
+const chatSystem = `You are a friendly assistant in a private chat with one person. Reply in a few short sentences.
+Some messages come with notes that the person saved earlier. Use them only if they fit the message.
+You cannot look anything up, set reminders or do things. To save a note, the person starts a message with "remember".
+If you do not know something, say so. Today is `
+
+// Chat answers a message in a conversation, and adds the notes that match it.
+// said is what was said before: the person, then the model, and so on. It ends with the model.
+func (c Core) Chat(ctx context.Context, said []string, text string) (Answer, error) {
+	notes, err := c.Memory.Search(ctx, text, 3)
+	if err != nil {
+		return Answer{}, err
+	}
+	pinned, err := c.Memory.Pinned(ctx)
+	if err != nil {
+		return Answer{}, err
+	}
+	if c.Model == nil {
+		return Answer{Notes: notes, ModelErr: ErrNoModel}, nil
+	}
+	message := cut(text, maxMessage)
+	if all := merge(notes, pinned); len(all) > 0 {
+		message = "My notes:\n" + lines(all, maxChatNotes) + "\nMy message: " + message
+	}
+	// What was said before goes first and stays the same, so a server that remembers
+	// the last prompt has to read only what is new.
+	said = append(said[:len(said):len(said)], message)
+	reply, err := c.Model.Complete(ctx, chatSystem+time.Now().Format("Monday, 2 January 2006."), said...)
+	return Answer{Text: reply, Notes: notes, ModelErr: err}, nil
+}
+
 // prompt leaves the numbers of the notes out: a small model quotes wrong ones.
 func prompt(question string, notes []Note) string {
-	text := "Question: " + cut(question, maxQuestion) + "\n\nNotes:\n"
-	room := maxNotes
+	return "Question: " + cut(question, maxQuestion) + "\n\nNotes:\n" + lines(notes, maxNotes)
+}
+
+func lines(notes []Note, room int) string {
+	text := ""
 	for _, n := range notes {
 		line := cut(n.At.Format(time.DateOnly)+"  "+n.Text, room)
 		text += line + "\n"

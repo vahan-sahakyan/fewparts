@@ -28,14 +28,15 @@ type message struct {
 
 // Complete sends only the fields that every server accepts.
 // Set temperature and answer length on the server.
-func (c Client) Complete(ctx context.Context, system, user string) (string, error) {
+func (c Client) Complete(ctx context.Context, system string, said ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, c.Timeout)
 	defer cancel()
 
-	body, err := json.Marshal(map[string]any{
-		"model":    c.Name,
-		"messages": []message{{"system", system}, {"user", user}},
-	})
+	messages := []message{{"system", system}}
+	for i, text := range said {
+		messages = append(messages, message{[]string{"user", "assistant"}[i%2], text})
+	}
+	body, err := json.Marshal(map[string]any{"model": c.Name, "messages": messages})
 	if err != nil {
 		return "", err
 	}

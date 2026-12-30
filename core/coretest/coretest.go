@@ -101,6 +101,9 @@ func Model(t *testing.T, m core.Model) {
 	if strings.TrimSpace(text) == "" {
 		t.Fatal("complete: got an empty answer and no error")
 	}
+	if _, err := m.Complete(t.Context(), "Reply with one word.", "Say hello.", "Hello.", "Now say goodbye."); err != nil {
+		t.Fatalf("complete with what was said before: %v", err)
+	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	if _, err := m.Complete(ctx, "", "Say hello."); err == nil {

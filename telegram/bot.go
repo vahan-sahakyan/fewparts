@@ -17,11 +17,14 @@ type Bot struct {
 	Client Client
 	Core   core.Core
 	Owner  int64 // the only account that gets an answer
+
+	chat *chat.Chat
 }
 
 // Run answers messages one by one until ctx ends. An update counts as done only after
 // it was handled and answered. Until then Telegram keeps it, for up to 24 hours.
 func (b Bot) Run(ctx context.Context) {
+	b.chat = &chat.Chat{Core: b.Core, Busy: b.busy}
 	log.Print("telegram: waiting for messages")
 	var done, told int64
 	for ctx.Err() == nil {
@@ -68,7 +71,7 @@ func (b Bot) handle(ctx context.Context, u update) error {
 	if u.Edited != nil {
 		return b.say(ctx, "I don't follow edits. Send it again as a new message.")
 	}
-	reply, err := chat.Chat{Core: b.Core, Busy: b.busy}.Reply(ctx, chat.Message{
+	reply, err := b.chat.Reply(ctx, chat.Message{
 		Text: m.Text, At: time.Unix(m.Date, 0),
 		Key: fmt.Sprintf("telegram:%s:%d:%d", b.Client.bot, u.ID, m.Date),
 	})
@@ -78,9 +81,10 @@ func (b Bot) handle(ctx context.Context, u update) error {
 	return b.say(ctx, reply)
 }
 
-// busy says something if the answer takes a while, and shows "typing" until it is there.
+// busy shows "typing" until the answer is there, and says something if that takes long.
 func (b Bot) busy(ctx context.Context) {
-	slow := time.After(2 * second)
+	slow := time.After(20 * second)
+	b.typing(ctx)
 	typing := time.NewTicker(4 * second) // Telegram shows it for 5 seconds
 	defer typing.Stop()
 	for {
@@ -88,7 +92,7 @@ func (b Bot) busy(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-slow:
-			b.say(ctx, "Reading your notes. This can take a minute or two.")
+			b.say(ctx, "Still working on it. This can take a minute or two.")
 			b.typing(ctx)
 		case <-typing.C:
 			b.typing(ctx)

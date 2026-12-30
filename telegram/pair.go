@@ -7,8 +7,6 @@ import (
 	"io"
 	"strings"
 	"time"
-
-	"github.com/vahan-sahakyan/fewparts/chat"
 )
 
 // Pair finds out who the owner is: the one who sends the bot a code that only this terminal shows.
@@ -40,7 +38,7 @@ func Pair(ctx context.Context, c Client, out io.Writer) (owner int64, err error)
 				return 0, err
 			}
 			fmt.Fprintf(out, "Paired with %q, account number %d.\n", m.From.Name, m.From.ID)
-			if err := c.send(ctx, m.From.ID, "Paired. I answer only you.\n\n"+chat.Help); err != nil {
+			if err := c.send(ctx, m.From.ID, "Paired. I answer only you. Send /help to see what I can do."); err != nil {
 				return 0, err
 			}
 			return m.From.ID, nil

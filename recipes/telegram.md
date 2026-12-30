@@ -1,6 +1,7 @@
 # From your phone, with Telegram
 
-**A Telegram bot** that calls the same core as the command line and the HTTP API. The code is in [`telegram/`](../telegram/bot.go) and `bot.go`.
+**A Telegram bot** that calls the same core as the command line and the HTTP API. The code is in [`telegram/`](../telegram/bot.go) and `bot.go`,
+and what a message means is decided in [`chat/`](../chat/chat.go).
 
 **Use it when** you want your program in your pocket, for you alone. The program asks Telegram for new messages, so no port is opened and no domain is needed.
 
@@ -73,3 +74,13 @@ Good to know:
 
 - Others should use it too: then notes need an owner, and the bot needs a list of accounts.
 - The texts must not pass through Telegram: put a web page on `web.go`, behind an SSH tunnel or a private network.
+
+## Another messenger
+
+`chat/` knows nothing about Telegram, and `core/` knows nothing about chats. For Slack, Signal or anything else, write a package next to `telegram/` that
+
+1. receives messages, and lets through only yours,
+2. calls `chat.Chat{Core: c}.Reply` with the text, the time and a key that stays the same when a message is delivered again,
+3. sends the reply, and tells the messenger that the message is done only after that, if it allows it.
+
+Then start it in `main.go`, next to the Telegram bot. No other messenger was built or tested yet.

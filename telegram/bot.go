@@ -1,28 +1,17 @@
 // Package telegram is a way in from your phone: a Telegram bot that answers one person.
 // It asks Telegram for new messages itself, so nothing has to be opened to the internet.
+// What a message means is decided in package chat.
 package telegram
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log"
-	"strconv"
-	"strings"
 	"time"
-	"unicode"
 
+	"github.com/vahan-sahakyan/fewparts/chat"
 	"github.com/vahan-sahakyan/fewparts/core"
 )
-
-const help = `Send me anything and I save it.
-End it with a question mark and I answer from what you saved.
-
-/find lamp - list the notes with a word
-/pin TEXT - save a note that goes along with every question
-/delete 12 - delete a note
-/save TEXT - save it, even with a question mark
-/ask TEXT - ask, even without one`
 
 type Bot struct {
 	Client Client
@@ -79,99 +68,25 @@ func (b Bot) handle(ctx context.Context, u update) error {
 	if u.Edited != nil {
 		return b.say(ctx, "I don't follow edits. Send it again as a new message.")
 	}
-	reply, err := b.reply(ctx, u.ID, m)
+	reply, err := chat.Chat{Core: b.Core, Busy: b.busy}.Reply(ctx, chat.Message{
+		Text: m.Text, At: time.Unix(m.Date, 0),
+		Key: fmt.Sprintf("telegram:%s:%d:%d", b.Client.bot, u.ID, m.Date),
+	})
 	if err != nil {
 		return err
 	}
 	return b.say(ctx, reply)
 }
 
-func (b Bot) reply(ctx context.Context, id int64, m *message) (string, error) {
-	command, text := parse(m.Text)
-	switch command {
-	case "/start", "/help":
-		return help, nil
-	case "/save", "/pin":
-		saved, err := b.Core.SaveNote(ctx, core.Note{
-			Text: text, Pinned: command == "/pin", At: time.Unix(m.Date, 0),
-			Key: fmt.Sprintf("telegram:%s:%d:%d", b.Client.bot, id, m.Date),
-		})
-		if errors.Is(err, core.ErrEmpty) || errors.Is(err, core.ErrTooLong) {
-			return "Not saved: " + err.Error() + ".", nil
-		}
-		return fmt.Sprintf("Saved as %d. Undo: /delete_%d", saved, saved), err
-	case "/ask":
-		if text == "" {
-			return "Put the question after it, like this: /ask where is the lamp", nil
-		}
-		return b.ask(ctx, text)
-	case "/find":
-		if text == "" {
-			return "Put a word after it, like this: /find lamp", nil
-		}
-		notes, err := b.Core.Find(ctx, text)
-		if len(notes) == 0 {
-			return core.NothingSaved, err
-		}
-		return list(notes), err
-	case "/delete":
-		id, err := strconv.ParseInt(text, 10, 64)
-		if err != nil {
-			return "Put the number of the note after it, like this: /delete 12", nil
-		}
-		if err := b.Core.Delete(ctx, id); errors.Is(err, core.ErrNotFound) {
-			return fmt.Sprintf("There is no note %d.", id), nil
-		} else if err != nil {
-			return "", err
-		}
-		return fmt.Sprintf("Deleted %d.", id), nil
-	case "":
-		return "I can only read plain text, so nothing was saved.", nil
-	default:
-		return "Nothing saved, because I don't know " + command + ". To save it as it is, put /save in front.\n\n" + help, nil
-	}
-}
-
-// parse decides what a message is. Without a command, a question mark makes it a question,
-// and everything else is a note. The Armenian mark sits inside a word, not at the end.
-func parse(text string) (command, rest string) {
-	text = strings.TrimSpace(text)
-	switch {
-	case text == "":
-		return "", ""
-	case !strings.HasPrefix(text, "/"):
-		if strings.HasSuffix(text, "?") || strings.Contains(text, "՞") {
-			return "/ask", text
-		}
-		return "/save", text
-	}
-	command = text
-	if i := strings.IndexFunc(text, unicode.IsSpace); i >= 0 {
-		command, rest = text[:i], strings.TrimSpace(text[i:])
-	}
-	command = strings.ToLower(command)
-	if id, ok := strings.CutPrefix(command, "/delete_"); ok && rest == "" { // one word, so that a tap sends it
-		return "/delete", id
-	}
-	return command, rest
-}
-
-// ask shows that something is happening while a slow model works.
-func (b Bot) ask(ctx context.Context, question string) (string, error) {
-	var answer core.Answer
-	var err error
-	done := make(chan struct{})
-	go func() {
-		answer, err = b.Core.Ask(ctx, question)
-		close(done)
-	}()
+// busy says something if the answer takes a while, and shows "typing" until it is there.
+func (b Bot) busy(ctx context.Context) {
 	slow := time.After(2 * second)
 	typing := time.NewTicker(4 * second) // Telegram shows it for 5 seconds
 	defer typing.Stop()
-	for waiting := true; waiting; {
+	for {
 		select {
-		case <-done:
-			waiting = false
+		case <-ctx.Done():
+			return
 		case <-slow:
 			b.say(ctx, "Reading your notes. This can take a minute or two.")
 			b.typing(ctx)
@@ -179,19 +94,6 @@ func (b Bot) ask(ctx context.Context, question string) (string, error) {
 			b.typing(ctx)
 		}
 	}
-
-	switch {
-	case err != nil:
-		return "", err
-	case answer.ModelErr != nil:
-		if !errors.Is(answer.ModelErr, core.ErrNoModel) {
-			log.Print("model: ", answer.ModelErr)
-		}
-		return "No answer from the model, but these notes match:\n\n" + list(answer.Notes), nil
-	case len(answer.Notes) == 0:
-		return answer.Text, nil
-	}
-	return answer.Text + "\n\nNotes that match:\n" + list(answer.Notes), nil
 }
 
 func (b Bot) typing(ctx context.Context) {
@@ -204,12 +106,4 @@ func (b Bot) say(ctx context.Context, text string) error {
 		log.Print(err)
 	}
 	return ctx.Err()
-}
-
-func list(notes []core.Note) string {
-	var lines []string
-	for _, n := range notes {
-		lines = append(lines, fmt.Sprintf("[%d] %s  %s", n.ID, n.At.Format(time.DateOnly), n.Text))
-	}
-	return strings.Join(lines, "\n")
 }

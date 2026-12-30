@@ -1,6 +1,6 @@
 # fewparts
 
-A small Go service, about 1,300 lines, that you can read in one sitting, copy, and run on one cheap Linux machine.
+A small Go service, about 1,400 lines, that you can read in one sitting, copy, and run on one cheap Linux machine.
 Next to it are short recipes: which tools to combine, what they cost, and when to switch.
 
 - **One binary, one database file.** SQLite is built in. No containers, no C compiler.
@@ -34,6 +34,7 @@ Without a model it shows you the matching notes, so nothing here depends on one.
 | `llm/` | Any server with an OpenAI-style API: llama.cpp, Ollama, paid services |
 | `main.go` | Settings, commands, and the lines that pick the adapters |
 | `web.go` | The HTTP API |
+| `chat/` | What a message means and what to answer, for any messenger |
 | `telegram/`, `bot.go` | A Telegram bot that answers only you. Off until you connect one |
 | `run/`, `deploy.sh` | systemd units and the deploy script |
 | `recipes/` | Combinations of tools, tested or clearly marked as not |
@@ -66,7 +67,7 @@ To open it to the internet, see [HTTPS](recipes/https.md).
 2. Replace the rules in `core/core.go` and the table in `sqlite/sqlite.go` with your own.
 3. Change `coretest` to say what your storage must do, then make the adapter pass it.
 4. Rename `inbox` in `main.go`, `run/` and `deploy.sh`.
-5. Delete what you don't use. `llm/`, `telegram/` with `bot.go`, and `recipes/` go without breaking anything else, apart from the lines in `main.go` that mention them.
+5. Delete what you don't use. `llm/`, `chat/` with `telegram/` and `bot.go`, and `recipes/` go without breaking anything else, apart from the lines in `main.go` that mention them.
 
 ## What a swap looks like
 

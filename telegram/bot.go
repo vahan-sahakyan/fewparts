@@ -191,17 +191,7 @@ func (b Bot) ask(ctx context.Context, question string) (string, error) {
 	case len(answer.Notes) == 0:
 		return answer.Text, nil
 	}
-	// Show the notes that the answer names, so that you can check it. If it names none, show all it got.
-	var named []core.Note
-	for _, n := range answer.Notes {
-		if strings.Contains(answer.Text, fmt.Sprintf("[%d]", n.ID)) {
-			named = append(named, n)
-		}
-	}
-	if named == nil {
-		return answer.Text + "\n\nIt was given these notes:\n" + list(answer.Notes), nil
-	}
-	return answer.Text + "\n\nFrom:\n" + list(named), nil
+	return answer.Text + "\n\nNotes that match:\n" + list(answer.Notes), nil
 }
 
 func (b Bot) typing(ctx context.Context) {

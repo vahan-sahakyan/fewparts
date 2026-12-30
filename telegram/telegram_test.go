@@ -239,7 +239,7 @@ func (m modelFunc) Complete(ctx context.Context, _, user string) (string, error)
 func TestConversation(t *testing.T) {
 	model := modelFunc(func(_ context.Context, user string) (string, error) {
 		if strings.Contains(user, "Question: Where is the lamp?") {
-			return "On the top shelf. [1]", nil
+			return "On the top shelf.", nil
 		}
 		return core.NothingSaved, nil
 	})
@@ -248,9 +248,9 @@ func TestConversation(t *testing.T) {
 	for _, step := range []struct{ write, want string }{
 		{"The lamp is on the top shelf", "Saved as 1. Undo: /delete_1"},
 		{"/pin We live in number 12", "Saved as 2. Undo: /delete_2"},
-		{"Where is the lamp?", "On the top shelf. [1]\n\nFrom:\n[1] 2026-01-01  The lamp is on the top shelf"},
-		{"Որտե՞ղ է lamp", "It was given these notes:\n[1]"},
-		{"/ask shelf", "It was given these notes:\n[1]"},
+		{"Where is the lamp?", "On the top shelf.\n\nNotes that match:\n[1] 2026-01-01  The lamp is on the top shelf"},
+		{"Որտե՞ղ է lamp", "Notes that match:\n[1]"},
+		{"/ask shelf", "Notes that match:\n[1]"},
 		{"What is my shoe size?", core.NothingSaved},
 		{"/save Buy oil?", "Saved as 3."},
 		{"/find oil", "[3] 2026-01-01  Buy oil?"},
@@ -404,7 +404,7 @@ func TestSlowAndStoppedModel(t *testing.T) {
 		f := newFake(t)
 		defer f.start(core.Core{Memory: memory, Model: modelFunc(func(context.Context, string) (string, error) {
 			time.Sleep(15 * second)
-			return "On the top shelf. [1]", nil
+			return "On the top shelf.", nil
 		})})()
 		f.write("Where is the lamp?", "Buy oil")
 		f.settled()
@@ -441,7 +441,7 @@ func TestSlowAndStoppedModel(t *testing.T) {
 		<-thinking
 		stop()
 		defer f.start(core.Core{Memory: memory, Model: modelFunc(func(context.Context, string) (string, error) {
-			return "On the top shelf. [1]", nil
+			return "On the top shelf.", nil
 		})})()
 		f.settled()
 		if got := f.replies(); len(got) == 0 || !strings.HasPrefix(got[len(got)-1], "On the top shelf") {

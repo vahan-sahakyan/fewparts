@@ -9,10 +9,19 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 // MaxText is the longest note, in characters, that Save accepts.
 const MaxText = 2000
+
+// A small model has little room for text, and on a weak machine reading is nearly all of the wait.
+// So the model gets only this many bytes of a question and of notes. Bytes, because text in
+// other alphabets takes more of both.
+const (
+	maxQuestion = 600
+	maxNotes    = 2500
+)
 
 var (
 	ErrEmpty    = errors.New("the text is empty")
@@ -72,7 +81,7 @@ func (c Core) Delete(ctx context.Context, id int64) error {
 	return c.Memory.Delete(ctx, id)
 }
 
-// Answer always carries the notes it is based on.
+// Answer always carries the notes that match, also those the model had no room for.
 // If the model failed, Text is empty, ModelErr says why, and Notes is still filled.
 type Answer struct {
 	Text     string
@@ -83,7 +92,7 @@ type Answer struct {
 const NothingSaved = "Nothing saved about that."
 
 const system = `Answer the question using only the notes below it.
-Keep it short and put the number of the note you used in brackets, like [3].
+Keep it short.
 If the notes do not answer the question, reply exactly: ` + NothingSaved
 
 // Ask answers from the notes. With no matching note it does not call the model,
@@ -100,18 +109,38 @@ func (c Core) Ask(ctx context.Context, question string) (Answer, error) {
 	if err != nil {
 		return Answer{}, err
 	}
-	notes = merge(notes, pinned)
+	notes = merge(merge(notes[:1:1], pinned), notes[1:]) // the best match first, then what is always sent
 	if c.Model == nil {
 		return Answer{Notes: notes, ModelErr: ErrNoModel}, nil
 	}
 
-	var b strings.Builder
-	b.WriteString("Question: " + question + "\n\nNotes:\n")
-	for _, n := range notes {
-		fmt.Fprintf(&b, "[%d] %s  %s\n", n.ID, n.At.Format(time.DateOnly), n.Text)
-	}
-	text, err := c.Model.Complete(ctx, system, b.String())
+	text, err := c.Model.Complete(ctx, system, prompt(question, notes))
 	return Answer{Text: text, Notes: notes, ModelErr: err}, nil
+}
+
+// prompt leaves the numbers of the notes out: a small model quotes wrong ones.
+func prompt(question string, notes []Note) string {
+	text := "Question: " + cut(question, maxQuestion) + "\n\nNotes:\n"
+	room := maxNotes
+	for _, n := range notes {
+		line := cut(n.At.Format(time.DateOnly)+"  "+n.Text, room)
+		text += line + "\n"
+		if room -= len(line); room < 100 { // too little for another note to make sense
+			break
+		}
+	}
+	return text
+}
+
+// cut keeps at most this many bytes and never half a character.
+func cut(text string, most int) string {
+	if len(text) <= most {
+		return text
+	}
+	for !utf8.RuneStart(text[most]) {
+		most--
+	}
+	return text[:most]
 }
 
 func merge(notes, more []Note) []Note {

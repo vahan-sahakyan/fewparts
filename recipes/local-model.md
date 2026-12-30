@@ -43,6 +43,11 @@ echo "MODEL_URL=http://127.0.0.1:8081/v1" >> ~/.config/inbox.env
 systemctl --user restart inbox
 ```
 
+llama.cpp picks its own number of threads. If a test shows that another number is faster, as 4 was here, set it with
+`systemctl --user edit model` and these two lines: `[Service]` and `Environment=LLAMA_ARG_THREADS=4`.
+
+The program sends at most 600 bytes of the question and 2,500 of notes, best match first, so that the prompt fits and the wait stays bearable.
+
 Check the connection from the repository: `MODEL_URL=http://127.0.0.1:8081/v1 go test -v ./llm`
 
 The unit changes four defaults that hurt on a small machine: a short context (`-c 2048`), one request at a time (`-np 1`),

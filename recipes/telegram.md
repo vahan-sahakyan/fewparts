@@ -25,7 +25,7 @@ The token and your account number are now in `~/.config/inbox.env`, which only y
 | You send | It does |
 |---|---|
 | `The lamp is on the top shelf` | saves it, and offers an undo |
-| `Where is the lamp?` | answers from the notes, and shows the ones it used |
+| `Where is the lamp?` | answers from the notes, and shows the notes that match |
 | `/find lamp` | lists the notes with that word, without the model |
 | `/pin TEXT`, `/delete 12` | as on the command line |
 | `/save TEXT`, `/ask TEXT` | when the question mark would decide wrong |

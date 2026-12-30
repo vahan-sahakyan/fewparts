@@ -31,6 +31,9 @@ type Agent struct {
 	// Without it, the program chooses the tool and the model only fills in what the tool needs to know.
 	Calls bool
 
+	// Pick chooses a tool for a message that names none, if Calls is off. It may be nil.
+	Pick Picker
+
 	// Busy shows that the model is working, until its ctx ends. The reply waits for it to return. It may be nil.
 	Busy func(ctx context.Context)
 
@@ -74,6 +77,15 @@ func (a *Agent) Reply(ctx context.Context, in Input) (string, error) {
 	}
 	if tool := a.starts(in.Text); tool != nil {
 		return a.start(ctx, tool, in)
+	}
+	if a.Pick != nil && !a.Calls {
+		tool, err := a.Pick.Pick(ctx, in.Text, a.Tools)
+		if err != nil {
+			log.Print("no tool picked: ", err)
+		}
+		if tool != nil {
+			return a.start(ctx, tool, in)
+		}
 	}
 	return a.converse(ctx, in, nil)
 }

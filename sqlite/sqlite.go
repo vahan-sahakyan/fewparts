@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"log"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -50,9 +51,17 @@ var migrations = []string{
 		INSERT INTO items_fts(items_fts, rowid, text) VALUES ('delete', old.id, old.text);
 	END;
 	INSERT INTO items_fts(items_fts) VALUES ('rebuild');`,
+	"CREATE TABLE vectors (id INTEGER PRIMARY KEY, made_by TEXT NOT NULL, vector BLOB NOT NULL);" +
+		"CREATE TRIGGER vectors_delete AFTER DELETE ON items BEGIN DELETE FROM vectors WHERE id = old.id; END;",
 }
 
-type DB struct{ db *sql.DB }
+type DB struct {
+	db *sql.DB
+
+	// Meaning lets Search find an item by what it means, next to its words. It may be nil.
+	Meaning core.Meaning
+	Least   float64 // how near an item has to be, see core.Near. A test on your own texts shows a good number
+}
 
 // Open opens or creates the file and brings its schema up to date.
 func Open(ctx context.Context, path string) (*DB, error) {
@@ -67,7 +76,7 @@ func Open(ctx context.Context, path string) (*DB, error) {
 		db.Close()
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}
-	return &DB{db}, nil
+	return &DB{db: db}, nil
 }
 
 func open(path string, pragmas ...string) (*sql.DB, error) {
@@ -127,14 +136,29 @@ func (d *DB) Search(ctx context.Context, question string, limit int, kinds ...st
 	if len(words) == 0 || len(kinds) == 0 {
 		return nil, nil
 	}
+	if d.Meaning != nil {
+		found, err := d.near(ctx, question, words, limit, kinds)
+		if err == nil || ctx.Err() != nil {
+			return found, err
+		}
+		log.Print("search by words only: ", err)
+	}
+	return d.byWords(ctx, words, limit, kinds)
+}
+
+func (d *DB) byWords(ctx context.Context, words []string, limit int, kinds []string) ([]core.Item, error) {
+	in, args := oneOf(kinds)
 	// Words holds only letters and digits, so quoting each one is enough.
-	args := []any{`"` + strings.Join(words, `" OR "`) + `"`}
+	args = append([]any{`"` + strings.Join(words, `" OR "`) + `"`}, args...)
+	return d.query(ctx, `SELECT `+columns+` FROM items_fts f JOIN items i ON i.id = f.rowid
+		WHERE items_fts MATCH ? AND i.kind IN `+in+` ORDER BY bm25(items_fts) LIMIT ?`, append(args, limit)...)
+}
+
+func oneOf(kinds []string) (in string, args []any) {
 	for _, k := range kinds {
 		args = append(args, k)
 	}
-	return d.query(ctx, `SELECT `+columns+` FROM items_fts f JOIN items i ON i.id = f.rowid
-		WHERE items_fts MATCH ? AND i.kind IN (?`+strings.Repeat(", ?", len(kinds)-1)+`)
-		ORDER BY bm25(items_fts) LIMIT ?`, append(args, limit)...)
+	return "(?" + strings.Repeat(", ?", len(kinds)-1) + ")", args
 }
 
 func (d *DB) List(ctx context.Context, kind string) ([]core.Item, error) {

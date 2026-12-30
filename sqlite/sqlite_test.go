@@ -1,9 +1,12 @@
 package sqlite
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -129,4 +132,92 @@ func TestOldFile(t *testing.T) {
 	if _, err := db.db.ExecContext(t.Context(), "INSERT INTO items_fts(items_fts, rank) VALUES ('integrity-check', 1)"); err != nil {
 		t.Errorf("the search index does not fit the items: %v", err)
 	}
+}
+
+func TestMeaning(t *testing.T) {
+	db := openTest(t, filepath.Join(t.TempDir(), "a.db"))
+	fake := &coretest.FakeMeaning{}
+	db.Meaning, db.Least = fake, 0.4
+	coretest.Memory(t, db) // everything that words find is still found
+
+	db = openTest(t, filepath.Join(t.TempDir(), "b.db"))
+	save := func(text string) (id int64) {
+		id, err := db.Save(t.Context(), core.Item{Kind: core.Note, Text: text, At: time.Now()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	search := func(question string) (ids []int64) {
+		t.Helper()
+		found, err := db.Search(t.Context(), question, 5, core.Note)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, i := range found {
+			ids = append(ids, i.ID)
+		}
+		return ids
+	}
+	key := save("Spare key: flowerpot") // before there was a model for it
+	if got := search("I'm locked"); got != nil {
+		t.Errorf("by words only: got %v", got)
+	}
+	db.Meaning, db.Least = fake, 0.4
+	vet := save("Vet: near the park")
+	save("The recipe needs lemon, cumin and one carrot, and the park is near") // shares two words, means something else
+	if got := search("I'm locked"); !slices.Equal(got, []int64{key}) {
+		t.Errorf("locked: got %v, want only %d", got, key)
+	}
+	if got := search("vet near the park"); len(got) == 0 || got[0] != vet {
+		t.Errorf("vet: got %v, want %d first", got, vet)
+	}
+	calls := fake.Calls
+	search("joke")
+	if fake.Calls != calls+1 {
+		t.Errorf("%d calls for one question, want 1, because the items have their vectors", fake.Calls-calls)
+	}
+
+	fake.Name = "another" // so all vectors are made again
+	if got := search("sick"); !slices.Equal(got, []int64{vet}) {
+		t.Errorf("after a change of model: got %v, want only %d", got, vet)
+	}
+	db.Delete(t.Context(), vet)
+	if got := search("sick"); got != nil {
+		t.Errorf("after a delete: got %v", got)
+	}
+	fake.Err = errors.New("stopped")
+	if got := search("flowerpot"); !slices.Equal(got, []int64{key}) {
+		t.Errorf("without the model: got %v, want %d by its word", got, key)
+	}
+}
+
+func BenchmarkMeaning(b *testing.B) {
+	db, err := Open(b.Context(), filepath.Join(b.TempDir(), "a.db"))
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer db.Close()
+	db.Meaning, db.Least = wide{}, 0.4
+	for i := range 1000 {
+		db.Save(b.Context(), core.Item{Kind: core.Note, Text: fmt.Sprint("lamp ", i)})
+	}
+	for b.Loop() {
+		if _, err := db.Search(b.Context(), "lamp 7", 3, core.Note); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+// wide makes vectors as long as those of a real model.
+type wide struct{}
+
+func (wide) ID() string { return "wide" }
+func (wide) Vectors(_ context.Context, _ core.TextKind, texts ...string) (all [][]float32, _ error) {
+	for i := range texts {
+		v := make([]float32, 768)
+		v[i%768] = 1
+		all = append(all, v)
+	}
+	return all, nil
 }

@@ -38,6 +38,9 @@ settings, from the environment:
   MODEL_NAME, MODEL_KEY, MODEL_TIMEOUT (90s)
   MODEL_CONTEXT   how many tokens the model can read at once (2048)
   MODEL_ABOUT     who the model is, for example: Your name is Ada. You run on a small server at home.
+  EMBED_URL       a model that compares meanings, for example http://127.0.0.1:8082/v1; empty means words only
+  EMBED_NAME, EMBED_QUESTION, EMBED_TEXT   its name, and what it wants in front of a question and of a text
+  EMBED_LEAST     how near a meaning has to be, from 0 to 1 (0.5)
   TOOL_CALLS      on: the model chooses the tools. off, the default: the program does, and the model fills in the rest
   TZ              your time zone, for example Europe/Paris, if the server runs on another
   TELEGRAM_TOKEN, TELEGRAM_OWNER   written by "fewparts telegram"
@@ -82,6 +85,18 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	var pick core.Picker
+	if url := os.Getenv("EMBED_URL"); url != "" {
+		least, err := strconv.ParseFloat(env("EMBED_LEAST", "0.5"), 64)
+		if err != nil {
+			return fmt.Errorf("EMBED_LEAST: %w", err)
+		}
+		db.Least, db.Meaning = least, &llm.Embedder{
+			Client:   llm.Client{URL: url, Name: os.Getenv("EMBED_NAME"), Timeout: 20 * time.Second},
+			Question: os.Getenv("EMBED_QUESTION"), Text: os.Getenv("EMBED_TEXT"),
+		}
+		pick = &core.ByMeaning{Meaning: db.Meaning, Least: least}
+	}
 	// Every way in gets an agent of its own, which is a conversation of its own.
 	newAgent := func() *core.Agent {
 		return &core.Agent{
@@ -89,6 +104,7 @@ func run(ctx context.Context, args []string) error {
 			Model:  model,
 			Room:   room,
 			About:  os.Getenv("MODEL_ABOUT"),
+			Pick:   pick,
 			Calls:  os.Getenv("TOOL_CALLS") == "on",
 			Tools: []core.Tool{
 				tools.Remember{Memory: db},

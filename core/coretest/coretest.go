@@ -147,6 +147,38 @@ func Model(t *testing.T, m core.Model) {
 	}
 }
 
+// Meaning checks a core.Meaning that is reachable and working.
+func Meaning(t *testing.T, m core.Meaning) {
+	t.Helper()
+	if m.ID() == "" {
+		t.Error("the ID is empty")
+	}
+	for _, kind := range []core.TextKind{core.Text, core.Question} {
+		texts := []string{"The key to the door", "I am locked out", "A recipe for soup", "The key to the door"}
+		v, err := m.Vectors(t.Context(), kind, texts...)
+		if err != nil || len(v) != len(texts) {
+			t.Fatalf("vectors: got %d of %d, %v", len(v), len(texts), err)
+		}
+		for i := range v {
+			if one := core.Near(v[i], v[i]); one < 0.999 || one > 1.001 {
+				t.Errorf("vector %d is not one long: %f", i, one)
+			}
+		}
+		if core.Near(v[0], v[3]) < 0.999 {
+			t.Error("the same text got two different vectors")
+		}
+		alone, err := m.Vectors(t.Context(), kind, texts[1])
+		if err != nil || len(alone) != 1 || core.Near(alone[0], v[1]) < 0.99 {
+			t.Errorf("a text alone and among others: %v, %v", alone, err)
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := m.Vectors(ctx, core.Text, "something new"); err == nil {
+		t.Error("a cancelled call must return an error")
+	}
+}
+
 // Tool checks a tool with a call that is good for it. It runs the call twice.
 func Tool(t *testing.T, tool core.Tool, good core.Call) core.Outcome {
 	t.Helper()

@@ -1,7 +1,9 @@
 package coretest
 
 import (
+	"cmp"
 	"context"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -64,6 +66,52 @@ func (f *FakeMemory) Delete(_ context.Context, id int64) error {
 type FakeModel func(p core.Prompt) (core.Message, error)
 
 func (f FakeModel) Next(_ context.Context, p core.Prompt) (core.Message, error) { return f(p) }
+
+// FakeMeaning knows a few words that mean about the same. It is for tests, and it passes Meaning too.
+type FakeMeaning struct {
+	Err   error
+	Calls int
+	Name  string
+}
+
+var same = [][]string{{"key", "locked", "door"}, {"cat", "vet", "sick"}, {"server", "machine", "disk"}, {"remind", "alarm", "tomorrow"}, {"hi", "thanks", "joke"}}
+
+func (f *FakeMeaning) ID() string { return "fake" + f.Name }
+
+func (f *FakeMeaning) Vectors(ctx context.Context, _ core.TextKind, texts ...string) ([][]float32, error) {
+	f.Calls++
+	if err := cmp.Or(f.Err, ctx.Err()); err != nil {
+		return nil, err
+	}
+	var all [][]float32
+	for _, text := range texts {
+		v := make([]float32, len(same)+64)
+		for _, w := range core.Words(text) {
+			w = strings.TrimSuffix(w, "s")
+			group := slices.IndexFunc(same, func(g []string) bool { return slices.Contains(g, w) })
+			if group < 0 {
+				sum := 0
+				for _, r := range w {
+					sum = sum*31 + int(r)
+				}
+				group = len(same) + (sum%64+64)%64
+			}
+			v[group] = 1
+		}
+		n := float32(0)
+		for _, x := range v {
+			n += x * x
+		}
+		if n == 0 {
+			v[len(v)-1], n = 1, 1
+		}
+		for i := range v {
+			v[i] /= float32(math.Sqrt(float64(n)))
+		}
+		all = append(all, v)
+	}
+	return all, nil
+}
 
 // Grows is a model that watches another one: every prompt has to begin with all of the one before,
 // answer included. A server that keeps what it has read then reads only what is new.

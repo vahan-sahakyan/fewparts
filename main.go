@@ -1,4 +1,4 @@
-// Inbox is an assistant built from the parts in this repository.
+// Fewparts is an assistant built from the parts in this repository.
 // This file reads the settings and picks the parts. A swap is one line here.
 package main
 
@@ -24,23 +24,23 @@ import (
 )
 
 const usage = `usage:
-  inbox chat            talk to it here
-  inbox say TEXT        say one thing and print the reply
-  inbox serve           the Telegram bot, if there is one, and HTTP on INBOX_ADDR
-  inbox telegram        connect a Telegram bot that answers only you
-  inbox backup DIR      write a checked copy of the memory into DIR and keep the newest 7
+  fewparts chat         talk to it here
+  fewparts say TEXT     say one thing and print the reply
+  fewparts serve        the Telegram bot, if there is one, and HTTP on FEWPARTS_ADDR
+  fewparts telegram     connect a Telegram bot that answers only you
+  fewparts backup DIR   write a checked copy of the memory into DIR and keep the newest 7
 
 settings, from the environment:
-  INBOX_DB       ~/.local/share/inbox/inbox.db
-  INBOX_ADDR     127.0.0.1:8080
-  INBOX_TOKEN    required by serve
-  MODEL_URL      for example http://127.0.0.1:8081/v1; empty means no model
+  FEWPARTS_DB     ~/.local/share/fewparts/memory.db
+  FEWPARTS_ADDR   127.0.0.1:8080
+  FEWPARTS_TOKEN  required by serve
+  MODEL_URL       for example http://127.0.0.1:8081/v1; empty means no model
   MODEL_NAME, MODEL_KEY, MODEL_TIMEOUT (90s)
-  MODEL_CONTEXT  how many tokens the model can read at once (2048)
-  MODEL_ABOUT    who the model is, for example: Your name is Ada. You run on a small server at home.
-  TOOL_CALLS     on: the model chooses the tools. off, the default: the program does, and the model fills in the rest
-  TZ             your time zone, for example Europe/Paris, if the server runs on another
-  TELEGRAM_TOKEN, TELEGRAM_OWNER   written by "inbox telegram"
+  MODEL_CONTEXT   how many tokens the model can read at once (2048)
+  MODEL_ABOUT     who the model is, for example: Your name is Ada. You run on a small server at home.
+  TOOL_CALLS      on: the model chooses the tools. off, the default: the program does, and the model fills in the rest
+  TZ              your time zone, for example Europe/Paris, if the server runs on another
+  TELEGRAM_TOKEN, TELEGRAM_OWNER   written by "fewparts telegram"
 `
 
 func main() {
@@ -51,7 +51,7 @@ func main() {
 			fmt.Fprint(os.Stderr, usage)
 			os.Exit(2)
 		}
-		fmt.Fprintln(os.Stderr, "inbox:", err)
+		fmt.Fprintln(os.Stderr, "fewparts:", err)
 		os.Exit(1)
 	}
 }
@@ -69,11 +69,11 @@ func run(ctx context.Context, args []string) error {
 		return err
 	}
 	if command == "telegram" && text == "" {
-		return connectTelegram(ctx, filepath.Join(home, ".config/inbox.env"))
+		return connectTelegram(ctx, filepath.Join(home, ".config/fewparts.env"))
 	}
 
 	// The parts. Swap one by changing its line.
-	db, err := sqlite.Open(ctx, env("INBOX_DB", filepath.Join(home, ".local/share/inbox/inbox.db")))
+	db, err := sqlite.Open(ctx, env("FEWPARTS_DB", filepath.Join(home, ".local/share/fewparts/memory.db")))
 	if err != nil {
 		return err
 	}
@@ -115,16 +115,16 @@ func run(ctx context.Context, args []string) error {
 		}
 		fmt.Println(path)
 	case command == "serve" && text == "":
-		token := os.Getenv("INBOX_TOKEN")
+		token := os.Getenv("FEWPARTS_TOKEN")
 		if token == "" {
-			return errors.New("serve needs INBOX_TOKEN")
+			return errors.New("serve needs FEWPARTS_TOKEN")
 		}
 		stopBot, err := startBot(ctx, newAgent())
 		if err != nil {
 			return err
 		}
 		defer stopBot()
-		return serve(ctx, env("INBOX_ADDR", "127.0.0.1:8080"), handler(newAgent(), token, db.Ping), timeout)
+		return serve(ctx, env("FEWPARTS_ADDR", "127.0.0.1:8080"), handler(newAgent(), token, db.Ping), timeout)
 	default:
 		return errUsage
 	}

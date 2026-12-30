@@ -9,15 +9,15 @@ import (
 )
 
 func TestSetLines(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "inbox.env")
-	os.WriteFile(path, []byte("INBOX_TOKEN=a\nTELEGRAM_TOKEN=old\nTELEGRAM_TOKEN_NOTE=mine\nMODEL_URL=b"), 0o644)
+	path := filepath.Join(t.TempDir(), "fewparts.env")
+	os.WriteFile(path, []byte("FEWPARTS_TOKEN=a\nTELEGRAM_TOKEN=old\nTELEGRAM_TOKEN_NOTE=mine\nMODEL_URL=b"), 0o644)
 	for range 2 { // the second time changes nothing
 		if err := setLines(path, "TELEGRAM_TOKEN=new", "TELEGRAM_OWNER=42"); err != nil {
 			t.Fatal(err)
 		}
 	}
 	got, _ := os.ReadFile(path)
-	want := "INBOX_TOKEN=a\nTELEGRAM_TOKEN_NOTE=mine\nMODEL_URL=b\nTELEGRAM_TOKEN=new\nTELEGRAM_OWNER=42\n"
+	want := "FEWPARTS_TOKEN=a\nTELEGRAM_TOKEN_NOTE=mine\nMODEL_URL=b\nTELEGRAM_TOKEN=new\nTELEGRAM_OWNER=42\n"
 	if string(got) != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
 	}

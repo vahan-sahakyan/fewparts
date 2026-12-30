@@ -28,7 +28,7 @@ func startBot(ctx context.Context, a *core.Agent) (stop func(), err error) {
 	}
 	owner, err := strconv.ParseInt(os.Getenv("TELEGRAM_OWNER"), 10, 64)
 	if err != nil || owner <= 0 {
-		return nil, errors.New("TELEGRAM_OWNER must be the number of your account, run: inbox telegram")
+		return nil, errors.New("TELEGRAM_OWNER must be the number of your account, run: fewparts telegram")
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
@@ -64,7 +64,7 @@ func connectTelegram(ctx context.Context, settings string) error {
 	if err := setLines(settings, "TELEGRAM_TOKEN="+token, fmt.Sprint("TELEGRAM_OWNER=", owner)); err != nil {
 		return err
 	}
-	fmt.Println("Saved. It starts with: systemctl --user restart inbox")
+	fmt.Println("Saved. It starts with: systemctl --user restart fewparts")
 	return nil
 }
 
@@ -122,7 +122,7 @@ func setLines(path string, lines ...string) error {
 	}
 	text.WriteString(strings.Join(lines, "\n") + "\n")
 
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".inbox.env-*") // only you can read it
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".fewparts.env-*") // only you can read it
 	if err != nil {
 		return err
 	}

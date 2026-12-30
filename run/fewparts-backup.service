@@ -1,0 +1,7 @@
+[Unit]
+Description=Back up the memory of fewparts
+
+[Service]
+Type=oneshot
+ExecStart=%h/bin/fewparts backup %h/backups/fewparts
+EnvironmentFile=%h/.config/fewparts.env

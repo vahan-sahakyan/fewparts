@@ -6,32 +6,32 @@ set -eu
 host=${1:?usage: sh deploy.sh user@host}
 cd "$(dirname "$0")"
 
-CGO_ENABLED=0 GOOS=linux GOARCH=${GOARCH:-amd64} go build -trimpath -ldflags="-s -w" -o bin/inbox-linux .
+CGO_ENABLED=0 GOOS=linux GOARCH=${GOARCH:-amd64} go build -trimpath -ldflags="-s -w" -o bin/fewparts-linux .
 
 ssh "$host" 'mkdir -p bin .config/systemd/user'
-scp -q bin/inbox-linux "$host:bin/inbox.new"
-scp -q run/inbox.service run/inbox-backup.service run/inbox-backup.timer "$host:.config/systemd/user/"
+scp -q bin/fewparts-linux "$host:bin/fewparts.new"
+scp -q run/fewparts.service run/fewparts-backup.service run/fewparts-backup.timer "$host:.config/systemd/user/"
 
 ssh "$host" 'sh -eu' <<'EOF'
-if [ ! -f .config/inbox.env ]; then # first time: make a random token
-	(umask 077; echo "INBOX_TOKEN=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')" > .config/inbox.env)
+if [ ! -f .config/fewparts.env ]; then # first time: make a random token
+	(umask 077; echo "FEWPARTS_TOKEN=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')" > .config/fewparts.env)
 fi
-if [ -f bin/inbox ]; then # keep the running version, and a copy of the notes, to go back to
-	cp -p bin/inbox bin/inbox.old
-	(set -a; . ./.config/inbox.env; bin/inbox backup backups/inbox-deploy >/dev/null) || echo "warning: no backup before this deploy" >&2
+if [ -f bin/fewparts ]; then # keep the running version, and a copy of the memory, to go back to
+	cp -p bin/fewparts bin/fewparts.old
+	(set -a; . ./.config/fewparts.env; bin/fewparts backup backups/fewparts-deploy >/dev/null) || echo "warning: no backup before this deploy" >&2
 fi
-mv bin/inbox.new bin/inbox
+mv bin/fewparts.new bin/fewparts
 
 systemctl --user daemon-reload
-systemctl --user enable -q inbox.service inbox-backup.timer
-systemctl --user start inbox-backup.timer
-if systemctl --user restart inbox.service; then
-	echo "inbox is running"
+systemctl --user enable -q fewparts.service fewparts-backup.timer
+systemctl --user start fewparts-backup.timer
+if systemctl --user restart fewparts.service; then
+	echo "fewparts is running"
 else
-	journalctl --user -u inbox.service -n 5 --no-pager || true
-	if [ -f bin/inbox.old ]; then
-		mv bin/inbox.old bin/inbox
-		systemctl --user restart inbox.service
+	journalctl --user -u fewparts.service -n 5 --no-pager || true
+	if [ -f bin/fewparts.old ]; then
+		mv bin/fewparts.old bin/fewparts
+		systemctl --user restart fewparts.service
 		echo "the new version did not start, the old one is back" >&2
 	fi
 	exit 1

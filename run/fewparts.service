@@ -1,10 +1,10 @@
 [Unit]
-Description=Inbox
+Description=fewparts
 
 [Service]
 Type=notify
-ExecStart=%h/bin/inbox serve
-EnvironmentFile=%h/.config/inbox.env
+ExecStart=%h/bin/fewparts serve
+EnvironmentFile=%h/.config/fewparts.env
 Restart=on-failure
 # Slow enough that systemd never gives up (its limit is 5 starts in 10 seconds).
 RestartSec=3

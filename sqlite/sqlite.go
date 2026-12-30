@@ -31,6 +31,8 @@ var migrations = []string{
 	CREATE TRIGGER notes_delete AFTER DELETE ON notes BEGIN
 		INSERT INTO notes_fts(notes_fts, rowid, text) VALUES ('delete', old.id, old.text);
 	END;`,
+	`ALTER TABLE notes ADD COLUMN key TEXT;
+	CREATE UNIQUE INDEX notes_key ON notes(key);`,
 }
 
 type DB struct{ db *sql.DB }
@@ -84,12 +86,21 @@ func migrate(ctx context.Context, db *sql.DB) error {
 func (d *DB) Close() error                   { return d.db.Close() }
 func (d *DB) Ping(ctx context.Context) error { return d.db.PingContext(ctx) }
 
+// Save stores an empty key as NULL. NULLs never conflict with each other.
 func (d *DB) Save(ctx context.Context, n core.Note) (int64, error) {
-	res, err := d.db.ExecContext(ctx, "INSERT INTO notes (text, pinned, at) VALUES (?, ?, ?)", n.Text, n.Pinned, n.At.Unix())
+	res, err := d.db.ExecContext(ctx, `INSERT INTO notes (text, pinned, at, key) VALUES (?, ?, ?, NULLIF(?, ''))
+		ON CONFLICT (key) DO NOTHING`, n.Text, n.Pinned, n.At.Unix(), n.Key)
 	if err != nil {
 		return 0, err
 	}
-	return res.LastInsertId()
+	if added, err := res.RowsAffected(); err != nil {
+		return 0, err
+	} else if added == 1 {
+		return res.LastInsertId()
+	}
+	var id int64 // the key is known, so this note is already here
+	err = d.db.QueryRowContext(ctx, "SELECT id FROM notes WHERE key = ?", n.Key).Scan(&id)
+	return id, err
 }
 
 func (d *DB) Search(ctx context.Context, question string, limit int) ([]core.Note, error) {

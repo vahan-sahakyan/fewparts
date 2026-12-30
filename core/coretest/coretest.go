@@ -68,6 +68,18 @@ func Memory(t *testing.T, m core.Memory) {
 		t.Fatalf("limit 2: got %d notes", len(got))
 	}
 
+	// The same key twice is one note. Different keys, and no key, are different notes.
+	first := save(core.Note{Text: "Water the ferns", Key: "a", At: at})
+	if again := save(core.Note{Text: "Water the ferns", Key: "a", At: at}); again != first {
+		t.Fatalf("same key: got note %d, want %d again", again, first)
+	}
+	if other := save(core.Note{Text: "Water the ferns", Key: "b", At: at}); other == first {
+		t.Fatal("another key: got the same note")
+	}
+	if got := search("ferns", 5); len(got) != 2 {
+		t.Fatalf("two keys, three saves: got %d notes, want 2", len(got))
+	}
+
 	if err := m.Delete(ctx, key); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
@@ -103,6 +115,11 @@ type FakeMemory struct {
 }
 
 func (f *FakeMemory) Save(_ context.Context, n core.Note) (int64, error) {
+	for _, old := range f.notes {
+		if n.Key != "" && n.Key == old.Key {
+			return old.ID, nil
+		}
+	}
 	f.last++
 	n.ID = f.last
 	f.notes = append(f.notes, n)

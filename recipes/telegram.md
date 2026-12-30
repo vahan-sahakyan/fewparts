@@ -1,0 +1,75 @@
+# From your phone, with Telegram
+
+**A Telegram bot** that calls the same core as the command line and the HTTP API. The code is in [`telegram/`](../telegram/bot.go) and `bot.go`.
+
+**Use it when** you want your program in your pocket, for you alone. The program asks Telegram for new messages, so no port is opened and no domain is needed.
+
+**Not when** the texts must stay private. They pass through Telegram's servers, and bot chats are not end-to-end encrypted. Keep passwords out of it.
+
+## Set it up
+
+1. In Telegram, open **@BotFather** and send `/newbot`. Pick a name, then a username that ends in `bot`. It answers with a token. Treat it like a password.
+2. In a terminal, after `deploy.sh` ran once:
+
+   ```sh
+   ssh -t user@host 'bin/inbox telegram && systemctl --user restart inbox'
+   ```
+
+   Paste the token when it asks. It stays invisible, and it is in no command and no history.
+3. The terminal shows a code. Send it to your bot from your own account. The bot answers "Paired", and from then on it answers only you.
+
+The token and your account number are now in `~/.config/inbox.env`, which only your user can read.
+
+## Use it
+
+| You send | It does |
+|---|---|
+| `The lamp is on the top shelf` | saves it, and offers an undo |
+| `Where is the lamp?` | answers from the notes, and shows the ones it used |
+| `/find lamp` | lists the notes with that word, without the model |
+| `/pin TEXT`, `/delete 12` | as on the command line |
+| `/save TEXT`, `/ask TEXT` | when the question mark would decide wrong |
+
+A question mark makes it a question, and everything else is a note. That rule can be wrong, but you see at once what it did, and undo is one tap.
+Letting a small model decide would take seconds for each note, and it would be wrong in ways you cannot predict.
+
+## How it keeps every message
+
+Telegram keeps a message until the program says that it is done, for [at most 24 hours](https://core.telegram.org/bots/api#getting-updates).
+The program says so only after it saved the note and sent the reply. A crash in between means that the same message comes again,
+so each note carries a key, and the same key is saved once.
+
+## What it costs
+
+| | |
+|---|---|
+| Dependencies | none |
+| Binary | 0.2 MB more |
+| Memory of the whole program, with the bot working | 19 MB |
+
+## What happened when it broke
+
+Against a stand-in for Telegram, over HTTPS:
+
+| | |
+|---|---|
+| `kill -9` while messages kept coming, 91 times | 350 notes sent, 350 saved, none twice. Some replies came twice |
+| Lost connections, errors and "too many requests" at every step | nothing lost, nothing twice |
+| Strangers, and the owner in a group | no reply, nothing read, nothing saved |
+| The model stopped | you get the matching notes instead |
+| A model that took 24 seconds | a message after 2 seconds, then "typing" until the answer |
+| The token | in no log and no error message |
+
+**Not tested:** Telegram itself, and several days without a restart.
+
+Good to know:
+
+- If the program is off for more than 24 hours, Telegram drops what you sent before that.
+- Messages are handled one by one. A note sent while the model works is saved after the answer.
+- Only text is read. Photos, voice messages and edits get a reply that says so.
+- The token got out? Get a new one from @BotFather, then repeat step 2.
+
+## Switch when
+
+- Others should use it too: then notes need an owner, and the bot needs a list of accounts.
+- The texts must not pass through Telegram: put a web page on `web.go`, behind an SSH tunnel or a private network.

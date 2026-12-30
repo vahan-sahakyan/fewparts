@@ -26,11 +26,12 @@ type Note struct {
 	Text   string    `json:"text"`
 	Pinned bool      `json:"pinned"`
 	At     time.Time `json:"at"`
+	Key    string    `json:"-"` // optional, see SaveNote
 }
 
 // Memory is where notes live. Every implementation must pass coretest.Memory.
 type Memory interface {
-	Save(ctx context.Context, n Note) (int64, error)
+	Save(ctx context.Context, n Note) (int64, error) // same Key again: nothing new, the first id
 	Search(ctx context.Context, question string, limit int) ([]Note, error)
 	Pinned(ctx context.Context) ([]Note, error)
 	Delete(ctx context.Context, id int64) error // ErrNotFound if it is not there
@@ -47,14 +48,20 @@ type Core struct {
 }
 
 func (c Core) Save(ctx context.Context, text string, pinned bool) (int64, error) {
-	text = strings.TrimSpace(text)
-	if text == "" {
+	return c.SaveNote(ctx, Note{Text: text, Pinned: pinned, At: time.Now()})
+}
+
+// SaveNote is for callers that may repeat themselves after a crash or a lost connection.
+// Give the note a Key that stays the same, and it is saved once however often you call.
+func (c Core) SaveNote(ctx context.Context, n Note) (int64, error) {
+	n.Text = strings.TrimSpace(n.Text)
+	if n.Text == "" {
 		return 0, ErrEmpty
 	}
-	if len([]rune(text)) > MaxText {
+	if len([]rune(n.Text)) > MaxText {
 		return 0, ErrTooLong
 	}
-	return c.Memory.Save(ctx, Note{Text: text, Pinned: pinned, At: time.Now()})
+	return c.Memory.Save(ctx, n)
 }
 
 func (c Core) Find(ctx context.Context, question string) ([]Note, error) {

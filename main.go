@@ -26,7 +26,8 @@ const usage = `usage:
   inbox ask QUESTION       answer from the notes, using the model if there is one
   inbox delete ID
   inbox backup DIR         write a checked copy into DIR and keep the newest 7
-  inbox serve              HTTP on INBOX_ADDR
+  inbox serve              HTTP on INBOX_ADDR, and the Telegram bot if there is one
+  inbox telegram           connect a Telegram bot that answers only you
 
 settings, from the environment:
   INBOX_DB       ~/.local/share/inbox/inbox.db
@@ -34,6 +35,7 @@ settings, from the environment:
   INBOX_TOKEN    required by serve
   MODEL_URL      for example http://127.0.0.1:8081/v1; empty means no model
   MODEL_NAME, MODEL_KEY, MODEL_TIMEOUT (90s)
+  TELEGRAM_TOKEN, TELEGRAM_OWNER   written by "inbox telegram"
 `
 
 func main() {
@@ -61,6 +63,9 @@ func run(ctx context.Context, args []string) error {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
+	}
+	if command == "telegram" && text == "" {
+		return connectTelegram(ctx, filepath.Join(home, ".config/inbox.env"))
 	}
 	timeout, err := time.ParseDuration(env("MODEL_TIMEOUT", "90s"))
 	if err != nil {
@@ -124,6 +129,11 @@ func run(ctx context.Context, args []string) error {
 		if token == "" {
 			return errors.New("serve needs INBOX_TOKEN")
 		}
+		stopBot, err := startBot(ctx, c)
+		if err != nil {
+			return err
+		}
+		defer stopBot()
 		return serve(ctx, env("INBOX_ADDR", "127.0.0.1:8080"), handler(c, token, db.Ping), timeout)
 	default:
 		return errUsage

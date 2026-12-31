@@ -30,7 +30,9 @@ You just write to it:
 | `What could I cook tonight?` | talks to you, with the conversation so far and what fits from memory |
 | `Remember the lamp is on the top shelf` | keeps it in your own words, and offers an undo. `Հիշիր` and `Запомни` work too |
 | `Where is the lamp?` | answers with what is in memory, and shows it below the answer |
-| `Remind me tomorrow at 9 to call mom` | shows you what it understood, and sets it after your yes. If the time is missing or could mean two things, it asks |
+| `Remind me tomorrow at 9 to call mom` | sets it right away, says when it comes, and offers an undo. If the time is missing or could mean two things, it asks |
+| `Did you remind me?` | tells you what came and what is still to come, from the reminders themselves |
+| something it isn't sure about | gets a question like `Should I save that?`. Answer yes or no |
 | `What can you do?` | needs a model for meanings too. `/help` always works. The list is made from the tools that are there |
 | `How is the server doing?` | needs a [model for meanings](local-model.md). `/status` always works |
 | `/find lamp`, `/forget 12`, `/pin TEXT`, `/reminders` | without the model |
@@ -53,7 +55,7 @@ A small model makes things up. What stands below an answer, after "From memory",
 Telegram keeps a message until the program says that it is done, for [at most 24 hours](https://core.telegram.org/bots/api#getting-updates).
 The program says so only after it saved the note and sent the reply. A crash in between means that the same message comes again,
 so each thing that is saved carries a key, and the same key is saved once.
-A reminder is deleted only after it was sent, so in the worst moment for a crash it comes twice.
+A reminder is marked as done only after it was sent, so in the worst moment for a crash it comes twice.
 
 ## What it costs
 
@@ -70,7 +72,7 @@ Against a stand-in for Telegram, over HTTPS:
 | | |
 |---|---|
 | `kill -9` while messages kept coming, 91 times | 350 things to remember sent, 350 saved, none twice. Some replies came twice |
-| `kill -9` between a yes and its reminder | the reminder came, once |
+| `kill -9` between setting a reminder and its time | the reminder came, once |
 | Lost connections, errors and "too many requests" at every step | nothing lost, nothing twice |
 | Strangers, and the owner in a group | no reply, nothing read, nothing saved |
 | The model stopped | you get what is in memory instead |

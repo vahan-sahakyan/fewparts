@@ -7,9 +7,10 @@ So fewparts turns it around: **code does what code can do, and the model does on
 
 - **One loop.** It builds a prompt that fits, asks the model, checks and runs a tool, and gives the result back. You can read all of it in `core/`.
 - **Every part swaps.** Model, memory, tools and the chat app sit behind small interfaces. A shared test for each one makes a swap safe.
-- **Real tool calls**, checked before they run. A bad call never runs, and the model gets one more try. What changes something waits for your yes.
+- **Real tool calls**, checked before they run. A bad call never runs, and the model gets one more try. If it isn't sure which tool you mean, it asks.
+- **No false claims.** A small model says "I've saved that" when nothing was saved. The harness knows what really ran, takes such a sentence out, and offers to do it.
 - **It reads little.** A conversation only grows at its end, so a model server that keeps what it read has to read only your new message.
-- **One binary, one file.** About 3,600 lines, about 20 MB of memory, no containers. SQLite is built in.
+- **One binary, one file.** About 4,000 lines, about 20 MB of memory, no containers. SQLite is built in.
 
 ```
 you ──> way in ──────> loop ──────> model
@@ -74,9 +75,10 @@ func (Dice) Run(context.Context, core.Call) (core.Outcome, error) {
 
 Add it to the list in `main.go`, and test it with `coretest.Tool`. It works with `/dice` and with tool calls, and by its meaning if [a model for meanings](recipes/local-model.md) is connected.
 
-- `Args` is a JSON schema, for a tool that has to know more. See [`tools/remind.go`](tools/remind.go).
+- `Args` is a JSON schema, for a tool that needs a model to fill something in. First try to do without: [`tools/remind.go`](tools/remind.go) finds the time and the rest in the person's own words.
+- `Offer` is a question like "Should I save that?", for when a message is only close to the examples. `Verbs` are what a model says when it only pretends to have used the tool, like "saved".
 - `Others` are messages that only sound like it. They make a wrong guess rarer. A tool can also have a method `Fits`, which rules a message out: without a time in it, nobody wants a reminder.
-- Return `core.Unclear` from `Check` to ask the person something. Their next message comes with the call in `More`.
+- Return `core.Unclear` from `Check` to ask the person something. Their next message comes with the call in `More`. If a tool finds out only while it runs, `Unclear: true` in the outcome does the same.
 - `Asks: true` makes the harness ask the person first. Set it for everything that is hard to undo.
 - `Final: false` gives the text to the model, which then answers with it. Do that only if the model is good enough not to change your numbers.
 
@@ -85,6 +87,7 @@ Add it to the list in `main.go`, and test it with `coretest.Tool`. It works with
 | File | What it does |
 |---|---|
 | `core/agent.go` | The loop: commands, choosing a tool, tool calls, asking first |
+| `core/honest.go` | Takes out what a model only claims to have done |
 | `core/talk.go` | The conversation and the prompt: what goes in, what gets cut and when |
 | `core/core.go`, `core/meaning.go` | The interfaces: `Model`, `Memory`, `Tool`, `Meaning`, `Picker` |
 | `core/coretest/` | The shared test for each interface |

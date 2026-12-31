@@ -65,6 +65,9 @@ of the same type with random weights. It writes nonsense, but the counting is th
 | Older messages stay as they were | the new message |
 | The same, with a list of tools in the prompt | the new message |
 
+Two things do change what was sent, on purpose: a filled-in form leaves the conversation, and so does a sentence that claims what no tool did.
+A small model would copy the one and believe the other. The next message then reads about 70 tokens and the changed answer again.
+
 - `--prompt-hints off`: llama.cpp adds a remark about tools to your last message, and takes it out again with the next one. Then it reads again from there.
 - `-ub 64`: the restore point is that much, and 4 more, before the end of the prompt. The default is 512. This makes it cheap when a prompt does change.
   Smaller steps may make reading a little slower. **Not measured yet** on the Pentium.
@@ -81,7 +84,8 @@ EMBED_QUESTION="task: search result | query: "
 EMBED_TEXT="title: none | text: "
 ```
 
-Then let it show you how near is near enough, and set `EMBED_LEAST` for memory, and `EMBED_LEAST_TOOL` and `EMBED_MARGIN` for choosing a tool:
+Then let it show you how near is near enough, and set `EMBED_LEAST` for memory, and `EMBED_LEAST_TOOL`, `EMBED_MARGIN` and `EMBED_UNSURE` for choosing a tool.
+Between sure and not at all, the assistant asks, so a number that is a little off costs you a question and not a wrong step:
 
 ```sh
 EMBED_URL=http://127.0.0.1:8082/v1 EMBED_QUESTION="task: search result | query: " EMBED_TEXT="title: none | text: " \

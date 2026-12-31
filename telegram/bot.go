@@ -101,10 +101,11 @@ func (b Bot) typing(ctx context.Context) {
 	b.Client.once(ctx, 3*time.Second, "sendChatAction", map[string]any{"chat_id": b.Owner, "action": "typing"}, nil)
 }
 
-// Say sends a message that is not an answer, such as a reminder.
-func (b Bot) Say(ctx context.Context, text string) error { return b.say(ctx, text) }
+// Say sends a message that is not an answer, such as a reminder. Without an error, Telegram has taken it.
+func (b Bot) Say(ctx context.Context, text string) error { return b.Client.send(ctx, b.Owner, text) }
 
-// say returns an error only if ctx ended. If Telegram refuses a text for good, trying again will not help.
+// say is for answers. It returns an error only if ctx ended: if Telegram refuses an answer,
+// the message must not be handled again.
 func (b Bot) say(ctx context.Context, text string) error {
 	if err := b.Client.send(ctx, b.Owner, text); err != nil && ctx.Err() == nil {
 		log.Print(err)

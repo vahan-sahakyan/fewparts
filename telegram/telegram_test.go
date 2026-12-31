@@ -387,6 +387,45 @@ func TestNothingLostNothingTwice(t *testing.T) {
 	t.Logf("%d restarts, %d replies for %d notes", restarts, len(f.replies()), count)
 }
 
+// A reminder counts as delivered only if Telegram took it, and the bot must not say anything else.
+func TestReminderRefused(t *testing.T) {
+	f := newFake(t)
+	m := &coretest.FakeMemory{}
+	m.Save(t.Context(), core.Item{Kind: tools.Reminder, Text: "water the fern", At: time.Now().Add(-time.Second)})
+	blocked := func(yes bool) {
+		f.setTrouble(func(w http.ResponseWriter, method string) (bool, bool) {
+			if yes && method == "sendMessage" {
+				w.WriteHeader(403)
+				w.Write([]byte(`{"ok":false,"error_code":403,"description":"Forbidden: bot was blocked by the user"}`))
+				return true, false
+			}
+			return false, false
+		})
+	}
+	bot := Bot{Client: f.client(), Owner: owner}
+	run := func(d time.Duration) {
+		ctx, cancel := context.WithTimeout(t.Context(), d)
+		defer cancel()
+		tools.Deliver(ctx, m, 5*time.Millisecond, bot.Say)
+	}
+	blocked(true)
+	run(100 * time.Millisecond)
+	if set, _ := m.List(t.Context(), tools.Reminder); len(set) != 1 {
+		t.Fatalf("while Telegram refuses, %v is set", set)
+	}
+	if got, _ := m.List(t.Context(), tools.Reminded); len(got) != 0 {
+		t.Fatalf("nobody got it, and the trace says %v", got)
+	}
+	blocked(false)
+	run(100 * time.Millisecond)
+	if got := f.replies(); len(got) != 1 || got[0] != "Reminder: water the fern" {
+		t.Errorf("then it came as %q", got)
+	}
+	if got, _ := m.List(t.Context(), tools.Reminded); len(got) != 1 {
+		t.Errorf("the trace is %v", got)
+	}
+}
+
 // After a quiet week Telegram may go on with lower numbers.
 func TestNumbersStartLower(t *testing.T) {
 	memory := &coretest.FakeMemory{}

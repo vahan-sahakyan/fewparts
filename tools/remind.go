@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -120,7 +122,11 @@ func (r Reminders) Run(ctx context.Context, _ core.Call) (core.Outcome, error) {
 		text = "Still to come:"
 	}
 	for _, i := range coming {
-		text += fmt.Sprintf("\n%s: %s. Undo: /forget_%d", capital(day(i.At, now)), i.Text, i.ID)
+		late := ""
+		if !i.At.After(now) {
+			late = ", but I couldn't reach you yet"
+		}
+		text += fmt.Sprintf("\n%s%s: %s. Undo: /forget_%d", capital(day(i.At, now)), late, i.Text, i.ID)
 	}
 	if len(got) == 0 {
 		return core.Outcome{Text: text + "\n\nI haven't reminded you of anything in the last weeks.", Final: true}, nil
@@ -135,28 +141,60 @@ func (r Reminders) Run(ctx context.Context, _ core.Call) (core.Outcome, error) {
 
 func capital(text string) string { return strings.ToUpper(text[:1]) + text[1:] }
 
+// try is what Deliver knows about a reminder that is due and still in memory.
+type try struct {
+	got  bool // the person has it, and only the trace is missing
+	wait time.Duration
+	next time.Time
+}
+
 // Deliver says every reminder when it is due, until ctx ends. One that was due while the program
 // was off comes late. After a crash in the wrong moment one can come twice, but none gets lost.
+// It counts as delivered only if say returns no error. Otherwise it stays, and gets tried again,
+// at first after every, and then less and less often.
 func Deliver(ctx context.Context, m core.Memory, every time.Duration, say func(context.Context, string) error) {
+	tries := map[int64]try{}
 	for {
 		items, err := m.List(ctx, Reminder)
 		if err != nil && ctx.Err() == nil {
 			log.Print("reminders: ", err)
 		}
+		if err == nil { // one that the person deleted is done
+			there := func(id int64) bool { return slices.ContainsFunc(items, func(i core.Item) bool { return i.ID == id }) }
+			maps.DeleteFunc(tries, func(id int64, _ try) bool { return !there(id) })
+		}
 		for _, i := range items {
 			if i.At.After(time.Now()) {
 				break // the rest is later still
 			}
-			text := "Reminder: " + i.Text
-			if time.Since(i.At) > 5*time.Minute {
-				text += "\n(This was due " + day(i.At, time.Now()) + ".)"
+			last := tries[i.ID]
+			if time.Now().Before(last.next) {
+				continue
 			}
-			if say(ctx, text) != nil {
+			if !last.got {
+				text := "Reminder: " + i.Text
+				if time.Since(i.At) > 5*time.Minute {
+					text += "\n(This was due " + day(i.At, time.Now()) + ".)"
+				}
+				err = say(ctx, text)
+				last.got = err == nil
+			}
+			if last.got {
+				err = remindedOf(ctx, m, i)
+			}
+			if ctx.Err() != nil {
 				return
 			}
-			if err := remindedOf(ctx, m, i); err != nil && ctx.Err() == nil {
-				log.Print("reminders: ", err)
+			if err == nil {
+				delete(tries, i.ID)
+				continue
 			}
+			if last.wait == 0 { // once is enough for the log
+				log.Printf("reminder %d has to wait: %v", i.ID, err)
+			}
+			last.wait = min(max(every, 2*last.wait), 60*every)
+			last.next = time.Now().Add(last.wait)
+			tries[i.ID] = last
 		}
 		select {
 		case <-ctx.Done():

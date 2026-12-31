@@ -1,9 +1,13 @@
 package tools
 
 import (
+	"bytes"
 	"context"
 	_ "embed"
 	"errors"
+	"io"
+	"log"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -165,10 +169,81 @@ func TestDeliver(t *testing.T) {
 	if left, _ := m.List(t.Context(), Reminder); len(left) != 1 || left[0].Text != "later" {
 		t.Errorf("left: %v", left)
 	}
+}
 
-	m.Save(t.Context(), core.Item{Kind: Reminder, Text: "again", At: now})
-	Deliver(t.Context(), m, time.Hour, func(context.Context, string) error { return errors.New("stopped") })
-	if left, _ := m.List(t.Context(), Reminder); len(left) != 2 {
-		t.Errorf("a reminder that nobody got is gone: %v", left)
+// One that is refused stays set and is tried again. It doesn't hold up the others, and the log stays short.
+func TestDeliverRefused(t *testing.T) {
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	defer log.SetOutput(os.Stderr)
+	m := &coretest.FakeMemory{}
+	now := time.Now()
+	m.Save(t.Context(), core.Item{Kind: Reminder, Text: "refused", At: now.Add(-time.Minute)})
+	m.Save(t.Context(), core.Item{Kind: Reminder, Text: "fine", At: now})
+	m.Save(t.Context(), core.Item{Kind: Reminder, Text: "deleted", At: now.Add(-time.Hour)})
+	tried, works := map[string]int{}, false
+	run := func(d time.Duration) {
+		ctx, cancel := context.WithTimeout(t.Context(), d)
+		defer cancel()
+		Deliver(ctx, m, 2*time.Millisecond, func(_ context.Context, text string) error {
+			for _, word := range []string{"refused", "fine", "deleted"} {
+				if strings.Contains(text, word) {
+					tried[word]++
+					if word == "deleted" && tried[word] == 2 {
+						m.Delete(t.Context(), 3)
+					}
+					if word != "fine" && !works {
+						return errors.New("403 blocked")
+					}
+				}
+			}
+			return nil
+		})
 	}
+	run(200 * time.Millisecond)
+	if tried["fine"] != 1 || tried["refused"] < 3 || tried["refused"] > 9 || tried["deleted"] != 2 {
+		t.Errorf("tried %v", tried)
+	}
+	if n := strings.Count(logged.String(), "403 blocked"); n != 2 {
+		t.Errorf("%d lines in the log, want one for each of the two:\n%s", n, logged.String())
+	}
+	list := coretest.Tool(t, Reminders{m}, core.Call{}).Text
+	if coming, got, _ := strings.Cut(list, "I reminded you:"); !strings.Contains(coming, "but I couldn't reach you yet: refused") || strings.Contains(got, "refused") || !strings.Contains(got, "fine") {
+		t.Errorf("while it is refused, the answer is %q", list)
+	}
+	works = true
+	run(50 * time.Millisecond)
+	if _, got, _ := strings.Cut(coretest.Tool(t, Reminders{m}, core.Call{}).Text, "I reminded you:"); !strings.Contains(got, "refused") {
+		t.Error("it never came")
+	}
+}
+
+// If memory fails after a reminder came, it must not come over and over.
+func TestDeliverOnce(t *testing.T) {
+	log.SetOutput(io.Discard)
+	defer log.SetOutput(os.Stderr)
+	m := &full{FakeMemory: &coretest.FakeMemory{}}
+	m.FakeMemory.Save(t.Context(), core.Item{Kind: Reminder, Text: "once", At: time.Now()})
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	said := 0
+	Deliver(ctx, m, 2*time.Millisecond, func(context.Context, string) error { said++; return nil })
+	left, _ := m.List(t.Context(), Reminder)
+	if got, _ := m.List(t.Context(), Reminded); said != 1 || m.failed != 3 || len(left) != 0 || len(got) != 1 {
+		t.Errorf("said %d times, memory failed %d times, left %v, traces %v", said, m.failed, left, got)
+	}
+}
+
+// full is a memory that can't save the first three times.
+type full struct {
+	*coretest.FakeMemory
+	failed int
+}
+
+func (f *full) Save(ctx context.Context, i core.Item) (int64, error) {
+	if f.failed < 3 {
+		f.failed++
+		return 0, errors.New("the disk is full")
+	}
+	return f.FakeMemory.Save(ctx, i)
 }

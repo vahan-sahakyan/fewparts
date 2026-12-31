@@ -98,13 +98,13 @@ func bringsUp(sentence, tool, message string) bool {
 
 // honest takes out of an answer what the model claims to have done, and offers to really do it.
 // It is only for answers without a tool. Small talk like "thank you" is nothing to do anything with, so
-// there it offers nothing. If something was done just before, "thanks" and "did you do it?" are about that,
-// and so is the claim. A claim about saving is true if the message was kept, and else the receipt offers it.
+// there it offers nothing, and if something was done just before, the claim is about that. "Did you do it?" gets
+// what was really done last, in place of a claim. A claim about saving is true if the message was kept, and else the receipt offers it.
 func (a *Agent) honest(answer string, in Input, recalled bool, refused Tool) string {
-	few := in.small || len(Words(in.Text)) < 2
-	n := len(a.talk.turns)
-	done := few && n > 1 && a.talk.turns[n-2].done
+	few := in.kind == Chatting || len(Words(in.Text)) < 2
 	bare := few && !IsQuestion(in.Text)
+	latest, ago := a.talk.last()
+	done := bare && ago == 1
 	var left strings.Builder
 	var offered Tool
 	claimed := false
@@ -155,6 +155,8 @@ func (a *Agent) honest(answer string, in Input, recalled bool, refused Tool) str
 	}
 	text := strings.TrimSpace(left.String())
 	switch {
+	case few && !bare && latest != "":
+		text = strings.TrimSpace(text + "\n\nThe last thing I did:\n" + latest)
 	case offered != nil:
 		// One question is enough, and a yes is for this one.
 		text = strings.TrimSpace(strings.Join(slices.DeleteFunc(sentences.FindAllString(text, -1), IsQuestion), ""))
@@ -163,7 +165,7 @@ func (a *Agent) honest(answer string, in Input, recalled bool, refused Tool) str
 		text = "All right, I left it."
 	case text == "" && in.tells():
 		text = "I see."
-	case text == "" && in.small:
+	case text == "" && in.kind == Chatting:
 		text = "All right."
 	case text == "":
 		text = "I can't do that. /help shows what I can do."

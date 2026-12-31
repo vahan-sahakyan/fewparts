@@ -123,6 +123,16 @@ func brief(answer string) string {
 	return answer
 }
 
+// last is what the program did last, and how many turns ago, if that is still what a short question can be about.
+func (t *talk) last() (answer string, ago int) {
+	for ago = 1; ago < min(4, len(t.turns)); ago++ {
+		if turn := t.turns[len(t.turns)-1-ago]; turn.done {
+			return turn.answer, ago
+		}
+	}
+	return "", 0
+}
+
 func (t *talk) messages() []Message {
 	var all []Message
 	for _, turn := range t.turns {

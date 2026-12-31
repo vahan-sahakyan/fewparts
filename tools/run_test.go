@@ -94,7 +94,7 @@ func TestOnlyAYesDeletes(t *testing.T) {
 		m := &coretest.FakeMemory{}
 		m.Save(t.Context(), core.Item{Kind: core.Note, Text: "The lamp is blue"})
 		n := 0
-		a := &core.Agent{Memory: m, Drives: true, Tools: []core.Tool{Forget{Memory: m}}, Model: coretest.FakeModel(func(core.Prompt) (core.Message, error) {
+		a := &core.Agent{Memory: m, Drives: true, Keep: true, Tools: []core.Tool{Forget{Memory: m}}, Model: coretest.FakeModel(func(core.Prompt) (core.Message, error) {
 			if n++; n == 1 {
 				return core.Message{Role: core.FromModel, Calls: []core.Call{{ID: "1", Tool: "forget", Args: json.RawMessage(`{"number":1}`)}}}, nil
 			}
@@ -106,6 +106,9 @@ func TestOnlyAYesDeletes(t *testing.T) {
 		a.Reply(t.Context(), core.Input{Text: text, Key: "2"})
 		if all, _ := m.List(t.Context(), core.Note); len(all) != left {
 			t.Errorf("%q: %d left", text, len(all))
+		}
+		if said, _ := m.List(t.Context(), core.Said); slices.ContainsFunc(said, func(i core.Item) bool { return i.Text == text }) {
+			t.Errorf("%q is an answer to a question, and was kept as something that the person told", text)
 		}
 	}
 }

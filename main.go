@@ -12,6 +12,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"os/user"
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
@@ -268,14 +269,20 @@ func keepConversations(dir string) (core.Log, error) {
 
 // pickCommands returns the tool for commands, or nil if nobody switched it on.
 func pickCommands(key string) (*tools.Run, error) {
-	switch to := os.Getenv("HANDS"); {
-	case os.Getenv("COMMANDS") != "on":
+	if os.Getenv("COMMANDS") != "on" {
 		return nil, nil
-	case strings.Contains(to, "@") && !strings.HasPrefix(to, "-"):
-		return &tools.Run{As: to, Hands: hands.SSH{To: to, Key: env("HANDS_KEY", key), Time: time.Minute, Whole: true}}, nil
 	}
-	// As the user of this program, a command could read its token and its memory. So there is no way to ask for that.
-	return nil, errors.New("COMMANDS needs HANDS, another user, like lab@127.0.0.1, see recipes/commands.md")
+	me, err := user.Current()
+	if err != nil {
+		return nil, fmt.Errorf("COMMANDS: whose program is this? %w", err)
+	}
+	to := os.Getenv("HANDS")
+	// As the user of this program, a command could read its token and its memory, and as root everything. So there is
+	// no way to ask for that, also not on another machine, where the same name mostly is the same person.
+	if name, _, ok := strings.Cut(to, "@"); !ok || name == "" || strings.HasPrefix(to, "-") || name == me.Username || name == "root" {
+		return nil, errors.New("COMMANDS needs HANDS, another user without rights, like lab@127.0.0.1, see recipes/commands.md")
+	}
+	return &tools.Run{As: to, Hands: hands.SSH{To: to, Key: env("HANDS_KEY", key), Time: time.Minute, Whole: true}}, nil
 }
 
 // loadChecks reads the list for this machine. Without a setting, there may be none.

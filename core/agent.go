@@ -120,6 +120,7 @@ type Input struct {
 	typed string // if Text is only a part of it, or an earlier message
 	like  Weight
 	kept  int64 // the item that it became, see Agent.Keep
+	reply bool  // to a question of the program, so there is nothing in it to find again
 }
 
 // said is what the person wrote just now.
@@ -168,6 +169,7 @@ func (a *Agent) reply(ctx context.Context, in Input) (string, error) {
 		case a.offer.allows() && only(in.Text, alwaysWords) || a.offer.in == nil && only(in.Text, nil):
 			return a.accept(ctx, in)
 		case a.offer.in == nil && isYes(in.Text): // "please don't" and "ok, but not now" begin like a yes
+			in.reply = true
 		case isYes(in.Text):
 			return a.accept(ctx, in)
 		case isNo(in.Text):
@@ -492,7 +494,7 @@ func (a *Agent) converse(ctx context.Context, in Input, refused Tool) (_ string,
 // it would be found in place of the answer. Everything else counts, also "recommend me a book": what is
 // a fact and what is a request can't be told apart well enough, and a lost fact is worse than a useless one.
 func (in Input) tells() bool {
-	return !in.like.Small && !IsQuestion(in.Text) && len(Words(in.Text)) > 1
+	return !in.reply && !in.like.Small && !IsQuestion(in.Text) && len(Words(in.Text)) > 1
 }
 
 // keep saves what the person told, and says whether it did that just now.

@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -18,6 +19,7 @@ import (
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -348,8 +350,9 @@ func pickModels() (line *llm.Line, slowest time.Duration, err error) {
 	return line, slowest, nil
 }
 
-// version is the first part of the commit that this program was built from.
-func version() string {
+// version is the first part of the commit that this program was built from. If the build didn't know that,
+// it is a number that no other build has.
+var version = sync.OnceValue(func() string {
 	if info, ok := debug.ReadBuildInfo(); ok {
 		for _, s := range info.Settings {
 			if s.Key == "vcs.revision" {
@@ -357,8 +360,17 @@ func version() string {
 			}
 		}
 	}
+	hash := sha256.New()
+	if path, err := os.Executable(); err == nil {
+		if f, err := os.Open(path); err == nil {
+			defer f.Close()
+			if _, err := io.Copy(hash, f); err == nil {
+				return fmt.Sprintf("build-%x", hash.Sum(nil)[:4])
+			}
+		}
+	}
 	return "unknown"
-}
+})
 
 // self says what runs here, from what the program finds out about itself.
 func self() string {

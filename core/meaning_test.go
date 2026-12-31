@@ -3,6 +3,7 @@ package core_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	. "github.com/vahan-sahakyan/fewparts/core"
@@ -127,18 +128,46 @@ func TestWeigh(t *testing.T) {
 		}
 	}
 
-	memory := &coretest.FakeMemory{}
+	memory := &nearMemory{near: map[string]float64{"the bus was too warm": 0.45, "my cat is called Miso": 1.2, "the note": 0.41}}
+	saw := ""
 	a := &Agent{Memory: memory, Keep: true, Pick: pick, Kept: func(context.Context) error { return nil }, Tools: []Tool{status},
-		Model: coretest.FakeModel(func(Prompt) (Message, error) { return text("Fine."), nil })}
+		Model: coretest.FakeModel(func(p Prompt) (Message, error) { saw = p.Messages[len(p.Messages)-1].Text; return text("Fine."), nil })}
+	memory.Save(t.Context(), Item{Kind: Note, Text: "the note"})
 	for _, s := range []string{"the bus was too warm", "my cat is called Miso", "thank you very much", "recommend a long novel"} {
 		say(t, a, s)
 	}
 	if kept, _ := memory.List(t.Context(), Said); len(kept) != 3 {
 		t.Errorf("kept %v", kept)
 	}
+	memory.on = true
+	for _, s := range []string{"is the server too warm?", "we met at noon today"} { // near a tool, and near small talk
+		say(t, a, "/new")
+		if say(t, a, s); strings.Contains(saw, "bus") || !strings.Contains(saw, "Miso") || !strings.Contains(saw, "the note") {
+			t.Errorf("%q came with %q", s, saw)
+		}
+	}
 	fake.Err = errors.New("stopped") // then all of it is kept
 	say(t, a, "thank you very much")
-	if kept, _ := memory.List(t.Context(), Said); len(kept) != 4 {
+	if kept, _ := memory.List(t.Context(), Said); len(kept) != 5 {
 		t.Errorf("kept %v", kept)
 	}
+}
+
+// nearMemory finds everything, and knows how near it is.
+type nearMemory struct {
+	coretest.FakeMemory
+	near map[string]float64
+	on   bool
+}
+
+func (m *nearMemory) Search(ctx context.Context, _ string, _ int, kinds ...string) (found []Item, err error) {
+	for _, kind := range kinds {
+		items, _ := m.List(ctx, kind)
+		for _, i := range items {
+			if i.Near = m.near[i.Text]; i.Near > 0 && m.on {
+				found = append(found, i)
+			}
+		}
+	}
+	return found, nil
 }

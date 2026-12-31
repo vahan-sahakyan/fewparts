@@ -594,19 +594,22 @@ func cutStart(text string, starts []string) (rest string, ok bool) {
 	return "", false
 }
 
-// recall finds what may help with a message. What was said some time ago helps only with a question:
-// next to "we had lunch at two", a small model asks about last week's traffic.
+// recall finds what may help with a message. What was only said some time ago has to fit better than
+// a note: nearer than any tool, and nearer than small talk is. Otherwise "is the server too warm?" gets last week's
+// hot bus, and a small model makes an answer of it.
 func (a *Agent) recall(ctx context.Context, in Input) ([]Item, error) {
-	from := []string{Note}
-	if IsQuestion(in.Text) {
-		from = append(from, Said)
-	}
-	found, err := a.Memory.Search(ctx, in.Text, maxRecall, from...)
+	found, err := a.Memory.Search(ctx, in.Text, 3*maxRecall, Note, Said)
 	if err != nil {
 		return nil, err
 	}
+	found = slices.DeleteFunc(found, func(i Item) bool {
+		if i.Near == 0 { // found by its words
+			return i.Kind == Said && !IsQuestion(in.Text)
+		}
+		return i.Kind == Said && i.Near <= in.like.General
+	})
 	pinned, err := a.Memory.List(ctx, Pinned)
-	return append(found, pinned...), err
+	return append(found[:min(len(found), maxRecall)], pinned...), err
 }
 
 // next calls the model, with Busy next to it.

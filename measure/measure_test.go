@@ -3,7 +3,7 @@
 //	MODEL_URL=http://127.0.0.1:8081/v1 EMBED_URL=http://127.0.0.1:8082/v1 go test -v -count=1 -timeout 60m ./measure
 //
 // Without the addresses it does nothing. It uses made-up texts and never opens your memory.
-// Pick one part with -run Find, -run Pick, -run Short, -run ToolsByProgram, -run ToolsByModel, -run Asked, -run Real or -run Talk.
+// Pick one part with -run Find, -run Pick, -run Short, -run Old, -run ToolsByProgram, -run ToolsByModel, -run Asked, -run Real or -run Talk.
 package measure
 
 import (
@@ -414,6 +414,20 @@ var (
 	thanks = []string{"thanks a lot", "good evening", "ok, thank you", "hello again", "perfect, thanks", "see you tomorrow", "haha, nice one", "good night", "no problem", "hey, morning", "never mind then", "many thanks"}
 	short  = []string{"I love Ani", "Aram is ill", "the fridge broke", "we got married", "my tea is cold", "it rained again", "Lilit hates onions", "the cat is back", "I sold the car",
 		"we moved in", "I hate Mondays", "the exam went well", "nice shoes cost 90", "good butcher: Hakob"}
+
+	// remarks were said in earlier conversations, about all kinds of things.
+	remarks = []string{"my cat is called Pushok", "Aram borrowed the ladder in May", "it was boiling in the metro today", "I parked on level 3", "the vet is on Abovyan street", "my knee hurts when it rains",
+		"we were stuck in the lift for an hour", "Lilit is allergic to walnuts", "the boiler was serviced in October", "I finished the book about whales", "the dentist takes only cash", "my sister's flight lands on Friday",
+		"the lamp in the hall flickers", "I paid 40000 for the winter tyres", "our landlord is called Gagik", "recommend me a film", "give me a word for tired", "the new neighbour plays the drums",
+		"I ran out of coffee", "the garage code is 5512"}
+	// ask needs one of them.
+	ask = [][2]string{{"what's the name of my cat?", "Pushok"}, {"who has our ladder?", "Aram"}, {"where did I leave the car?", "level 3"}, {"what can't Lilit eat?", "walnuts"}, {"when was the boiler looked at?", "October"},
+		{"where do I take the cat when it's ill?", "vet"}, {"can I pay the dentist by card?", "cash"}, {"when does my sister arrive?", "Friday"}, {"how much were the tyres?", "40000"}, {"who do we rent from?", "Gagik"},
+		{"how do I get into the garage?", "5512"}, {"tell me what my cat is called", "Pushok"}, {"remind me who has the ladder", "Aram"}, {"look up what the winter tyres cost", "40000"}, {"I need the garage code", "5512"}}
+	// alone is better off without any.
+	alone = []string{"is the server too hot?", "how warm is the box?", "is everything still running?", "how much memory is left?", "what will you remind me of today?", "is there an alarm for Friday?", "did the disk fill up in the night?",
+		"we had soup at one, it was fine", "the film last night was dull", "I'm off to the shop", "the bus came late again", "my boss is on holiday", "what's the capital of Peru?", "how long do eggs boil?", "name three rivers",
+		"write a line about autumn", "I might paint the kitchen", "tomorrow I start early", "why do leaves fall?", "that took two hours"}
 )
 
 // Is a short fact kept, and a thank-you not? One line for each way to draw the line. The program uses 0.60.
@@ -444,6 +458,76 @@ func TestShort(t *testing.T) {
 			return n
 		}
 		fmt.Printf("== line %.2f: %d of %d facts lost, %d of %d courtesies kept\n", line, over(facts), len(facts), len(small)-over(small), len(small))
+	}
+}
+
+// Which old remarks go along with a message? The rule of the program is the line with 0.00.
+func TestOld(t *testing.T) {
+	db := memory(t)
+	if db.Meaning = meaning(); db.Meaning == nil {
+		t.Skip("EMBED_URL is not set")
+	}
+	db.Least = least("EMBED_LEAST")
+	for _, r := range remarks {
+		if _, err := db.Save(t.Context(), core.Item{Kind: core.Said, Text: r, At: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a, _ := agent(t, nil)
+	type found struct {
+		text, want string
+		general    float64
+		items      []core.Item
+	}
+	var all []found
+	look := func(text, want string) {
+		weight, err := a.Pick.Weigh(t.Context(), text, a.Choices())
+		if err != nil {
+			t.Fatal(err)
+		}
+		items, err := db.Search(t.Context(), text, 9, core.Said)
+		if err != nil {
+			t.Fatal(err)
+		}
+		all = append(all, found{text, want, weight.General, items})
+	}
+	for _, q := range ask {
+		look(q[0], q[1])
+	}
+	for _, text := range alone {
+		look(text, "")
+	}
+	for _, extra := range []float64{-1, -0.1, -0.05, 0.05, 0.1, 0} {
+		right, wrong, alone, details := 0, 0, 0, ""
+		for _, f := range all {
+			n, hit := 0, false
+			for _, i := range f.items {
+				if i.Near > f.general+extra && n < 3 {
+					n++
+					hit = hit || f.want != "" && strings.Contains(i.Text, f.want)
+				}
+			}
+			switch {
+			case hit:
+				right++
+			case f.want != "":
+				wrong++
+			case n == 0:
+				alone++
+			}
+			if extra == 0 && (f.want != "" && !hit || f.want == "" && n > 0) {
+				first := "nothing"
+				if len(f.items) > 0 {
+					first = fmt.Sprintf("%.3f %s", f.items[0].Near, f.items[0].Text)
+				}
+				details += fmt.Sprintf("    general %.3f, best %s | %s\n", f.general, first, f.text)
+			}
+		}
+		name := fmt.Sprintf("%+.2f", extra)
+		if extra == -1 {
+			name = "no rule"
+		}
+		fmt.Printf("== %-7s the right remark for %d of %d. Nothing old for %d of %d that need nothing\n%s", name, right, right+wrong, alone, len(all)-right-wrong, details)
 	}
 }
 
@@ -750,6 +834,10 @@ func TestReal(t *testing.T) {
 		reply := say(text, time.Now())
 		check("only an answer, without a question to save it or the time of day", !strings.Contains(reply, "yes or no") && !clock.MatchString(reply))
 	}
+
+	say("/new", time.Now()) // the hot bus is in memory now, and has nothing to do with the server
+	check("no old remark goes along", !strings.Contains(say("is the box too warm?", time.Now()), "bus"))
+	check("but it does if it fits", strings.Contains(say("what size does Lilit wear?", time.Now()), "38"))
 
 	fmt.Println("\n-- and with KEEP_SAID=off")
 	a.Keep, a.Memory = false, memory(t)

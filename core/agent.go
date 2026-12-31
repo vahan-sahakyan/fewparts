@@ -92,7 +92,7 @@ func (a *Agent) Reply(ctx context.Context, in Input) (string, error) {
 	if strings.HasPrefix(in.Text, "/") {
 		return a.command(ctx, in)
 	}
-	if tool := a.starts(in.Text); tool != nil {
+	if tool := Started(in.Text, a.Tools); tool != nil {
 		a.asked = nil
 		return a.start(ctx, tool, in)
 	}
@@ -465,9 +465,9 @@ func (a *Agent) refuse(ctx context.Context) (string, error) {
 	return answer, err
 }
 
-// starts finds a tool by the first words of a message.
-func (a *Agent) starts(text string) Tool {
-	for _, tool := range a.Tools {
+// Started finds the tool that the first words of a message name. This comes before any Picker.
+func Started(text string, tools []Tool) Tool {
+	for _, tool := range tools {
 		if _, ok := After(text, tool.About().Starts); ok {
 			return tool
 		}

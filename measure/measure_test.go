@@ -242,7 +242,7 @@ func (c tally) String() string {
 		c.right, c.wellAsked, c.wanted, c.missed, c.wanted+c.plain, c.wrong, c.needless)
 }
 
-// Does the meaning of a message lead to its tool? This needs no chat model.
+// Does a message lead to its tool, by its first words or by its meaning? This needs no chat model.
 // One line for each EMBED_LEAST_TOOL, EMBED_MARGIN and EMBED_UNSURE, and then every message with the ones you set.
 func TestPick(t *testing.T) {
 	m := meaning()
@@ -280,7 +280,9 @@ func TestPick(t *testing.T) {
 	score := func(set []guess, p *core.ByMeaning, details bool) (c tally) {
 		for _, g := range set {
 			ran, asked, nearest := "", "", "none"
-			if g.tool != nil {
+			if started := core.Started(g.example[0], all); started != nil {
+				ran, nearest = started.About().Name, "by its first words" // as in the program, whatever the numbers say
+			} else if g.tool != nil {
 				about := g.tool.About()
 				nearest = about.Name
 				if worth, sure := p.Judge(g.near, g.other); sure {

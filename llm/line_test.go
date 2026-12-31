@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -55,14 +56,13 @@ func serve(t *testing.T, id string) *fake {
 	return f
 }
 
-func quick(t *testing.T) {
-	a, b, c := knock, listen, rest
+// quick makes the waits short, and they stay so: a look at a server can still read them after a test.
+var quick = sync.OnceFunc(func() {
 	knock, listen, rest = 100*time.Millisecond, 20*time.Millisecond, 300*time.Millisecond
-	t.Cleanup(func() { knock, listen, rest = a, b, c })
-}
+})
 
 func TestLine(t *testing.T) {
-	quick(t)
+	quick()
 	big, small := serve(t, "/models/big-Q4.gguf"), serve(t, "small")
 	l := &Line{Servers: []Server{{Client: Client{URL: big.URL + "/v1", Timeout: 5 * time.Second}, Drives: true, Room: 9000},
 		{Client: Client{URL: small.URL + "/v1", Timeout: 5 * time.Second}}}}

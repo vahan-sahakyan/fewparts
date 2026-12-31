@@ -10,7 +10,7 @@ So fewparts turns it around: **code does what code can do, and the model does on
 - **Real tool calls**, checked before they run. A bad call never runs, and the model gets one more try. If it isn't sure which tool you mean, it asks.
 - **No false claims.** A small model says "I've saved that" when nothing was saved. So the program keeps what you tell it, and marks the message. No mark means that it wasn't kept, whatever the model says. It also knows which tools ran, and takes out what claims more.
 - **It reads little.** A conversation only grows at its end, so a model server that keeps what it read has to read only your new message.
-- **One binary, one file.** About 4,500 lines, about 20 MB of memory, no containers. SQLite is built in.
+- **One binary, one file.** About 4,600 lines, about 20 MB of memory, no containers. SQLite is built in.
 
 ```
 you ──> way in ──────> loop ──────> model
@@ -95,6 +95,7 @@ Add it to the list in `main.go`, and test it with `coretest.Tool`. It works with
 | `core/coretest/` | The shared test for each interface |
 | `tools/` | Remember, find, forget, status |
 | `remind/` | Reminders: reading when and how often, setting them, saying them on time |
+| `systemd/` | Lets the system wake the program for the next reminder, if you want that |
 | `llm/` | Any server with an OpenAI-style API: llama.cpp, Ollama, paid services |
 | `sqlite/` | Memory in one file: search, schema changes, backups |
 | `telegram/`, `bot.go`, `web.go` | Ways in |
@@ -125,6 +126,9 @@ curl -H "Authorization: Bearer $TOKEN" -d '{"text":"Where is the spare key?"}' l
 
 [PostgreSQL instead of SQLite](recipes/postgres.md) is one new file and one changed line in `main.go`. It passes the same test.
 A bigger model is `MODEL_URL`, `MODEL_CONTEXT` and `TOOL_CALLS`. Another messenger is a package like `telegram/` that calls `Agent.Reply`.
+
+What wakes the program for a reminder swaps too. It wakes itself unless you set `REMIND_ALARM=systemd`. An alarm only knows the next time, never what for,
+and the program looks at what is due when it starts and once a minute anyway. So an alarm that fails makes a reminder late, and never loses it.
 
 ## Whose ideas these are
 

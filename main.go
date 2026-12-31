@@ -21,6 +21,7 @@ import (
 	"github.com/vahan-sahakyan/fewparts/llm"
 	"github.com/vahan-sahakyan/fewparts/remind"
 	"github.com/vahan-sahakyan/fewparts/sqlite"
+	"github.com/vahan-sahakyan/fewparts/systemd"
 	"github.com/vahan-sahakyan/fewparts/tools"
 )
 
@@ -49,6 +50,7 @@ settings, from the environment:
   EMBED_DOUBT     how much nearer to a request or a greeting a message has to be before it isn't kept (0.05)
   TOOL_CALLS      on: the model chooses the tools. off, the default: the program does, and the model fills in the rest
   KEEP_SAID       off: keep only what you save, and say so. Otherwise what you tell the bot is kept, and a later conversation can find it
+  REMIND_ALARM    systemd: the system wakes the program for the next reminder. Empty: the program does it itself
   TZ              your time zone, for example Europe/Paris, if the server runs on another
   TELEGRAM_TOKEN, TELEGRAM_OWNER   written by "fewparts telegram"
 `
@@ -178,6 +180,13 @@ func run(ctx context.Context, args []string) error {
 					log.Print("examples for the tools: ", err)
 				}
 			}()
+		}
+		if os.Getenv("REMIND_ALARM") == "systemd" {
+			if alarm, err := systemd.NewAlarm(ctx, "fewparts-alarm"); err != nil {
+				log.Print("REMIND_ALARM: ", err, ". The program wakes itself")
+			} else {
+				worker.Alarm = alarm
+			}
 		}
 		stopBot, err := startBot(ctx, newAgent(), worker)
 		if err != nil {

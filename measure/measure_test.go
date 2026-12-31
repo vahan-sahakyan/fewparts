@@ -317,6 +317,96 @@ func TestPick(t *testing.T) {
 	}
 }
 
+// bare are ways to ask for a tool, without what it is about. In "put it on record, the car was serviced"
+// the car is louder than the way to ask.
+var bare = map[string][]string{
+	"remember": {"write this down", "keep this for me", "put this on record", "file this", "don't let me forget this", "I will need this later", "this is worth keeping"},
+	"remind":   {"remind me then", "tell me at that time", "wake me up then", "ping me later", "don't let me miss it"},
+	"status":   {"check the server", "is the machine all right?"},
+	"":         {"that was boring", "that was a waste of time", "it was great", "it happened yesterday"},
+}
+
+// newest are messages that no example was written for.
+var newest = []example{{"for later: the wifi in the cabin is slow after nine", "remember"}, {"could you hold on to this? The plumber's name is Aram", "remember"},
+	{"so I don't mix it up: the blue key is for the cellar", "remember"}, {"add this to what you know, I park on level 2", "remember"},
+	{"my shoe size is 43, hang on to that", "remember"}, {"please make a memo: the lease ends in June", "remember"},
+	{"in 25 minutes, shout that the pizza is done", "remind"}, {"at 18:40, nudge me about the laundry", "remind"}, {"tap me on the shoulder at 7, I have to call the bank", "remind"},
+	{"does the box still have room on its disk?", "status"}, {"how hard is the server working?", "status"},
+	{"the train at nine was full again", ""}, {"yesterday at 5 we saw a fox, it was tiny", ""}, {"well, the soup was too salty", ""}, {"honestly: I'm tired", ""},
+	{"at 8 I was still asleep", ""}, {"the server at the bar was rude", ""}, {"my sister keeps everything, even old tickets", ""}, {"guess what, we won!", ""}}
+
+// more is a tool with more examples.
+type more struct{ core.Tool }
+
+func (m more) About() core.About {
+	about := m.Tool.About()
+	about.Examples = append(slices.Clone(about.Examples), bare[about.Name]...)
+	about.Others = append(slices.Clone(about.Others), bare[""]...)
+	return about
+}
+
+func (m more) Fits(text string) bool {
+	f, ok := m.Tool.(core.Fitter)
+	return !ok || f.Fits(text)
+}
+
+// Does picking get better if the way to ask is compared on its own? Four tries with the numbers that are set.
+func TestPickApart(t *testing.T) {
+	m := meaning()
+	if m == nil {
+		t.Skip("EMBED_URL is not set")
+	}
+	all := (&core.Agent{Tools: []core.Tool{tools.Remember{}, tools.Status{}, tools.Remind{}, tools.Reminders{}}}).Choices()
+	var others []core.Tool
+	for _, tool := range all {
+		others = append(others, more{tool})
+	}
+	known := slices.Clone(data.Tools)
+	for _, f := range data.Find {
+		known = append(known, example{f[0].(string)})
+	}
+	for _, try := range []struct {
+		name  string
+		tools []core.Tool
+		apart bool
+	}{{"as it is", all, false}, {"the way to ask apart", all, true}, {"more examples", others, false}, {"both", others, true}} {
+		pick, results := picker(m), ""
+		for i, set := range [][]example{known, data.Fresh, newest} {
+			var c tally
+			for _, e := range set {
+				if tool := core.Started(e[0], all); tool != nil {
+					c.add(e[1], tool.About().Name, "")
+					continue
+				}
+				tool, near, other, err := pick.Nearest(t.Context(), e[0], try.tools)
+				if k := strings.IndexAny(e[0], ",:."); err == nil && try.apart && k > 0 && k < len(e[0])-1 {
+					tool2, near2, other2, err2 := pick.Nearest(t.Context(), e[0][:k], try.tools)
+					if err = err2; near2 > near {
+						tool, near = tool2, near2
+					}
+					other = max(other, other2)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				ran, asked := "", ""
+				if tool != nil {
+					if worth, sure := pick.Judge(near, other); sure {
+						ran = tool.About().Name
+					} else if worth && tool.About().Offer != "" {
+						asked = tool.About().Name
+					}
+				}
+				if mark := c.add(e[1], ran, asked); mark != "ok" {
+					results += fmt.Sprintf("    %-6s wanted %-9s %.3f %.3f | %s\n", mark, cmp.Or(e[1], "none"), near, other, e[0])
+				}
+			}
+			fmt.Printf("%-21s %s: %s\n", try.name, []string{"known ", "fresh ", "newest"}[i], c)
+		}
+		fmt.Print(results)
+	}
+}
+
 // save writes the vectors of all examples and messages into a file, one byte for a number,
 // so that other examples and numbers can be tried without the model. All of these texts are made up.
 func save(ctx context.Context, path string, m core.Meaning, all []core.Tool, messages []example) error {

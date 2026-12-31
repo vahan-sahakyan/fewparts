@@ -22,10 +22,16 @@ var (
 	sentences = regexp.MustCompile(`(?s).+?(?:[.!?…]+["”»)]*(?:\s+|$)|\n+|$)`)
 	mine      = regexp.MustCompile(`(?:^|[^\pL'])(?:i|i've|i'll|i'm|let me) `)
 	inWord    = regexp.MustCompile(`^[\pL']`)
+	denial    = regexp.MustCompile(`(?:^|[^\pL'])i (?:did not|didn't|have not|haven't|never)(?:$|[^\pL'])`)
 	// These words turn a claim into something else: "I can't save", "I could save", "I'm here to save".
 	notDone = []string{"not", "never", "cannot", "can", "can't", "could", "couldn't", "would", "might", "may", "must", "should",
 		"don't", "didn't", "won't", "haven't", "wouldn't", "to", "if", "do", "did", "you", "your", "without"}
 )
+
+// denies says whether a sentence tells of something that the model didn't do: "I didn't do anything."
+func denies(sentence string) bool {
+	return denial.MatchString(strings.ToLower(strings.ReplaceAll(sentence, "’", "'")))
+}
 
 // claims says whether a sentence claims that one of these things was done, or is being done.
 func claims(sentence string, verbs []string) bool {
@@ -99,9 +105,9 @@ func bringsUp(sentence, tool, message string) bool {
 // honest takes out of an answer what the model claims to have done, and offers to really do it.
 // It is only for answers without a tool. Small talk like "thank you" is nothing to do anything with, so
 // there it offers nothing, and if something was done just before, the claim is about that. "Did you do it?" gets
-// what was really done last, in place of a claim. A claim about saving is true if the message was kept, and else the receipt offers it.
+// what was really done last, in place of a claim, and of a "No, I didn't" too. A claim about saving is true if the message was kept, and else the receipt offers it.
 func (a *Agent) honest(answer string, in Input, recalled bool, refused Tool) string {
-	few := in.kind == Chatting || len(Words(in.Text)) < 2
+	few := in.like.Small || len(Words(in.Text)) < 2
 	bare := few && !IsQuestion(in.Text)
 	latest, ago := a.talk.last()
 	done := bare && ago == 1
@@ -110,7 +116,7 @@ func (a *Agent) honest(answer string, in Input, recalled bool, refused Tool) str
 	claimed := false
 	for _, sentence := range sentences.FindAllString(answer, -1) {
 		tool, more := Tool(nil), claims(sentence, acts)
-		bad := more
+		bad := more || few && !bare && latest != "" && denies(sentence)
 		if done && !a.copied(sentence) {
 			left.WriteString(sentence)
 			continue
@@ -144,10 +150,8 @@ func (a *Agent) honest(answer string, in Input, recalled bool, refused Tool) str
 			continue
 		}
 		claimed = true
-		if tool != nil && !bare && tool.About().Offer != "" && (refused == nil || refused.About().Name != tool.About().Name) {
-			if f, ok := tool.(Fitter); !ok || f.Fits(in.Text) {
-				offered = tool
-			}
+		if tool != nil && !bare && Offers(tool, in.Text) && (refused == nil || refused.About().Name != tool.About().Name) {
+			offered = tool
 		}
 	}
 	if !claimed {
@@ -156,7 +160,7 @@ func (a *Agent) honest(answer string, in Input, recalled bool, refused Tool) str
 	text := strings.TrimSpace(left.String())
 	switch {
 	case few && !bare && latest != "":
-		text = strings.TrimSpace(text + "\n\nThe last thing I did:\n" + latest)
+		text = "The last thing I did:\n" + latest // the rest of the answer goes with the wrong claim
 	case offered != nil:
 		// One question is enough, and a yes is for this one.
 		text = strings.TrimSpace(strings.Join(slices.DeleteFunc(sentences.FindAllString(text, -1), IsQuestion), ""))
@@ -165,7 +169,7 @@ func (a *Agent) honest(answer string, in Input, recalled bool, refused Tool) str
 		text = "All right, I left it."
 	case text == "" && in.tells():
 		text = "I see."
-	case text == "" && in.kind == Chatting:
+	case text == "" && in.like.Small:
 		text = "All right."
 	case text == "":
 		text = "I can't do that. /help shows what I can do."

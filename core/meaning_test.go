@@ -109,52 +109,65 @@ func TestWarmGoesOnWhereItStopped(t *testing.T) {
 			t.Fatal("it starts over every time")
 		}
 	}
-	if tries != 6 {
-		t.Errorf("%d tries, want 6", tries)
+	if tries != 3 {
+		t.Errorf("%d tries, want 3", tries)
 	}
 }
 
-// What the person tells is kept, unless it is clearly a request or small talk. In doubt it is a fact.
-func TestKind(t *testing.T) {
+// What the person tells is kept, unless it is a question, or nearly the same as "thank you".
+func TestWeigh(t *testing.T) {
 	fake := &coretest.FakeMeaning{}
-	pick := &ByMeaning{Meaning: fake, Least: 0.5, Doubt: 0.05}
-	for text, want := range map[string]Kind{
-		"my sister has a new job":     Telling,
-		"the key is under the bed":    Telling,
-		"suggest a film for tomorrow": Asking,
-		"tell me a long joke":         Asking,
-		"great, thank you both":       Chatting,
-		"zebra crossing painted":      Telling, // near nothing
+	status := &tool{about: About{Name: "status", What: "Look.", Examples: []string{"server too warm", "disk full"}, Others: []string{"we met at noon yesterday"}}}
+	pick := &ByMeaning{Meaning: fake, Least: 1.1} // never
+	for text, want := range map[string]bool{
+		"great, thanks": true, "Thank you very much!": true, "good morning Ani": true,
+		"I love Ani": false, "great, thanks for the drill, it is in the garage": false, "recommend a long novel": false,
 	} {
-		if got, err := pick.Kind(t.Context(), text); err != nil || got != want {
-			t.Errorf("%q: got %v, %v, want %v", text, got, err, want)
+		if got, err := pick.Weigh(t.Context(), text, nil); err != nil || got.Small != want {
+			t.Errorf("%q: got %+v, %v", text, got, err)
 		}
 	}
-	if pick.Sort([3]float64{0.5, 0.54, 0.2}) != Telling || pick.Sort([3]float64{0.5, 0.56, 0.6}) != Chatting {
-		t.Error("the doubt")
-	}
 
-	memory := &coretest.FakeMemory{}
+	memory := &nearMemory{near: map[string]float64{"the bus was too warm": 0.45, "my cat is called Miso": 1.2, "the note": 0.41}}
 	saw := ""
-	a := &Agent{Memory: memory, Keep: true, Pick: pick, Kept: func(context.Context) error { return nil },
+	a := &Agent{Memory: memory, Keep: true, Pick: pick, Kept: func(context.Context) error { return nil }, Tools: []Tool{status},
 		Model: coretest.FakeModel(func(p Prompt) (Message, error) { saw = p.Messages[len(p.Messages)-1].Text; return text("Fine."), nil })}
-	for _, s := range []string{"my brother has a new film job", "suggest a film for tomorrow", "great, thank you both"} {
+	memory.Save(t.Context(), Item{Kind: Note, Text: "the note"})
+	for _, s := range []string{"the bus was too warm", "my cat is called Miso", "thank you very much", "recommend a long novel"} {
 		say(t, a, s)
 	}
-	if kept, _ := memory.List(t.Context(), Said); len(kept) != 1 || kept[0].Text != "my brother has a new film job" {
-		t.Errorf("kept %v", kept)
-	}
-	// What was said before helps with an answer. Next to another fact it only confuses.
-	say(t, a, "/new")
-	if say(t, a, "the film has a sad end"); strings.Contains(saw, "brother") {
-		t.Errorf("a fact came with %q", saw)
-	}
-	if say(t, a, "suggest a film for tomorrow"); !strings.Contains(saw, "brother") {
-		t.Errorf("a request came without what helps: %q", saw)
-	}
-	fake.Err = errors.New("stopped") // then all of it is kept
-	say(t, a, "suggest a film for my mother")
 	if kept, _ := memory.List(t.Context(), Said); len(kept) != 3 {
 		t.Errorf("kept %v", kept)
 	}
+	memory.on = true
+	for _, s := range []string{"is the server too warm?", "we met at noon today"} { // near a tool, and near small talk
+		say(t, a, "/new")
+		if say(t, a, s); strings.Contains(saw, "bus") || !strings.Contains(saw, "Miso") || !strings.Contains(saw, "the note") {
+			t.Errorf("%q came with %q", s, saw)
+		}
+	}
+	fake.Err = errors.New("stopped") // then all of it is kept
+	say(t, a, "thank you very much")
+	if kept, _ := memory.List(t.Context(), Said); len(kept) != 5 {
+		t.Errorf("kept %v", kept)
+	}
+}
+
+// nearMemory finds everything, and knows how near it is.
+type nearMemory struct {
+	coretest.FakeMemory
+	near map[string]float64
+	on   bool
+}
+
+func (m *nearMemory) Search(ctx context.Context, _ string, _ int, kinds ...string) (found []Item, err error) {
+	for _, kind := range kinds {
+		items, _ := m.List(ctx, kind)
+		for _, i := range items {
+			if i.Near = m.near[i.Text]; i.Near > 0 && m.on {
+				found = append(found, i)
+			}
+		}
+	}
+	return found, nil
 }

@@ -432,7 +432,9 @@ func TestWhoSaidWhat(t *testing.T) {
 
 	// After something was done, the model may say so. To a question, the program does.
 	for _, c := range [][3]string{{"thanks", "You're welcome! I've saved that.", "You're welcome! I've saved that."},
-		{"did you do it?", "Sure. I've saved that you like apples.", "Sure.\n\nThe last thing I did:\nReminder: stretch"}, {"did you do it?", "No.", "No."}} {
+		{"did you do it?", "Yes, I've saved the apples. There are now 2 apples left.", "The last thing I did:\nReminder: stretch"}, {"did you do it?", "No, I didn't do anything. I'm here to remind you.", "The last thing I did:\nReminder: stretch"},
+		{"did you do it?", "I haven’t sent it yet.", "The last thing I did:\nReminder: stretch"}, {"did you do it?", "No, I did not.", "The last thing I did:\nReminder: stretch"},
+		{"did you do it?", "You didn't tell me what.", "You didn't tell me what."}, {"did you do it?", "No.", "No."}} {
 		b := &Agent{Memory: &coretest.FakeMemory{}, Tools: []Tool{remind}, Model: coretest.FakeModel(func(Prompt) (Message, error) { return text(c[1]), nil })}
 		say(t, b, "remind me at 9")
 		b.Told("Reminder: stretch")
@@ -466,7 +468,7 @@ func TestNoMixedVoices(t *testing.T) {
 	form := &tool{final: true, about: About{Name: "form", What: "Form.", Args: when}}
 	var got []string
 	n := 0
-	a := &Agent{Memory: memory, Tools: []Tool{look, wipe, late, form}, Pick: half{"is the box fine"}, Model: coretest.FakeModel(func(p Prompt) (Message, error) {
+	a := &Agent{Memory: memory, Tools: []Tool{look, wipe, late, form}, Pick: half{"is the box fine?"}, Model: coretest.FakeModel(func(p Prompt) (Message, error) {
 		coretest.Turns(t, p.Messages)
 		for _, m := range p.Messages {
 			for _, g := range got {
@@ -480,7 +482,7 @@ func TestNoMixedVoices(t *testing.T) {
 		}
 		return text([]string{"I have looked at it.", "That is nice.", "Tell me more."}[n%3]), nil
 	})}
-	for i, s := range []string{"hello there", "/look", "thanks", "the lamp is broken again", "yes", "/wipe", "no", "is the box fine", "no", "is the box fine", "yes",
+	for i, s := range []string{"hello there", "/look", "thanks", "the lamp is broken again", "yes", "/wipe", "no", "is the box fine?", "no", "is the box fine?", "yes",
 		"/late", "at nine", "/form at nine", "how are you?", "/help", "/wipe", "yes", "/unknown", "what is new today?", "the lamp is broken again", "no", "ok", "bye"} {
 		got = append(got, say(t, a, s))
 		if i%3 == 0 {
@@ -536,13 +538,13 @@ func TestAsksWhenUnsure(t *testing.T) {
 	} {
 		note := &tool{final: true, about: About{Name: "note", What: "Note.", Offer: "Should I save that?"}}
 		var said string
-		a := &Agent{Memory: &coretest.FakeMemory{}, Tools: []Tool{note}, Pick: half{"the car was serviced"},
+		a := &Agent{Memory: &coretest.FakeMemory{}, Tools: []Tool{note}, Pick: half{"was the car serviced?"},
 			Model: coretest.FakeModel(func(p Prompt) (Message, error) {
 				coretest.Turns(t, p.Messages)
 				said = p.Messages[len(p.Messages)-1].Text
 				return text("Hello."), nil
 			})}
-		if got := say(t, a, "the car was serviced"); got != "Should I save that? Answer yes or no." || len(note.calls) != 0 {
+		if got := say(t, a, "was the car serviced?"); got != "Should I save that? Answer yes or no." || len(note.calls) != 0 {
 			t.Fatalf("got %q, %d runs", got, len(note.calls))
 		}
 		got := ""
@@ -552,10 +554,10 @@ func TestAsksWhenUnsure(t *testing.T) {
 		if got != tc.want || len(note.calls) != tc.runs {
 			t.Errorf("%q: got %q, %d runs, want %q, %d", tc.say, got, len(note.calls), tc.want, tc.runs)
 		}
-		if tc.runs == 1 && (note.calls[0].Text != "the car was serviced" || note.calls[0].Key != "k:the car was serviced") {
+		if tc.runs == 1 && (note.calls[0].Text != "was the car serviced?" || note.calls[0].Key != "k:was the car serviced?") {
 			t.Errorf("ran with %+v", note.calls[0])
 		}
-		if len(tc.say) == 1 && tc.say[0] == "no" && said != "the car was serviced" {
+		if len(tc.say) == 1 && tc.say[0] == "no" && said != "was the car serviced?" {
 			t.Errorf("after a no the model got %q", said)
 		}
 	}
@@ -571,7 +573,26 @@ func (h half) Pick(_ context.Context, text string, tools []Tool) (Tool, bool, er
 	return tools[0], false, nil
 }
 
-func (half) Kind(context.Context, string) (Kind, error) { return Telling, nil }
+func (half) Weigh(context.Context, string, []Tool) (Weight, error) { return Weight{}, nil }
+
+// Who tells something isn't asked whether to use a tool, only because it sounds a little like it.
+func TestNoOddQuestions(t *testing.T) {
+	look := &tool{final: true, about: About{Name: "look", What: "Look.", Offer: "Should I look?"}}
+	timed := picky{&tool{final: true, about: About{Name: "timed", What: "Timed.", Offer: "Should I set it?"}}}
+	for _, c := range []struct {
+		tool       Tool
+		text, want string
+	}{
+		{look, "put it on record, the car was serviced", "Hello."},
+		{look, "is the car all right?", "Should I look? Answer yes or no."},
+		{timed, "the train leaves at seven", "Should I set it? Answer yes or no."}, // it can see a time there
+	} {
+		a := &Agent{Memory: &coretest.FakeMemory{}, Tools: []Tool{c.tool}, Pick: half{c.text}, Model: coretest.FakeModel(func(Prompt) (Message, error) { return text("Hello."), nil })}
+		if got := say(t, a, c.text); got != c.want {
+			t.Errorf("%q: got %q, want %q", c.text, got, c.want)
+		}
+	}
+}
 
 // What a tool finds out only when it runs can be a question too.
 func TestUnclearRun(t *testing.T) {

@@ -104,7 +104,7 @@ type Input struct {
 	Key  string // the same when a messenger delivers a message again
 
 	typed string // if Text is only a part of it, or an earlier message
-	kind  Kind
+	like  Weight
 	kept  int64 // the item that it became, see Agent.Keep
 }
 
@@ -149,12 +149,10 @@ func (a *Agent) Reply(ctx context.Context, in Input) (string, error) {
 		if tool != nil && sure {
 			return a.start(ctx, tool, in)
 		}
-		if !IsQuestion(in.Text) {
-			if in.kind, err = a.Pick.Kind(ctx, in.Text); err != nil {
-				log.Print("it counts as told: ", err)
-			}
+		if in.like, err = a.Pick.Weigh(ctx, in.Text, a.Choices()); err != nil {
+			log.Print("not weighed: ", err)
 		}
-		if tool != nil && tool.About().Offer != "" && !(a.Keep && tool.About().Keeps && in.tells()) {
+		if tool != nil && Offers(tool, in.Text) && !(a.Keep && tool.About().Keeps && in.tells()) {
 			question := a.guess(tool, in)
 			a.talk.meanwhile(in.Text, Outcome{Text: question, Unclear: true})
 			// The guess can be wrong, and then the words would be lost.
@@ -179,6 +177,13 @@ func isNo(text string) bool  { return short(text, noWords, 3) }
 func short(text string, words []string, most int) bool {
 	f := strings.Fields(strings.ToLower(text))
 	return len(f) > 0 && len(f) <= most && !IsQuestion(text) && slices.Contains(words, strings.TrimRight(f[0], ".,!"))
+}
+
+// Offers says whether to ask about a tool at all. Somebody who tells something doesn't expect
+// "Should I look at the server?", unless the tool can see in the message that it may be meant.
+func Offers(tool Tool, text string) bool {
+	f, ok := tool.(Fitter)
+	return tool.About().Offer != "" && (ok && f.Fits(text) || !ok && IsQuestion(text))
 }
 
 // guess asks whether a message is for a tool.
@@ -418,9 +423,10 @@ func (a *Agent) converse(ctx context.Context, in Input, tool, refused Tool) (_ s
 }
 
 // tells says whether there is something in a message that may be worth finding again. A question isn't:
-// it would be found in place of the answer.
+// it would be found in place of the answer. Everything else counts, also "recommend me a book": what is
+// a fact and what is a request can't be told apart well enough, and a lost fact is worse than a useless one.
 func (in Input) tells() bool {
-	return in.kind == Telling && !IsQuestion(in.Text) && len(Words(in.Text)) > 1
+	return !in.like.Small && !IsQuestion(in.Text) && len(Words(in.Text)) > 1
 }
 
 // keep saves what the person told, and says whether it did that just now.
@@ -519,12 +525,8 @@ func (a *Agent) accept(ctx context.Context, yes Input) (string, error) {
 		answer, err := a.start(ctx, was.tool, in)
 		if err != nil {
 			a.offer = was
-			return "", err
 		}
-		if _, ok := was.tool.(Fitter); !ok { // it can't tell if the message was for it, so it may not have been
-			answer += a.receipt(ctx, &in, false, nil)
-		}
-		return answer, nil
+		return answer, err
 	}
 	outcome, err := a.run(ctx, was.tool, was.call)
 	if err != nil {
@@ -595,19 +597,22 @@ func cutStart(text string, starts []string) (rest string, ok bool) {
 	return "", false
 }
 
-// recall finds what may help with a message. What was said some time ago helps only with an answer:
-// next to "we had lunch at two", a small model asks about last week's traffic.
+// recall finds what may help with a message. What was only said some time ago has to fit better than
+// a note: nearer than any tool, and nearer than small talk is. Otherwise "is the server too warm?" gets last week's
+// hot bus, and a small model makes an answer of it.
 func (a *Agent) recall(ctx context.Context, in Input) ([]Item, error) {
-	from := []string{Note}
-	if IsQuestion(in.Text) || in.kind == Asking {
-		from = append(from, Said)
-	}
-	found, err := a.Memory.Search(ctx, in.Text, maxRecall, from...)
+	found, err := a.Memory.Search(ctx, in.Text, 3*maxRecall, Note, Said)
 	if err != nil {
 		return nil, err
 	}
+	found = slices.DeleteFunc(found, func(i Item) bool {
+		if i.Near == 0 { // found by its words
+			return i.Kind == Said && !IsQuestion(in.Text)
+		}
+		return i.Kind == Said && i.Near <= in.like.General
+	})
 	pinned, err := a.Memory.List(ctx, Pinned)
-	return append(found, pinned...), err
+	return append(found[:min(len(found), maxRecall)], pinned...), err
 }
 
 // next calls the model, with Busy next to it.

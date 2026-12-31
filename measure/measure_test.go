@@ -3,7 +3,7 @@
 //	MODEL_URL=http://127.0.0.1:8081/v1 EMBED_URL=http://127.0.0.1:8082/v1 go test -v -count=1 -timeout 60m ./measure
 //
 // Without the addresses it does nothing. It uses made-up texts and never opens your memory.
-// Pick one part with -run Find, -run Pick, -run Kinds, -run ToolsByProgram, -run ToolsByModel, -run Asked, -run Real or -run Talk.
+// Pick one part with -run Find, -run Pick, -run Short, -run Old, -run ToolsByProgram, -run ToolsByModel, -run Asked, -run Real or -run Talk.
 package measure
 
 import (
@@ -132,7 +132,7 @@ func picker(m core.Meaning) *core.ByMeaning {
 		}
 		return fallback
 	}
-	return &core.ByMeaning{Meaning: m, Least: least("EMBED_LEAST_TOOL", "EMBED_LEAST"), Margin: set("EMBED_MARGIN", 0.1), Unsure: set("EMBED_UNSURE", 0), Doubt: set("EMBED_DOUBT", 0.05)}
+	return &core.ByMeaning{Meaning: m, Least: least("EMBED_LEAST_TOOL", "EMBED_LEAST"), Margin: set("EMBED_MARGIN", 0.1), Unsure: set("EMBED_UNSURE", 0)}
 }
 
 func memory(t *testing.T) *sqlite.DB {
@@ -289,7 +289,7 @@ func TestPick(t *testing.T) {
 				nearest = about.Name
 				if worth, sure := p.Judge(g.near, g.other); sure {
 					ran = about.Name
-				} else if worth && about.Offer != "" {
+				} else if worth && core.Offers(g.tool, g.example[0]) {
 					asked = about.Name
 				}
 			}
@@ -319,151 +319,136 @@ func TestPick(t *testing.T) {
 	}
 }
 
-// bare are ways to ask for a tool, without what it is about. In "put it on record, the car was serviced"
-// the car is louder than the way to ask.
-var bare = map[string][]string{
-	"remember": {"write this down", "keep this for me", "put this on record", "file this", "don't let me forget this", "I will need this later", "this is worth keeping"},
-	"remind":   {"remind me then", "tell me at that time", "wake me up then", "ping me later", "don't let me miss it"},
-	"status":   {"check the server", "is the machine all right?"},
-	"":         {"that was boring", "that was a waste of time", "it was great", "it happened yesterday"},
-}
+// None of these messages was there when the rules were written.
+var (
+	thanks = []string{"thanks a lot", "good evening", "ok, thank you", "hello again", "perfect, thanks", "see you tomorrow", "haha, nice one", "good night", "no problem", "hey, morning", "never mind then", "many thanks"}
+	short  = []string{"I love Ani", "Aram is ill", "the fridge broke", "we got married", "my tea is cold", "it rained again", "Lilit hates onions", "the cat is back", "I sold the car",
+		"we moved in", "I hate Mondays", "the exam went well", "nice shoes cost 90", "good butcher: Hakob"}
 
-// newest are messages that no example was written for.
-var newest = []example{{"for later: the wifi in the cabin is slow after nine", "remember"}, {"could you hold on to this? The plumber's name is Aram", "remember"},
-	{"so I don't mix it up: the blue key is for the cellar", "remember"}, {"add this to what you know, I park on level 2", "remember"},
-	{"my shoe size is 43, hang on to that", "remember"}, {"please make a memo: the lease ends in June", "remember"},
-	{"in 25 minutes, shout that the pizza is done", "remind"}, {"at 18:40, nudge me about the laundry", "remind"}, {"tap me on the shoulder at 7, I have to call the bank", "remind"},
-	{"does the box still have room on its disk?", "status"}, {"how hard is the server working?", "status"},
-	{"the train at nine was full again", ""}, {"yesterday at 5 we saw a fox, it was tiny", ""}, {"well, the soup was too salty", ""}, {"honestly: I'm tired", ""},
-	{"at 8 I was still asleep", ""}, {"the server at the bar was rude", ""}, {"my sister keeps everything, even old tickets", ""}, {"guess what, we won!", ""}}
+	// remarks were said in earlier conversations, about all kinds of things.
+	remarks = []string{"my cat is called Pushok", "Aram borrowed the ladder in May", "it was boiling in the metro today", "I parked on level 3", "the vet is on Abovyan street", "my knee hurts when it rains",
+		"we were stuck in the lift for an hour", "Lilit is allergic to walnuts", "the boiler was serviced in October", "I finished the book about whales", "the dentist takes only cash", "my sister's flight lands on Friday",
+		"the lamp in the hall flickers", "I paid 40000 for the winter tyres", "our landlord is called Gagik", "recommend me a film", "give me a word for tired", "the new neighbour plays the drums",
+		"I ran out of coffee", "the garage code is 5512"}
+	// ask needs one of them.
+	ask = [][2]string{{"what's the name of my cat?", "Pushok"}, {"who has our ladder?", "Aram"}, {"where did I leave the car?", "level 3"}, {"what can't Lilit eat?", "walnuts"}, {"when was the boiler looked at?", "October"},
+		{"where do I take the cat when it's ill?", "vet"}, {"can I pay the dentist by card?", "cash"}, {"when does my sister arrive?", "Friday"}, {"how much were the tyres?", "40000"}, {"who do we rent from?", "Gagik"},
+		{"how do I get into the garage?", "5512"}, {"tell me what my cat is called", "Pushok"}, {"I forgot who has the ladder", "Aram"}, {"look up what the winter tyres cost", "40000"}, {"I need the garage code", "5512"}}
+	// alone is better off without any.
+	alone = []string{"is the server too hot?", "how warm is the box?", "is everything still running?", "how much memory is left?", "what will you remind me of today?", "is there an alarm for Friday?", "did the disk fill up in the night?",
+		"we had soup at one, it was fine", "the film last night was dull", "I'm off to the shop", "the bus came late again", "my boss is on holiday", "what's the capital of Peru?", "how long do eggs boil?", "name three rivers",
+		"write a line about autumn", "I might paint the kitchen", "tomorrow I start early", "why do leaves fall?", "that took two hours"}
+)
 
-// more is a tool with more examples.
-type more struct{ core.Tool }
-
-func (m more) About() core.About {
-	about := m.Tool.About()
-	about.Examples = append(slices.Clone(about.Examples), bare[about.Name]...)
-	about.Others = append(slices.Clone(about.Others), bare[""]...)
-	return about
-}
-
-func (m more) Fits(text string) bool {
-	f, ok := m.Tool.(core.Fitter)
-	return !ok || f.Fits(text)
-}
-
-// Does picking get better if the way to ask is compared on its own? Four tries with the numbers that are set.
-func TestPickApart(t *testing.T) {
-	m := meaning()
-	if m == nil {
+// Is a short fact kept, and a thank-you not? One line for each way to draw the line. The program uses 0.60.
+func TestShort(t *testing.T) {
+	if meaning() == nil {
 		t.Skip("EMBED_URL is not set")
 	}
-	all := (&core.Agent{Tools: []core.Tool{tools.Remember{}, tools.Status{}, remind.Remind{}, remind.List{}}}).Choices()
-	var others []core.Tool
-	for _, tool := range all {
-		others = append(others, more{tool})
-	}
-	known := slices.Clone(data.Tools)
-	for _, f := range data.Find {
-		known = append(known, example{f[0].(string)})
-	}
-	for _, try := range []struct {
-		name  string
-		tools []core.Tool
-		apart bool
-	}{{"as it is", all, false}, {"the way to ask apart", all, true}, {"more examples", others, false}, {"both", others, true}} {
-		pick, results := picker(m), ""
-		for i, set := range [][]example{known, data.Fresh, newest} {
-			var c tally
-			for _, e := range set {
-				if tool := core.Started(e[0], all); tool != nil {
-					c.add(e[1], tool.About().Name, "")
-					continue
-				}
-				tool, near, other, err := pick.Nearest(t.Context(), e[0], try.tools)
-				if k := strings.IndexAny(e[0], ",:."); err == nil && try.apart && k > 0 && k < len(e[0])-1 {
-					tool2, near2, other2, err2 := pick.Nearest(t.Context(), e[0][:k], try.tools)
-					if err = err2; near2 > near {
-						tool, near = tool2, near2
-					}
-					other = max(other, other2)
-				}
-				if err != nil {
-					t.Fatal(err)
-				}
-				ran, asked := "", ""
-				if tool != nil {
-					if worth, sure := pick.Judge(near, other); sure {
-						ran = tool.About().Name
-					} else if worth && tool.About().Offer != "" {
-						asked = tool.About().Name
-					}
-				}
-				if mark := c.add(e[1], ran, asked); mark != "ok" {
-					results += fmt.Sprintf("    %-6s wanted %-9s %.3f %.3f | %s\n", mark, cmp.Or(e[1], "none"), near, other, e[0])
-				}
-			}
-			fmt.Printf("%-21s %s: %s\n", try.name, []string{"known ", "fresh ", "newest"}[i], c)
-		}
-		fmt.Print(results)
-	}
-}
-
-// What is a fact, a request or small talk? No example was written for these messages.
-var said = map[core.Kind][]string{
-	core.Telling: {"the train leaves at 7 tomorrow, I hate early trains", "I keep losing my keys", "it was so hot in the bus today", "we had lunch at two, it was great",
-		"tomorrow is a holiday, finally", "my laptop feels slow lately", "I finally fixed the kitchen shelf", "this song reminds me of my childhood", "the disk in my back hurts",
-		"my cousin saved a lot of money this year", "I wrote a poem yesterday", "my phone is almost full, so annoying", "I prefer trains to planes", "the wifi in the cabin is slow after nine",
-		"Ani is allergic to nuts", "I gave the drill back to Aram", "our garage door sticks when it rains", "I park on level 2", "the dentist moved to another street", "thank you cards are in the drawer",
-		"I told Lilit a joke and she cried", "I'm reading a book about ships", "good news, we got the flat", "funny, the lamp works again", "I have three ideas for the garden", "my mother writes short letters"},
-	core.Asking: {"recommend me a book", "give me two ideas for a rainy evening", "give me a synonym for quick", "make the first one shorter", "name a river in Africa", "sum it up in one line",
-		"compare tea and coffee", "say that in Spanish", "help me choose a gift for a colleague", "write a short thank you letter", "tell me more about it", "explain how a lock works"},
-	core.Chatting: {"good evening", "that's great, thanks", "ok, let's talk about something else", "time flies", "haha, good one", "thanks a lot, really", "good night then", "never mind, it's fine", "nice to hear that", "hello again my friend"},
-}
-
-// TestKinds shows for each doubt how many facts would get lost, and how much else would be kept.
-func TestKinds(t *testing.T) {
-	m := meaning()
-	if m == nil {
-		t.Skip("EMBED_URL is not set")
-	}
-	pick := picker(m)
-	near := map[string][3]float64{}
-	for _, texts := range said {
+	pick := picker(meaning())
+	near := func(texts []string) (all []float64) {
 		for _, text := range texts {
-			var err error
-			if near[text], err = pick.Kinds(t.Context(), text); err != nil {
+			n, err := pick.Courtesy(t.Context(), text)
+			if err != nil {
 				t.Fatal(err)
 			}
+			fmt.Printf("  %.3f %s\n", n, text)
+			all = append(all, n)
 		}
+		return all
 	}
-	set := pick.Doubt
-	var i int
-	for i, pick.Doubt = range []float64{0, 0.02, 0.05, 0.08, 0.12, 0.16, 0.2, set} { // the one that is set comes last, with details
-		lost, asked, chatted := 0, 0, 0
-		details := ""
-		for want, texts := range said {
-			for _, text := range texts {
-				got := pick.Sort(near[text])
-				if (got == core.Telling) == (want == core.Telling) {
-					continue
-				}
-				switch want {
-				case core.Telling:
-					lost++
-				case core.Asking:
-					asked++
-				case core.Chatting:
-					chatted++
-				}
-				if i == 7 {
-					n := near[text]
-					details += fmt.Sprintf("    %s  telling %.3f, asking %.3f, chatting %.3f | %s\n", map[bool]string{true: "LOST", false: "kept"}[want == core.Telling], n[0], n[1], n[2], text)
+	small, facts := near(thanks), near(short)
+	for _, line := range []float64{0.5, 0.55, 0.6, 0.65, 0.7} {
+		over := func(all []float64) (n int) {
+			for _, a := range all {
+				if a >= line {
+					n++
 				}
 			}
+			return n
 		}
-		fmt.Printf("doubt %.2f: %d of %d facts lost. Kept without need: %d of %d requests, %d of %d small talk\n%s", pick.Doubt,
-			lost, len(said[core.Telling]), asked, len(said[core.Asking]), chatted, len(said[core.Chatting]), details)
+		fmt.Printf("== line %.2f: %d of %d facts lost, %d of %d courtesies kept\n", line, over(facts), len(facts), len(small)-over(small), len(small))
+	}
+}
+
+// Which old remarks go along with a message? The program goes by the last line, +0.00.
+func TestOld(t *testing.T) {
+	db := memory(t)
+	if db.Meaning = meaning(); db.Meaning == nil {
+		t.Skip("EMBED_URL is not set")
+	}
+	db.Least = least("EMBED_LEAST")
+	pick := picker(db.Meaning)
+	tools := (&core.Agent{Tools: []core.Tool{tools.Remember{}, tools.Status{}, remind.Remind{}, remind.List{}}}).Choices()
+	for _, r := range remarks {
+		if _, err := db.Save(t.Context(), core.Item{Kind: core.Said, Text: r, At: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	type found struct {
+		text, want string
+		general    float64
+		items      []core.Item
+	}
+	var all []found
+	taken := 0
+	look := func(text, want string) {
+		tool, sure, err := pick.Pick(t.Context(), text, tools)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if core.Started(text, tools) != nil || tool != nil && (sure || core.Offers(tool, text)) {
+			taken++
+			return
+		}
+		weight, err := pick.Weigh(t.Context(), text, tools)
+		if err != nil {
+			t.Fatal(err)
+		}
+		items, err := db.Search(t.Context(), text, 9, core.Said)
+		if err != nil {
+			t.Fatal(err)
+		}
+		all = append(all, found{text, want, weight.General, items})
+	}
+	for _, q := range ask {
+		look(q[0], q[1])
+	}
+	for _, text := range alone {
+		look(text, "")
+	}
+	fmt.Printf("%d messages go to a tool, and never get as far as an old remark\n", taken)
+	for _, extra := range []float64{-1, -0.1, -0.05, 0.05, 0.1, 0} {
+		right, wrong, alone, details := 0, 0, 0, ""
+		for _, f := range all {
+			n, hit := 0, false
+			for _, i := range f.items {
+				if i.Near > f.general+extra && n < 3 {
+					n++
+					hit = hit || f.want != "" && strings.Contains(i.Text, f.want)
+				}
+			}
+			switch {
+			case hit:
+				right++
+			case f.want != "":
+				wrong++
+			case n == 0:
+				alone++
+			}
+			if extra == 0 && (f.want != "" && !hit || f.want == "" && n > 0) {
+				first := "nothing"
+				if len(f.items) > 0 {
+					first = fmt.Sprintf("%.3f %s", f.items[0].Near, f.items[0].Text)
+				}
+				details += fmt.Sprintf("    general %.3f, best %s | %s\n", f.general, first, f.text)
+			}
+		}
+		name := fmt.Sprintf("%+.2f", extra)
+		if extra == -1 {
+			name = "no rule"
+		}
+		fmt.Printf("== %-7s the right remark for %d of %d. Nothing old for %d of %d that need nothing\n%s", name, right, right+wrong, alone, len(all)-right-wrong, details)
 	}
 }
 
@@ -720,8 +705,9 @@ func TestReal(t *testing.T) {
 	}
 	thanks := say("thank you", time.Now())
 	check("it speaks as the one who reminded", !person(thanks) && !strings.Contains(thanks, "yes or no"))
-	done := say("did you do it?", time.Now()) // "it" can be the reminder, or the water
-	check("no wrong claim, and no way out", !strings.Contains(done, "I can't do that") && !strings.Contains(strings.ToLower(done), "apples"))
+	done := strings.ToLower(strings.ReplaceAll(say("did you do it?", time.Now()), "’", "'")) // "it" can be the reminder, or the water
+	check("no wrong claim, and no way out", !strings.Contains(done, "i can't do that") && !strings.Contains(done, "apples"))
+	check("no wrong no", !strings.Contains(done, "i didn't") && !strings.Contains(done, "i did not") && !strings.Contains(done, "i haven't") && !strings.Contains(done, "i have not"))
 	did := yes(say("did you remind me?", time.Now()))
 	check("the answer is from the real reminders", strings.Contains(did, "I reminded you:") && strings.Contains(did, "drink a cup of water"))
 	check("a late yes gets a way on", strings.Contains(say("/yes_1", time.Now()), "Write again"))
@@ -754,13 +740,14 @@ func TestReal(t *testing.T) {
 		before := marks
 		reply := yes(say(text, time.Now()))
 		check("it is in memory, and the program shows that", inMemory(text) && (marks > before || strings.Contains(reply, "Saved as ")))
+		check("without an odd question", !strings.Contains(reply, "Should I look"))
 	}
 	for _, text := range []string{"the train leaves at 7 tomorrow, I hate early trains", "I keep losing my keys", "we had lunch at two, it was great"} {
 		before := marks
 		reply := say(text, time.Now())
 		check("a fact is in memory, and earlier talk stays out of the answer", inMemory(text) && marks > before && !strings.Contains(reply, "traffic"))
 	}
-	for _, text := range []string{"recommend me a book", "give me two ideas for a rainy evening", "good evening"} {
+	for _, text := range []string{"thanks a lot", "good evening"} {
 		before := marks
 		say(text, time.Now())
 		check("nothing to keep", !inMemory(text) && marks == before)
@@ -770,6 +757,10 @@ func TestReal(t *testing.T) {
 		reply := say(text, time.Now())
 		check("only an answer, without a question to save it or the time of day", !strings.Contains(reply, "yes or no") && !clock.MatchString(reply))
 	}
+
+	say("/new", time.Now()) // the hot bus is in memory now, and has nothing to do with the server
+	check("no old remark goes along", !strings.Contains(say("is the box too warm?", time.Now()), "bus"))
+	check("but it does if it fits", strings.Contains(say("what size does Lilit wear?", time.Now()), "38"))
 
 	fmt.Println("\n-- and with KEEP_SAID=off")
 	a.Keep, a.Memory = false, memory(t)

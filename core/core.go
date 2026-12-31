@@ -28,6 +28,8 @@ type Item struct {
 	Text string
 	At   time.Time
 	Key  string // optional. The same Key again saves nothing new, so a caller may repeat itself after a crash
+
+	Near float64 // only from Search: how near it is to the question, see core.Near. 0 if nobody knows
 }
 
 const (

@@ -63,7 +63,10 @@ func (d *DB) near(ctx context.Context, question string, words []string, limit in
 		if err != nil {
 			return nil, err
 		}
-		found = append(found, one...)
+		for _, i := range one {
+			i.Near = h.near
+			found = append(found, i)
+		}
 	}
 	return found, nil
 }

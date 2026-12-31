@@ -104,8 +104,8 @@ type Input struct {
 	Key  string // the same when a messenger delivers a message again
 
 	typed string // if Text is only a part of it, or an earlier message
-	small bool   // it is certainly small talk
-	kept  int64  // the item that it became, see Agent.Keep
+	kind  Kind
+	kept  int64 // the item that it became, see Agent.Keep
 }
 
 // said is what the person wrote just now.
@@ -149,7 +149,11 @@ func (a *Agent) Reply(ctx context.Context, in Input) (string, error) {
 		if tool != nil && sure {
 			return a.start(ctx, tool, in)
 		}
-		in.small = tool == nil && sure
+		if !IsQuestion(in.Text) {
+			if in.kind, err = a.Pick.Kind(ctx, in.Text); err != nil {
+				log.Print("it counts as told: ", err)
+			}
+		}
 		if tool != nil && tool.About().Offer != "" && !(a.Keep && tool.About().Keeps && in.tells()) {
 			question := a.guess(tool, in)
 			a.talk.meanwhile(in.Text, Outcome{Text: question, Unclear: true})
@@ -296,7 +300,7 @@ func (a *Agent) start(ctx context.Context, tool Tool, in Input) (string, error) 
 // until there is something to tell the person. With a tool, the first answer is the filled-in form for it.
 // refused is a tool that the person did not want for this message.
 func (a *Agent) converse(ctx context.Context, in Input, tool, refused Tool) (_ string, err error) {
-	recalled, err := a.recall(ctx, in.Text)
+	recalled, err := a.recall(ctx, in)
 	if err != nil {
 		return "", err
 	}
@@ -413,10 +417,10 @@ func (a *Agent) converse(ctx context.Context, in Input, tool, refused Tool) (_ s
 	return done(Outcome{Text: "I stopped after " + strconv.Itoa(maxSteps) + " steps without an answer. Try to ask in another way."}), nil
 }
 
-// tells says whether there is something in a message that may be worth finding again. Questions aren't:
-// they would be found in place of the answers.
+// tells says whether there is something in a message that may be worth finding again. A question isn't:
+// it would be found in place of the answer.
 func (in Input) tells() bool {
-	return !in.small && !IsQuestion(in.Text) && len(Words(in.Text)) > 1
+	return in.kind == Telling && !IsQuestion(in.Text) && len(Words(in.Text)) > 1
 }
 
 // keep saves what the person told, and says whether it did that just now.
@@ -515,8 +519,12 @@ func (a *Agent) accept(ctx context.Context, yes Input) (string, error) {
 		answer, err := a.start(ctx, was.tool, in)
 		if err != nil {
 			a.offer = was
+			return "", err
 		}
-		return answer, err
+		if _, ok := was.tool.(Fitter); !ok { // it can't tell if the message was for it, so it may not have been
+			answer += a.receipt(ctx, &in, false, nil)
+		}
+		return answer, nil
 	}
 	outcome, err := a.run(ctx, was.tool, was.call)
 	if err != nil {
@@ -587,9 +595,14 @@ func cutStart(text string, starts []string) (rest string, ok bool) {
 	return "", false
 }
 
-// recall finds what may help with a message.
-func (a *Agent) recall(ctx context.Context, text string) ([]Item, error) {
-	found, err := a.Memory.Search(ctx, text, maxRecall, Note, Said)
+// recall finds what may help with a message. What was said some time ago helps only with an answer:
+// next to "we had lunch at two", a small model asks about last week's traffic.
+func (a *Agent) recall(ctx context.Context, in Input) ([]Item, error) {
+	from := []string{Note}
+	if IsQuestion(in.Text) || in.kind == Asking {
+		from = append(from, Said)
+	}
+	found, err := a.Memory.Search(ctx, in.Text, maxRecall, from...)
 	if err != nil {
 		return nil, err
 	}

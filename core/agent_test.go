@@ -430,12 +430,16 @@ func TestWhoSaidWhat(t *testing.T) {
 		t.Errorf("the prompt changed %d times", model.Changed)
 	}
 
-	// After something was done, the model may say so.
-	for _, c := range [][2]string{{"thanks", "You're welcome! I've saved that."}, {"did you do it?", "Yes, I reminded you to stretch."}} {
+	// After something was done, the model may say so. To a question, the program does.
+	for _, c := range [][3]string{{"thanks", "You're welcome! I've saved that.", "You're welcome! I've saved that."},
+		{"did you do it?", "Sure. I've saved that you like apples.", "Sure.\n\nThe last thing I did:\nReminder: stretch"}, {"did you do it?", "No.", "No."}} {
 		b := &Agent{Memory: &coretest.FakeMemory{}, Tools: []Tool{remind}, Model: coretest.FakeModel(func(Prompt) (Message, error) { return text(c[1]), nil })}
 		say(t, b, "remind me at 9")
 		b.Told("Reminder: stretch")
-		if got := say(t, b, c[0]); got != c[1] {
+		if c[1] == "No." {
+			say(t, b, "thanks")
+		}
+		if got := say(t, b, c[0]); got != c[2] {
 			t.Errorf("%q: got %q", c[0], got)
 		}
 	}
@@ -566,6 +570,8 @@ func (h half) Pick(_ context.Context, text string, tools []Tool) (Tool, bool, er
 	}
 	return tools[0], false, nil
 }
+
+func (half) Kind(context.Context, string) (Kind, error) { return Telling, nil }
 
 // What a tool finds out only when it runs can be a question too.
 func TestUnclearRun(t *testing.T) {

@@ -44,6 +44,7 @@ settings, from the environment:
   EMBED_LEAST_TOOL   the same for choosing a tool (EMBED_LEAST)
   EMBED_MARGIN    how much nearer than small talk a tool has to be to run at once (0.1)
   EMBED_UNSURE    how much farther it may be and still get a question like "Should I save that?" (0.05)
+  EMBED_DOUBT     how much nearer to a request or a greeting a message has to be before it isn't kept (0.05)
   TOOL_CALLS      on: the model chooses the tools. off, the default: the program does, and the model fills in the rest
   KEEP_SAID       off: keep only what you save, and say so. Otherwise what you tell the bot is kept, and a later conversation can find it
   TZ              your time zone, for example Europe/Paris, if the server runs on another
@@ -111,7 +112,11 @@ func run(ctx context.Context, args []string) error {
 		if err != nil {
 			return fmt.Errorf("EMBED_UNSURE: %w", err)
 		}
-		pick = &core.ByMeaning{Meaning: db.Meaning, Least: leastTool, Margin: margin, Unsure: unsure}
+		doubt, err := strconv.ParseFloat(env("EMBED_DOUBT", "0.05"), 64)
+		if err != nil {
+			return fmt.Errorf("EMBED_DOUBT: %w", err)
+		}
+		pick = &core.ByMeaning{Meaning: db.Meaning, Least: leastTool, Margin: margin, Unsure: unsure, Doubt: doubt}
 	}
 	// Every way in gets an agent of its own, which is a conversation of its own.
 	newAgent := func() *core.Agent {

@@ -79,6 +79,14 @@ func (a *Agent) drive(ctx context.Context, in Input) (_ string, gone bool, err e
 				return "", false, ctx.Err()
 			}
 			log.Print("model: ", err)
+			if errors.Is(err, ErrNoAnswer) && at == 0 && limited.Err() == nil {
+				// It has thought until there was no room left. Most of the time, a nudge is enough.
+				const remark = "(A remark from the program, not from the person: you used up your room with thinking, and wrote no answer. Answer now, or call a tool, and think only briefly.)"
+				at = len(a.talk.turns[len(a.talk.turns)-1].messages) + 1
+				a.talk.add(Message{Role: FromModel, Text: "(No answer.)"})
+				a.talk.add(Message{Role: FromPerson, Text: remark})
+				continue
+			}
 			if len(ran) == 0 {
 				a.talk.drop()
 				return "", true, nil
@@ -97,7 +105,7 @@ func (a *Agent) drive(ctx context.Context, in Input) (_ string, gone bool, err e
 				}
 			}
 			text := m.Text
-			if at > 0 && len(ran) == 0 && len(a.empty(first, in, ran)) == 0 {
+			if first != "" && len(ran) == 0 && len(a.empty(first, in, ran)) == 0 {
 				text = first // the remark changed nothing, and this one was not written for it
 			}
 			a.talk.calm(at)

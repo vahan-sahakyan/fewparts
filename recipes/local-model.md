@@ -101,7 +101,9 @@ When the program starts, it needs about half a minute more, for the examples of 
 
 ## A model that thinks first
 
-Its thoughts stay out of the replies and out of the conversation. Give it room for them: `-n 200` in the unit is too little.
+Its thoughts stay out of the replies and out of the conversation. Give it room for them: `-n 200` in the unit is too little, and so were 700 for a 1.7B model that thinks.
+At `DRIVER_URL` a quarter of `DRIVER_CONTEXT` stays free for thoughts and the answer, so 2,048 tokens of 8,192. Don't set `-n` on that server below it.
+If a model uses all of that up without an answer, it gets one nudge. If that doesn't help, the next model takes the message. If you can turn thinking off, try that too: it's faster, and may choose worse.
 
 **Tested:** `model.service` and the `llm` adapter, with a real llama-server and a tiny model of random weights. That proves the connection, the tool messages, and what a sleep costs.
 **Not tested:** the memory limit in `model.service`.

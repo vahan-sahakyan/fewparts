@@ -51,6 +51,9 @@ func driver(t *testing.T, saw *Prompt, lines ...Message) Model {
 		}
 		m := lines[0]
 		lines = lines[1:]
+		if m.Text == "THINK" {
+			return Message{}, fmt.Errorf("server: %w", ErrNoAnswer)
+		}
 		if m.Text == "FAIL" {
 			return Message{}, errors.New("no connection")
 		}
@@ -103,12 +106,16 @@ func TestDrive(t *testing.T) {
 			want{"Nothing.", "", 0}},
 
 		// After a tool ran nobody starts over.
-		"fails after a tool":   {[]string{"wake me at 7"}, []Message{calls("wake", `{"when":"7"}`), text("FAIL")}, "", want{"I can't finish this answer, because the model stopped. This is what I found out or did so far.\n\nFrom /wake:\nwake done", "wake", 0}},
-		"fails and goes on":    {[]string{"wake me at 7", "what now then?"}, []Message{calls("wake", `{"when":"7"}`), text("FAIL"), text("Sleep.")}, "", want{"Sleep.", "wake", 0}},
-		"fails all the time":   {[]string{"wake me at 7"}, []Message{text("FAIL"), text("FAIL"), text("FAIL")}, "", want{"The model gave no answer. Try again in a minute.", "", 0}},
-		"needs more":           {[]string{"tell me later"}, []Message{calls("late", "{}")}, "", want{"When exactly?", "", 0}},
-		"gets more":            {[]string{"tell me later", "at nine"}, []Message{calls("late", "{}")}, "", want{"late done", "late", 0}},
-		"a tool can't be told": {[]string{"note my shoe size"}, []Message{calls("look", `{"extra":1}`), text("Fine.")}, "", want{"Fine.\n\nFrom /look:\nlook done", "look", 0}},
+		"fails after a tool":     {[]string{"wake me at 7"}, []Message{calls("wake", `{"when":"7"}`), text("FAIL")}, "", want{"I can't finish this answer, because the model stopped. This is what I found out or did so far.\n\nFrom /wake:\nwake done", "wake", 0}},
+		"fails and goes on":      {[]string{"wake me at 7", "what now then?"}, []Message{calls("wake", `{"when":"7"}`), text("FAIL"), text("Sleep.")}, "", want{"Sleep.", "wake", 0}},
+		"fails all the time":     {[]string{"wake me at 7"}, []Message{text("FAIL"), text("FAIL"), text("FAIL")}, "", want{"The model gave no answer. Try again in a minute.", "", 0}},
+		"only thinks at first":   {[]string{"wake me at 7", "what now then?"}, []Message{text("THINK"), calls("wake", `{"when":"7"}`), text("Set."), text("Sleep.")}, "", want{"Sleep.", "wake", 0}},
+		"thinks after a tool":    {[]string{"what is there?"}, []Message{calls("look", "{}"), text("THINK"), text("Lamps.")}, "", want{"Lamps.\n\nFrom /look:\nlook done", "look", 0}},
+		"only thinks after one":  {[]string{"what is there?"}, []Message{calls("look", "{}"), text("THINK"), text("THINK")}, "", want{"I can't finish this answer, because the model stopped. This is what I found out or did so far.\n\nFrom /look:\nlook done", "look", 0}},
+		"only thinks, all along": {[]string{"hello there"}, []Message{text("THINK"), text("THINK"), text("THINK"), text("THINK"), text("THINK"), text("THINK")}, "", want{noAnswer, "", 0}},
+		"needs more":             {[]string{"tell me later"}, []Message{calls("late", "{}")}, "", want{"When exactly?", "", 0}},
+		"gets more":              {[]string{"tell me later", "at nine"}, []Message{calls("late", "{}")}, "", want{"late done", "late", 0}},
+		"a tool can't be told":   {[]string{"note my shoe size"}, []Message{calls("look", `{"extra":1}`), text("Fine.")}, "", want{"Fine.\n\nFrom /look:\nlook done", "look", 0}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ran := &[]string{}

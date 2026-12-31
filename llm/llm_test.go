@@ -87,8 +87,11 @@ func TestFailures(t *testing.T) {
 	}{
 		"error status": {func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "loading model", 503) }, "loading model"},
 		"not JSON":     {func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("<html>")) }, "invalid character"},
-		"no answer":    {func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte(`{"choices":[]}`)) }, "empty answer"},
-		"too slow":     {func(_ http.ResponseWriter, r *http.Request) { time.Sleep(200 * time.Millisecond) }, "deadline"},
+		"no answer":    {func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte(`{"choices":[]}`)) }, "no answer"},
+		"only thought": {func(w http.ResponseWriter, _ *http.Request) {
+			w.Write([]byte(`{"choices":[{"finish_reason":"length","message":{"role":"assistant","content":"","reasoning_content":"Hm. Well"}}]}`))
+		}, "no answer: it reached the limit of the server"},
+		"too slow": {func(_ http.ResponseWriter, r *http.Request) { time.Sleep(200 * time.Millisecond) }, "deadline"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			srv := httptest.NewServer(tc.handler)
@@ -133,5 +136,16 @@ func TestTwoInARow(t *testing.T) {
 			t.Errorf("strict %v: sent %q", strict, got)
 		}
 		s.Close()
+	}
+}
+
+func TestCutOff(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Write([]byte(`{"choices":[{"finish_reason":"length","message":{"role":"assistant","content":"The first thing is"}}]}`))
+	}))
+	defer srv.Close()
+	m, err := Client{URL: srv.URL, Timeout: time.Second}.Next(t.Context(), core.Prompt{Messages: []core.Message{{Role: core.FromPerson, Text: "hi"}}})
+	if err != nil || m.Text != "The first thing is ..." {
+		t.Errorf("got %q, %v", m.Text, err)
 	}
 }

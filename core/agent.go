@@ -627,7 +627,7 @@ func (a *Agent) next(ctx context.Context, p Prompt) (Message, error) {
 	}()
 	m, err := a.with.Next(ctx, p)
 	if err == nil && len(m.Calls) == 0 && strings.TrimSpace(m.Text) == "" {
-		err = errors.New("empty answer")
+		err = ErrNoAnswer
 	}
 	stop()
 	<-quiet

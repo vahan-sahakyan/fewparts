@@ -3,6 +3,7 @@ package llm
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -18,6 +19,7 @@ import (
 type fake struct {
 	*httptest.Server
 	asleep, slow atomic.Bool
+	mute         atomic.Bool // it only thinks
 	asked        atomic.Int32
 }
 
@@ -43,6 +45,10 @@ func serve(t *testing.T, id string) *fake {
 		}
 		f.asked.Add(1)
 		wait(&f.slow)
+		if f.mute.Load() {
+			w.Write([]byte(`{"choices":[{"finish_reason":"length","message":{"role":"assistant","content":""}}]}`))
+			return
+		}
 		json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"role": "assistant", "content": "I am " + id}}}})
 	}))
 	t.Cleanup(func() { close(done); f.CloseClientConnections(); f.Close() })
@@ -112,6 +118,18 @@ func TestLine(t *testing.T) {
 		t.Error("no error")
 	}
 	big.slow.Store(false)
+	now("big-Q4")
+
+	// It only thinks. If a second try with the same message works, it gets the next one too.
+	big.mute.Store(true)
+	if _, err := m.Next(t.Context(), hello); !errors.Is(err, core.ErrNoAnswer) {
+		t.Errorf("got %v", err)
+	}
+	now("small")
+	big.mute.Store(false)
+	if _, err := m.Next(t.Context(), hello); err != nil {
+		t.Error(err)
+	}
 	now("big-Q4")
 
 	big.asleep.Store(true)

@@ -19,6 +19,7 @@ var (
 	ErrEmpty    = errors.New("the text is empty")
 	ErrTooLong  = fmt.Errorf("the text is longer than %d characters", MaxText)
 	ErrNotFound = errors.New("it is not in memory")
+	ErrNoAnswer = errors.New("the model wrote no answer") // it is there, but it only thought, for example
 )
 
 // Item is one thing in memory.

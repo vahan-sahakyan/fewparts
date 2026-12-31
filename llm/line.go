@@ -185,6 +185,10 @@ func (p place) Next(ctx context.Context, prompt core.Prompt) (core.Message, erro
 		}
 		p.line.rests[p.i] = time.Now().Add(rest)
 		p.line.mu.Unlock()
+	} else if err == nil { // a second try with the same message can work
+		p.line.mu.Lock()
+		delete(p.line.rests, p.i)
+		p.line.mu.Unlock()
 	}
 	return m, err
 }

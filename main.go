@@ -42,7 +42,7 @@ settings, from the environment:
   FEWPARTS_ADDR   127.0.0.1:8080
   FEWPARTS_TOKEN  required by serve
   DRIVER_URL      a strong model that calls the tools itself, for example on another computer. If it is out of reach, MODEL_URL takes over
-  DRIVER_NAME, DRIVER_KEY, DRIVER_TIMEOUT (60s), DRIVER_CONTEXT (8192)
+  DRIVER_NAME, DRIVER_KEY, DRIVER_TIMEOUT (60s), DRIVER_CONTEXT (8192, of which a quarter stays free for thinking and the answer)
   MODEL_URL       for example http://127.0.0.1:8081/v1; empty means no model
   MODEL_NAME, MODEL_KEY, MODEL_TIMEOUT (90s)
   MODEL_CONTEXT   how many tokens the model can read at once (2048)
@@ -287,7 +287,11 @@ func pickModels() (line *llm.Line, slowest time.Duration, err error) {
 			return nil, 0, fmt.Errorf("%s_CONTEXT must be a number of tokens, at least 1024", m.name)
 		}
 		slowest += timeout
-		line.Servers = append(line.Servers, llm.Server{Drives: m.drives, Room: (tokens - 300) * 5 / 2, // 300 for the answer, and see core.Agent
+		answer := 300 // tokens that stay free for it
+		if m.drives { // such a model may think first, and that takes the same room
+			answer = tokens / 4
+		}
+		line.Servers = append(line.Servers, llm.Server{Drives: m.drives, Room: (tokens - answer) * 5 / 2, // see core.Agent
 			Client: llm.Client{URL: url, Name: os.Getenv(m.name + "_NAME"), Key: os.Getenv(m.name + "_KEY"), Timeout: timeout}})
 	}
 	return line, slowest, nil

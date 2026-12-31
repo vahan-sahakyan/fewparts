@@ -95,19 +95,25 @@ type About struct {
 	// For choosing the tool without the model. A tool that has neither only runs with its slash.
 	Starts   []string // how a message for it can begin
 	Examples []string // messages for it. Others are recognised by their meaning
+	Others   []string // messages that sound like it and are not for it
 }
+
+// Fitter is a Tool that can tell from the message alone that it is not meant, when nobody named it.
+type Fitter interface{ Fits(text string) bool }
 
 // Call is one use of a tool.
 type Call struct {
 	ID   string // from the model, if it asked for the call
 	Tool string
 	Args json.RawMessage
-	Text string // what the person wrote
+	Text string   // what the person wrote
+	More []string // what they answered when Check found it Unclear
 	At   time.Time
 	Key  string
 }
 
 // Unclear is an error from Check that only the person can clear up. It is a question for them.
+// Their next message goes to Check again, in Call.More.
 type Unclear string
 
 func (u Unclear) Error() string { return string(u) }

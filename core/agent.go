@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -45,6 +46,14 @@ type Agent struct {
 	talk   talk
 	offer  *offer
 	offers int
+	asked  *asked
+}
+
+// asked is a call that waits for an answer to what was Unclear.
+type asked struct {
+	tool     Tool
+	call     Call
+	question Unclear
 }
 
 // offer is a call that waits for a yes.
@@ -81,7 +90,13 @@ func (a *Agent) Reply(ctx context.Context, in Input) (string, error) {
 		return a.command(ctx, in)
 	}
 	if tool := a.starts(in.Text); tool != nil {
+		a.asked = nil
 		return a.start(ctx, tool, in)
+	}
+	if a.asked != nil {
+		if answer, err := a.answered(ctx, in); err != nil || answer != "" {
+			return answer, err
+		}
 	}
 	if a.Pick != nil && !a.Calls {
 		tool, err := a.Pick.Pick(ctx, in.Text, a.Tools)
@@ -93,6 +108,29 @@ func (a *Agent) Reply(ctx context.Context, in Input) (string, error) {
 		}
 	}
 	return a.converse(ctx, in, nil)
+}
+
+// answered tries a call again with what the person said now. It returns "" if that did not help,
+// because then they are talking about something else.
+func (a *Agent) answered(ctx context.Context, in Input) (string, error) {
+	was := *a.asked
+	a.asked = nil
+	was.call.More = append(slices.Clone(was.call.More), in.Text)
+	outcome, wrong, err := a.use(ctx, was.tool, was.call)
+	if err != nil {
+		a.asked = &was // the message comes again
+		a.asked.call.More = was.call.More[:len(was.call.More)-1]
+		return "", err
+	}
+	if wrong != nil {
+		if a.asked == nil || a.asked.question == was.question {
+			a.asked = nil
+			return "", nil
+		}
+		outcome.Text = wrong.Error()
+	}
+	a.talk.meanwhile(in.Text, outcome)
+	return outcome.Text, nil
 }
 
 // command runs what starts with a slash. The person chose the tool, so nobody has to guess.
@@ -108,7 +146,7 @@ func (a *Agent) command(ctx context.Context, in Input) (string, error) {
 	case "start", "help":
 		return a.help(), nil
 	case "new":
-		a.talk, a.offer = talk{}, nil
+		a.talk, a.offer, a.asked = talk{}, nil, nil
 		return "A fresh start. What is in memory is still there.", nil
 	case "yes":
 		if a.offer == nil || rest != "" && rest != strconv.Itoa(a.offers) {
@@ -211,7 +249,7 @@ func (a *Agent) converse(ctx context.Context, in Input, tool Tool) (_ string, er
 			a.talk.add(m)
 		}
 		if len(m.Calls) == 0 {
-			if !isQuestion(in.Text) { // below a question they show where the answer is from
+			if !IsQuestion(in.Text) { // below a question they show where the answer is from
 				recalled = nil
 				a.keep(ctx, in)
 			}
@@ -274,7 +312,8 @@ func (a *Agent) keep(ctx context.Context, in Input) {
 	a.talk.turns[len(a.talk.turns)-1].own = id
 }
 
-func isQuestion(text string) bool { return strings.ContainsAny(text, "?՞") }
+// IsQuestion says whether a text asks something.
+func IsQuestion(text string) bool { return strings.ContainsAny(text, "?՞") }
 
 // find looks up the tool of a call that the model made, and uses it.
 func (a *Agent) find(ctx context.Context, call Call) (Outcome, error, error) {
@@ -295,6 +334,10 @@ func (a *Agent) use(ctx context.Context, tool Tool, call Call) (_ Outcome, wrong
 	if wrong != nil {
 		if ctx.Err() != nil {
 			return Outcome{}, nil, ctx.Err()
+		}
+		var question Unclear
+		if errors.As(wrong, &question) {
+			a.asked = &asked{tool: tool, call: call, question: question}
 		}
 		return Outcome{}, wrong, nil
 	}
@@ -344,7 +387,7 @@ func After(text string, starts []string) (rest string, ok bool) {
 		}
 		return false
 	}
-	asked := isQuestion(text)
+	asked := IsQuestion(text)
 	for cut(polite) {
 		asked = false
 	}

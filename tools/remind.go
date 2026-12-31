@@ -6,9 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"regexp"
-	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -18,23 +15,16 @@ import (
 // Reminder is the kind of an item that is due at its time.
 const Reminder = "reminder"
 
-// Remind sets a reminder. The model writes down what and when, in one of a few forms.
-// The code works out the date, and the person sees it and says yes.
+// Remind sets a reminder. The code reads the time from the person's own words, the model writes down
+// only what it is about, and the person sees both and says yes.
 type Remind struct{ Memory core.Memory }
-
-var (
-	days   = []string{"sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"}
-	months = []string{"january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"}
-	form   = "^(unknown|in [0-9]{1,3} (minutes|hours|days)|(today|tomorrow|" + strings.Join(days, "|") + "|[0-9]{1,2} (" + strings.Join(months, "|") + ")) [0-2][0-9]:[0-5][0-9])$"
-	parts  = regexp.MustCompile(form)
-)
 
 func (Remind) About() core.About {
 	return core.About{
 		Name: "remind",
 		What: "Remind the person of something once, at a time they name.",
-		Args: json.RawMessage(`{"type":"object","properties":{"what":{"type":"string","maxLength":200},"when":{"type":"string","pattern":"` + form + `"}},"required":["what","when"]}`),
-		Hint: `"when" looks like "in 20 minutes", "today 18:30", "tomorrow 09:00", "friday 07:15" or "14 march 10:00". It is "unknown" if the message names no time.`,
+		Args: json.RawMessage(`{"type":"object","properties":{"what":{"type":"string","maxLength":200}},"required":["what"]}`),
+		Hint: `"what" is the thing to do or to think of, in the words of the message. Leave out when.`,
 		Asks: true,
 		Starts: []string{"remind me", "wake me", "set a reminder", "set me a reminder", "set an alarm", "set a timer",
 			"հիշեցրու ինձ", "հիշեցրու", "напомни мне", "напомни"},
@@ -60,68 +50,48 @@ func (r Remind) Run(ctx context.Context, c core.Call) (core.Outcome, error) {
 	return core.Outcome{Text: fmt.Sprintf("I'll remind you on %s. All of them: /reminders. Undo: /forget_%d", day(at), id), Final: true}, err
 }
 
-// read turns the form into a time. Everything counts from when the message was written.
+// Fits is about messages that nobody asked a tool for by name: one for a reminder names a time.
+func (Remind) Fits(text string) bool { return !core.IsQuestion(text) && Timed(text) }
+
+// read counts from when the message was written.
 func read(c core.Call) (what string, at time.Time, err error) {
-	var in struct{ What, When string }
+	var in struct{ What string }
 	if err := json.Unmarshal(c.Args, &in); err != nil {
 		return "", at, errors.New("the arguments are not JSON")
 	}
-	what = strings.TrimSpace(in.What)
-	f := strings.Fields(strings.ToLower(in.When))
-	now := c.At.In(time.Local)
-	switch {
-	case what == "":
+	if what = strings.TrimSpace(in.What); what == "" {
 		return "", at, errors.New(`"what" is empty`)
-	case !parts.MatchString(strings.Join(f, " ")):
-		return "", at, fmt.Errorf("%q is no time that I can read", in.When)
-	case f[0] == "unknown":
-		return "", at, core.Unclear("When should I remind you? Say it again with a day and a time.")
-	case f[0] == "in":
-		n, _ := strconv.Atoi(f[1])
-		switch f[2] {
-		case "minutes":
-			at = now.Add(time.Duration(n) * time.Minute)
-		case "hours":
-			at = now.Add(time.Duration(n) * time.Hour)
-		case "days":
-			at = now.AddDate(0, 0, n)
-		}
-		return what, at, nil
 	}
-
-	clock, err := time.Parse("15:04", f[len(f)-1])
-	if err != nil {
-		return "", at, fmt.Errorf("%q is no time of the day", f[len(f)-1])
+	text := strings.TrimSpace(c.Text)
+	if rest, ok := core.After(text, Remind{}.About().Starts); ok {
+		text = rest
 	}
-	on := func(year int, month time.Month, day int) time.Time {
-		return time.Date(year, month, day, clock.Hour(), clock.Minute(), 0, 0, time.Local)
+	if !shares(what, text) { // the model made it up, or copied it from somewhere
+		what = text
 	}
-	at = on(now.Year(), now.Month(), now.Day())
-	switch weekday := slices.Index(days, f[0]); {
-	case f[0] == "tomorrow":
-		at = on(now.Year(), now.Month(), now.Day()+1)
-	case weekday >= 0:
-		at = on(now.Year(), now.Month(), now.Day()+(weekday-int(now.Weekday())+7)%7)
-		if !at.After(now) {
-			at = on(at.Year(), at.Month(), at.Day()+7)
-		}
-	case f[0] != "today":
-		date, _ := strconv.Atoi(f[0])
-		month := time.Month(slices.Index(months, f[1]) + 1)
-		if at = on(now.Year(), month, date); !at.After(now) {
-			at = on(now.Year()+1, month, date)
-		}
-		if at.Day() != date {
-			return "", at, fmt.Errorf("there is no %s %s", f[0], f[1])
-		}
-	}
-	if !at.After(now) {
-		return "", at, fmt.Errorf("%q is already over, it is %s now", in.When, now.Format("15:04"))
-	}
-	return what, at, nil
+	at, err = When(c.At, c.Text, c.More...)
+	return what, at, err
 }
 
-func day(t time.Time) string { return t.Format("Monday, 2 January, 15:04") }
+// shares says whether two texts have a word in common, or the beginning of one.
+func shares(a, b string) bool {
+	for _, x := range core.Words(a) {
+		for _, y := range core.Words(b) {
+			x, y := []rune(x), []rune(y)
+			if n := min(len(x), len(y), 4); string(x[:n]) == string(y[:n]) && (n >= 3 || len(x) == len(y)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func day(t time.Time) string {
+	if time.Until(t) > 300*24*time.Hour {
+		return t.Format("Monday, 2 January 2006, 15:04")
+	}
+	return t.Format("Monday, 2 January, 15:04")
+}
 
 // Reminders lists what is still to come.
 type Reminders struct{ Memory core.Memory }

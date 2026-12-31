@@ -14,12 +14,12 @@ import (
 	"time"
 
 	"github.com/vahan-sahakyan/fewparts/core"
+	"github.com/vahan-sahakyan/fewparts/remind"
 	"github.com/vahan-sahakyan/fewparts/telegram"
-	"github.com/vahan-sahakyan/fewparts/tools"
 )
 
 // startBot starts the way in for a phone, if there is a token for it. stop waits until the bot let go of the memory.
-func startBot(ctx context.Context, a *core.Agent) (stop func(), err error) {
+func startBot(ctx context.Context, a *core.Agent, reminders *remind.Worker) (stop func(), err error) {
 	token := os.Getenv("TELEGRAM_TOKEN")
 	if token == "" {
 		return func() {}, nil
@@ -36,7 +36,8 @@ func startBot(ctx context.Context, a *core.Agent) (stop func(), err error) {
 	bot := telegram.Bot{Client: client, Agent: a, Owner: owner}
 	var running sync.WaitGroup
 	running.Go(func() { bot.Run(ctx) })
-	running.Go(func() { tools.Deliver(ctx, a.Memory, 10*time.Second, bot.Say) })
+	reminders.Say = bot.Say
+	running.Go(func() { reminders.Run(ctx) })
 	return func() { cancel(); running.Wait() }, nil
 }
 

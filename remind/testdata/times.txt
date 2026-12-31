@@ -33,7 +33,7 @@ remind me tomorrow at 9 to buy 2 lamps and 3 bulbs | 2026-12-31 09:00
 remind me tomorrow to buy 2 lamps | ask
 remind me today at 10:00 to call mom | ask
 remind me on 31 February at 10:00 to call mom | ask
-remind me every day at 9 to take the pills | ask
+remind me every day at 9 to take the pills | 2026-12-31 09:00
 remind me to read the book 1984 | ask
 remind me soon to call mom | ask
 remind me at 25:00 to call mom | ask
@@ -82,7 +82,7 @@ remind me in 5 | ask
 remind me after lunch to call Ani | ask
 remind me before 9 to call Ani | ask
 remind me in a few minutes to call Ani | ask
-remind me every 2 hours to drink water | ask
+remind me every 2 hours to drink water | 2026-12-30 16:30
 remind me next month to renew the passport | ask
 remind me to call Ani at home | ask
 remind me to send version 2.3 tomorrow at 9:00 | 2026-12-31 09:00

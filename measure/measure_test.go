@@ -28,6 +28,7 @@ import (
 
 	"github.com/vahan-sahakyan/fewparts/core"
 	"github.com/vahan-sahakyan/fewparts/llm"
+	"github.com/vahan-sahakyan/fewparts/remind"
 	"github.com/vahan-sahakyan/fewparts/sqlite"
 	"github.com/vahan-sahakyan/fewparts/tools"
 )
@@ -118,7 +119,7 @@ func least(names ...string) float64 {
 			return n
 		}
 	}
-	return 0.5
+	return 0.4
 }
 
 var steps = []float64{0.2, 0.25, 0.3, 0.35, 0.4, 0.45, 0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85}
@@ -131,7 +132,7 @@ func picker(m core.Meaning) *core.ByMeaning {
 		}
 		return fallback
 	}
-	return &core.ByMeaning{Meaning: m, Least: least("EMBED_LEAST_TOOL", "EMBED_LEAST"), Margin: set("EMBED_MARGIN", 0.1), Unsure: set("EMBED_UNSURE", 0.05), Doubt: set("EMBED_DOUBT", 0.05)}
+	return &core.ByMeaning{Meaning: m, Least: least("EMBED_LEAST_TOOL", "EMBED_LEAST"), Margin: set("EMBED_MARGIN", 0.1), Unsure: set("EMBED_UNSURE", 0), Doubt: set("EMBED_DOUBT", 0.05)}
 }
 
 func memory(t *testing.T) *sqlite.DB {
@@ -250,7 +251,7 @@ func TestPick(t *testing.T) {
 	if m == nil {
 		t.Skip("EMBED_URL is not set")
 	}
-	all := (&core.Agent{Tools: []core.Tool{tools.Remember{}, tools.Status{}, tools.Remind{}, tools.Reminders{}}}).Choices()
+	all := (&core.Agent{Tools: []core.Tool{tools.Remember{}, tools.Status{}, remind.Remind{}, remind.List{}}}).Choices()
 	pick := picker(m)
 	began := time.Now()
 	for pick.Warm(t.Context(), all) != nil { // a slow server needs more than one try
@@ -357,7 +358,7 @@ func TestPickApart(t *testing.T) {
 	if m == nil {
 		t.Skip("EMBED_URL is not set")
 	}
-	all := (&core.Agent{Tools: []core.Tool{tools.Remember{}, tools.Status{}, tools.Remind{}, tools.Reminders{}}}).Choices()
+	all := (&core.Agent{Tools: []core.Tool{tools.Remember{}, tools.Status{}, remind.Remind{}, remind.List{}}}).Choices()
 	var others []core.Tool
 	for _, tool := range all {
 		others = append(others, more{tool})
@@ -544,7 +545,7 @@ func agent(t *testing.T, used *string) (*core.Agent, *heard) {
 	db := memory(t)
 	h := &heard{Model: model(t)}
 	a := &core.Agent{Memory: db, Model: h, About: os.Getenv("MODEL_ABOUT"), Tools: []core.Tool{tools.Remember{Memory: db}, tools.Pin{Memory: db},
-		tools.Find{Memory: db, Kinds: []string{core.Note, core.Pinned, core.Said}}, tools.Forget{Memory: db}, tools.Status{}, tools.Remind{Memory: db}, tools.Reminders{Memory: db}}}
+		tools.Find{Memory: db, Kinds: []string{core.Note, core.Pinned, core.Said}}, tools.Forget{Memory: db}, tools.Status{}, remind.Remind{Store: db}, remind.List{Store: db}, remind.Cancel{Store: db}}}
 	if used != nil {
 		for i, tool := range a.Tools {
 			a.Tools[i] = spy{tool, used}
@@ -600,7 +601,7 @@ func toolCalls(t *testing.T, byModel bool) {
 			}
 			if when != "" { // code reads the time and what it is about, and this is the same code
 				timed++
-				at, err := tools.When(now, text)
+				at, _, err := remind.When(now, text)
 				var question core.Unclear
 				if when == "ask" && errors.As(err, &question) || err == nil && at.Format("2006-01-02 15:04") == when {
 					times++
@@ -610,7 +611,7 @@ func toolCalls(t *testing.T, byModel bool) {
 			}
 			if word != "" {
 				worded++
-				if strings.Contains(strings.ToLower(tools.What(text)), word) {
+				if strings.Contains(strings.ToLower(remind.What(text)), word) {
 					words++
 				} else {
 					mark += ", but it is about: " + word
@@ -661,6 +662,7 @@ func TestReal(t *testing.T) {
 		fmt.Println("\n   (the program marks this message as kept)")
 		return nil
 	}
+	db := a.Memory.(*sqlite.DB)
 	passed, all := 0, 0
 	say := func(text string, at time.Time) string {
 		before, began := spent, time.Now()
@@ -702,12 +704,12 @@ func TestReal(t *testing.T) {
 	check("the reminder is set, without a yes", strings.HasPrefix(set, "I'll remind you today at ") && strings.Contains(set, "drink a cup of water"))
 	ctx, stop := context.WithTimeout(t.Context(), 5*time.Second)
 	came := 0
-	tools.Deliver(ctx, a.Memory, 200*time.Millisecond, func(_ context.Context, text string) error {
+	remind.NewWorker(db, remind.NewTimer(), func(_ context.Context, text string) error {
 		came++
 		fmt.Printf("\n%s\n", text)
 		a.Told(text)
 		return nil
-	})
+	}).Run(ctx)
 	stop()
 	check("it came once", came == 1)
 	// Whoever wrote these is the person, and not the assistant.

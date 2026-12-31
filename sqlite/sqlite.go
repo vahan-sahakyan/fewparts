@@ -2,7 +2,6 @@
 package sqlite
 
 import (
-	"cmp"
 	"context"
 	"database/sql"
 	"fmt"
@@ -53,6 +52,49 @@ var migrations = []string{
 	INSERT INTO items_fts(items_fts) VALUES ('rebuild');`,
 	"CREATE TABLE vectors (id INTEGER PRIMARY KEY, made_by TEXT NOT NULL, vector BLOB NOT NULL);" +
 		"CREATE TRIGGER vectors_delete AFTER DELETE ON items BEGIN DELETE FROM vectors WHERE id = old.id; END;",
+	// Reminders were items, and an item can't change. They keep their numbers.
+	`CREATE TABLE reminders (
+		id     INTEGER PRIMARY KEY AUTOINCREMENT,
+		text   TEXT    NOT NULL,
+		at     INTEGER,                   -- the next time. NULL: it is over
+		repeat TEXT    NOT NULL DEFAULT '', -- see remind.Repeat
+		last   INTEGER,                   -- when the person got it
+		key    TEXT    UNIQUE
+	);
+	INSERT INTO reminders (id, text, at, key) SELECT id, text, at, key FROM items WHERE kind = 'reminder';
+	INSERT INTO reminders (id, text, last, key) SELECT id, text, at, key FROM items WHERE kind = 'reminded';
+	DELETE FROM items WHERE kind IN ('reminder', 'reminded');`,
+}
+
+// back undoes the newest migration, for an older program. That one can't repeat, so a repeating reminder
+// comes once more. An older program refuses a file that is newer than itself.
+const (
+	backFrom = 5
+	back     = `INSERT OR IGNORE INTO items (kind, text, at, key) SELECT 'reminder', text, at, key FROM reminders WHERE at IS NOT NULL;
+	INSERT OR IGNORE INTO items (kind, text, at, key) SELECT 'reminded', text, last, 'reminded:' || id FROM reminders WHERE last IS NOT NULL;
+	DROP TABLE reminders;
+	PRAGMA user_version = 4;`
+)
+
+// Back makes the file fit the program from before. No other program may have it open.
+func Back(ctx context.Context, path string) error {
+	db, err := Open(ctx, path)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	if len(migrations) != backFrom {
+		return fmt.Errorf("there is no way back from schema version %d", len(migrations))
+	}
+	tx, err := db.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, back); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 type DB struct {
@@ -185,14 +227,7 @@ func (d *DB) query(ctx context.Context, q string, args ...any) ([]core.Item, err
 }
 
 func (d *DB) Delete(ctx context.Context, id int64) error {
-	res, err := d.db.ExecContext(ctx, "DELETE FROM items WHERE id = ?", id)
-	if err != nil {
-		return err
-	}
-	if n, err := res.RowsAffected(); err != nil || n == 0 {
-		return cmp.Or(err, core.ErrNotFound)
-	}
-	return nil
+	return d.one(ctx, "DELETE FROM items WHERE id = ?", id)
 }
 
 // Backup writes a checked copy into dir and keeps the newest few. It is safe while the program runs.

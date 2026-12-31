@@ -13,6 +13,8 @@ import (
 
 	"github.com/vahan-sahakyan/fewparts/core"
 	"github.com/vahan-sahakyan/fewparts/core/coretest"
+	"github.com/vahan-sahakyan/fewparts/remind"
+	"github.com/vahan-sahakyan/fewparts/remind/remindtest"
 )
 
 func openTest(t *testing.T, path string) *DB {
@@ -27,6 +29,68 @@ func openTest(t *testing.T, path string) *DB {
 
 func TestContract(t *testing.T) {
 	coretest.Memory(t, openTest(t, filepath.Join(t.TempDir(), "odd name?#%", "notes.db")))
+}
+
+func TestReminders(t *testing.T) {
+	remindtest.Store(t, openTest(t, filepath.Join(t.TempDir(), "notes.db")))
+}
+
+// Reminders move into a table of their own, and back for an older program.
+func TestThereAndBack(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "notes.db")
+	all := migrations
+	defer func() { migrations = all }()
+	migrations = all[:4]
+	old := openTest(t, path)
+	at := time.Unix(time.Now().Add(time.Hour).Unix(), 0)
+	for _, i := range []core.Item{
+		{Kind: core.Note, Text: "The lamp is new", At: at, Key: "n"},
+		{Kind: "reminder", Text: "call mom", At: at, Key: "telegram:1"},
+		{Kind: "reminded", Text: "drink water", At: at.Add(-2 * time.Hour), Key: "reminded:1"},
+	} {
+		if _, err := old.Save(t.Context(), i); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old.Close()
+
+	migrations = all
+	db := openTest(t, path)
+	got, err := db.Reminders(t.Context())
+	if err != nil || len(got) != 2 || got[0].ID != 2 || got[0].Text != "call mom" || !got[0].At.Equal(at) || !got[0].Last.IsZero() ||
+		got[1].Text != "drink water" || !got[1].At.IsZero() || !got[1].Last.Equal(at.Add(-2*time.Hour)) {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+	if left, _ := db.List(t.Context(), "reminder"); len(left) != 0 {
+		t.Errorf("still in memory: %v", left)
+	}
+	if id, err := db.AddReminder(t.Context(), remind.Reminder{Text: "again", At: at, Key: "telegram:1"}); err != nil || id != 2 {
+		t.Errorf("a message from before came again: %d, %v", id, err)
+	}
+	if id, err := db.AddReminder(t.Context(), remind.Reminder{Text: "stretch", At: at, Repeat: "0 9 * * *"}); err != nil || id <= 3 {
+		t.Errorf("the next number: %d, %v", id, err)
+	}
+	r := got[0]
+	r.Last = at // one that came and is set again
+	db.ChangeReminder(t.Context(), r)
+	db.Close()
+
+	if err := Back(t.Context(), path); err != nil {
+		t.Fatal(err)
+	}
+	migrations = all[:4]
+	old = openTest(t, path)
+	set, _ := old.List(t.Context(), "reminder")
+	came, _ := old.List(t.Context(), "reminded")
+	notes, _ := old.List(t.Context(), core.Note)
+	if len(set) != 2 || len(came) != 2 || len(notes) != 1 {
+		t.Errorf("back: set %v, came %v, notes %v", set, came, notes)
+	}
+	old.Close()
+	migrations = all
+	if again, err := openTest(t, path).Reminders(t.Context()); err != nil || len(again) != 4 {
+		t.Errorf("there again: %v, %v", again, err)
+	}
 }
 
 // The server and the command line open the same file at the same time.

@@ -1,0 +1,49 @@
+# Now is Wednesday, 30 December 2026, 14:30: message | how often | the first time | what it is about.
+# "ask" means that the harness has to ask. Written before the code that reads them.
+remind me every day at 9 to take the pills | 0 9 * * * | 2026-12-31 09:00 | take the pills
+remind me every day at 18:30 to feed the cat | 30 18 * * * | 2026-12-30 18:30 | feed the cat
+remind me to feed the cat every day at 18:30 | 30 18 * * * | 2026-12-30 18:30 | feed the cat
+remind me every weekday at 8:15 to pack lunch | 15 8 * * 1-5 | 2026-12-31 08:15 | pack lunch
+remind me on weekdays at 8:15 to pack lunch | 15 8 * * 1-5 | 2026-12-31 08:15 | pack lunch
+remind me every Monday at 10:00 to send the report | 0 10 * * 1 | 2027-01-04 10:00 | send the report
+remind me on Mondays at 10:00 to send the report | 0 10 * * 1 | 2027-01-04 10:00 | send the report
+remind me every Tuesday and Thursday at 19:00 to go swimming | 0 19 * * 2,4 | 2026-12-31 19:00 | go swimming
+remind me every monday, wednesday and friday at 7 am to run | 0 7 * * 1,3,5 | 2027-01-01 07:00 | run
+remind me every wednesday at 10:00 to call dad | 0 10 * * 3 | 2027-01-06 10:00 | call dad
+remind me every weekend at 11:00 to water the garden | 0 11 * * 0,6 | 2027-01-02 11:00 | water the garden
+remind me every morning at 8 to stretch | 0 8 * * * | 2026-12-31 08:00 | stretch
+remind me every evening at 9 to lock the door | 0 21 * * * | 2026-12-30 21:00 | lock the door
+remind me every night at 11 to charge the phone | 0 23 * * * | 2026-12-30 23:00 | charge the phone
+every day at noon remind me to eat | 0 12 * * * | 2026-12-31 12:00 | eat
+remind me every 2 hours to drink water | @every 2h0m0s | 2026-12-30 16:30 | drink water
+remind me every hour to stand up | @every 1h0m0s | 2026-12-30 15:30 | stand up
+remind me every 45 minutes to look away from the screen | @every 45m0s | 2026-12-30 15:15 | look away from the screen
+remind me every half an hour to check the oven | @every 30m0s | 2026-12-30 15:00 | check the oven
+remind me every 3 days at 9:00 to water the cactus | @every 72h0m0s | 2026-12-31 09:00 | water the cactus
+remind me every other day at 9:00 to water the fern | @every 48h0m0s | 2026-12-31 09:00 | water the fern
+remind me every two weeks on Monday at 9:00 to put the bins out | @every 336h0m0s | 2027-01-04 09:00 | put the bins out
+remind me every week on Friday at 17:00 to back up the photos | @every 168h0m0s | 2027-01-01 17:00 | back up the photos
+remind me every month on the 5th at 10:00 to pay the rent | 0 10 5 * * | 2027-01-05 10:00 | pay the rent
+remind me on the 1st of every month at 10:00 to read the meter | 0 10 1 * * | 2027-01-01 10:00 | read the meter
+remind me every year on 14 March at 9:00 about the anniversary | 0 9 14 3 * | 2027-03-14 09:00 | the anniversary
+remind me every 14 March at 9:00 about the anniversary | 0 9 14 3 * | 2027-03-14 09:00 | the anniversary
+remind me daily at 9:00 to take the pills | 0 9 * * * | 2026-12-31 09:00 | take the pills
+remind me every day at 9:00 starting tomorrow to take the pills | 0 9 * * * | 2026-12-31 09:00 | take the pills
+remind me every day at 9:00 from Monday to take the pills | 0 9 * * * | 2027-01-04 09:00 | take the pills
+remind me each friday at 18:30 to call Ani | 30 18 * * 5 | 2027-01-01 18:30 | call Ani
+հիշեցրու ինձ ամեն օր ժամը 9-ին դեղ խմել | 0 9 * * * | 2026-12-31 09:00 | դեղ խմել
+напомни мне каждый день в 9 выпить таблетки | 0 9 * * * | 2026-12-31 09:00 | выпить таблетки
+напомни каждую пятницу в 18:30 позвонить маме | 30 18 * * 5 | 2027-01-01 18:30 | позвонить маме
+remind me every day to take the pills | ask | |
+remind me every monday to send the report | ask | |
+remind me every day at 3 to call the school | ask | |
+remind me every month to pay the rent | ask | |
+remind me every month on the 5th to pay the rent | ask | |
+remind me every 3 months to change the filter | ask | |
+remind me every day at 9:00 until Friday to take the pills | ask | |
+remind me every day at 9:00 for a week to take the pills | ask | |
+remind me every 10 seconds to breathe | ask | |
+remind me every now and then to smile | ask | |
+remind me to call every customer tomorrow at 10:00 | | 2026-12-31 10:00 | call every customer
+remind me at 16:00 to read the daily report | | 2026-12-30 16:00 | read the daily report
+remind me tomorrow at 10:00 to buy a weekly ticket | | 2026-12-31 10:00 | buy a weekly ticket

@@ -31,11 +31,12 @@ You just write to it:
 | `Remember the lamp is on the top shelf` | keeps it in your own words, and offers an undo. `Հիշիր` and `Запомни` work too |
 | `Where is the lamp?` | answers with what is in memory, and shows it below the answer |
 | `Remind me tomorrow at 9 to call mom` | sets it right away, says when it comes, and offers an undo. If the time is missing or could mean two things, it asks |
+| `Remind me every weekday at 8:15 to pack lunch` | the same, again and again. Also `every 2 hours`, `every monday and friday`, `every month on the 5th` or `every 14 march` |
 | `Did you remind me?` | tells you what came and what is still to come, from the reminders themselves |
 | something it isn't sure about | gets a question like `Should I save that?`. Answer yes or no |
 | `What can you do?` | needs a model for meanings too. `/help` always works. The list is made from the tools that are there |
 | `How is the server doing?` | needs a [model for meanings](local-model.md). `/status` always works |
-| `/find lamp`, `/forget 12`, `/pin TEXT`, `/reminders` | without the model |
+| `/find lamp`, `/forget 12`, `/pin TEXT`, `/reminders`, `/cancel 7` | without the model |
 | `/new` | forgets the conversation, but not what is in memory |
 
 Tell the model who it is, and set your time zone, in `~/.config/fewparts.env`:
@@ -86,7 +87,9 @@ Good to know:
 
 - If the program is off for more than 24 hours, Telegram drops what you sent before that.
 - Messages are handled one by one. What you send while the model works waits for the answer.
-- Reminders come once. There is no "every day" yet. Times are read by code, in English, Armenian and Russian.
+- Times are read by code, in English, Armenian and Russian. A reminder that repeats has no end: cancel it when you've had enough.
+- If the program was off for days, a reminder that repeats comes once, late, and then goes on as usual.
+- If Telegram refuses a reminder, it stays set and is tried again, at most every 10 minutes.
 - Only text is read. Photos, voice messages and edits get a reply that says so.
 - The token got out? Get a new one from @BotFather, then repeat step 2.
 
@@ -102,6 +105,6 @@ Good to know:
 1. receives messages, and lets through only yours,
 2. keeps one `*core.Agent` and calls its `Reply` with the text, the time and a key that stays the same when a message is delivered again,
 3. sends the reply, and tells the messenger that the message is done only after that, if it allows it,
-4. gives a function that sends a text to `tools.Deliver`, if you want reminders there.
+4. gives `remind.Worker` a function that sends a text and returns an error if it did not arrive, if you want reminders there.
 
 Then start it in `main.go`, next to the Telegram bot. No other messenger was built or tested yet.

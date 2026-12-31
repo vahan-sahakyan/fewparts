@@ -22,6 +22,8 @@ import (
 
 	"github.com/vahan-sahakyan/fewparts/core"
 	"github.com/vahan-sahakyan/fewparts/core/coretest"
+	"github.com/vahan-sahakyan/fewparts/remind"
+	"github.com/vahan-sahakyan/fewparts/remind/remindtest"
 	"github.com/vahan-sahakyan/fewparts/sqlite"
 	"github.com/vahan-sahakyan/fewparts/tools"
 )
@@ -405,8 +407,8 @@ func TestNothingLostNothingTwice(t *testing.T) {
 // A reminder counts as delivered only if Telegram took it, and the bot must not say anything else.
 func TestReminderRefused(t *testing.T) {
 	f := newFake(t)
-	m := &coretest.FakeMemory{}
-	m.Save(t.Context(), core.Item{Kind: tools.Reminder, Text: "water the fern", At: time.Now().Add(-time.Second)})
+	s := &remindtest.FakeStore{}
+	s.AddReminder(t.Context(), remind.Reminder{Text: "water the fern", At: time.Now().Add(-time.Second)})
 	blocked := func(yes bool) {
 		f.setTrouble(func(w http.ResponseWriter, method string) (bool, bool) {
 			if yes && method == "sendMessage" {
@@ -418,26 +420,24 @@ func TestReminderRefused(t *testing.T) {
 		})
 	}
 	bot := Bot{Client: f.client(), Owner: owner, Agent: &core.Agent{}}
-	run := func(d time.Duration) {
-		ctx, cancel := context.WithTimeout(t.Context(), d)
+	run := func() remind.Reminder {
+		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 		defer cancel()
-		tools.Deliver(ctx, m, 5*time.Millisecond, bot.Say)
+		remind.NewWorker(s, remind.NewTimer(), bot.Say).Run(ctx)
+		all, _ := s.Reminders(t.Context())
+		return all[0]
 	}
 	blocked(true)
-	run(100 * time.Millisecond)
-	if set, _ := m.List(t.Context(), tools.Reminder); len(set) != 1 {
-		t.Fatalf("while Telegram refuses, %v is set", set)
-	}
-	if got, _ := m.List(t.Context(), tools.Reminded); len(got) != 0 {
-		t.Fatalf("nobody got it, and the trace says %v", got)
+	if r := run(); r.At.IsZero() || !r.Last.IsZero() {
+		t.Fatalf("while Telegram refuses, it is %+v", r)
 	}
 	blocked(false)
-	run(100 * time.Millisecond)
+	r := run()
 	if got := f.replies(); len(got) != 1 || got[0] != "Reminder: water the fern" {
 		t.Errorf("then it came as %q", got)
 	}
-	if got, _ := m.List(t.Context(), tools.Reminded); len(got) != 1 {
-		t.Errorf("the trace is %v", got)
+	if !r.At.IsZero() || r.Last.IsZero() {
+		t.Errorf("afterwards it is %+v", r)
 	}
 }
 

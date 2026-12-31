@@ -34,7 +34,7 @@ func TestBotNeedsOwner(t *testing.T) {
 	t.Setenv("TELEGRAM_TOKEN", "12345:abc")
 	for _, owner := range []string{"", "0", "-5", "me"} {
 		t.Setenv("TELEGRAM_OWNER", owner)
-		if _, err := startBot(t.Context(), &core.Agent{}); err == nil {
+		if _, err := startBot(t.Context(), &core.Agent{}, nil); err == nil {
 			t.Errorf("owner %q: the bot started", owner)
 		}
 	}

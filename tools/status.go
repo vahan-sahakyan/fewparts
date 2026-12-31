@@ -5,20 +5,23 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/vahan-sahakyan/fewparts/core"
 )
 
-// Status looks at the Linux machine that this runs on. It only reads, and it runs two fixed commands.
+// Status looks at the Linux machine that this runs on. It only reads, and it runs two fixed commands,
+// and then the checks that say something with their silence, one line for each.
 // The person gets the numbers as they are, because a small model would change some.
 type Status struct {
-	Root    string                                                                 // where /proc and /sys are. Empty, except in tests
-	Command func(ctx context.Context, name string, args ...string) (string, error) // nil, except in tests
+	Checks  []Check
+	Root    string  // where /proc and /sys are. Empty, except in tests
+	Command Command // nil, except in tests
 }
 
 func (Status) About() core.About {
@@ -49,6 +52,7 @@ func (s Status) Run(ctx context.Context, _ core.Call) (core.Outcome, error) {
 	add(s.memory())
 	add(s.disk(ctx))
 	add(s.failed(ctx))
+	lines = append(lines, s.checks(ctx)...)
 	if err := ctx.Err(); err != nil {
 		return core.Outcome{}, err
 	}
@@ -56,6 +60,19 @@ func (s Status) Run(ctx context.Context, _ core.Call) (core.Outcome, error) {
 		return core.Outcome{Text: "I can't see how this machine is doing. I only know my way around on Linux.", Final: true}, nil
 	}
 	return core.Outcome{Text: strings.Join(lines, "\n"), Final: true}, nil
+}
+
+// checks runs them side by side, because some take a second or two.
+func (s Status) checks(ctx context.Context) []string {
+	lines := make([]string, len(s.Checks))
+	var wait sync.WaitGroup
+	for i, c := range s.Checks {
+		if c.None != "" {
+			wait.Go(func() { lines[i] = c.brief(ctx) })
+		}
+	}
+	wait.Wait()
+	return slices.DeleteFunc(lines, func(line string) bool { return line == "" })
 }
 
 var errNothing = errors.New("nothing to read")
@@ -159,8 +176,5 @@ func (s Status) command(ctx context.Context, name string, args ...string) (strin
 	if s.Command != nil {
 		return s.Command(ctx, name, args...)
 	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, name, args...).Output()
-	return string(out), err
+	return command(ctx, name, args...)
 }

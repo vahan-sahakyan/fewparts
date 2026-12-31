@@ -250,6 +250,19 @@ func (a *Agent) command(ctx context.Context, in Input) (string, error) {
 // Choices is everything that a message can be for: the tools, and the list of them.
 func (a *Agent) Choices() []Tool { return append(slices.Clone(a.Tools), help{a}) }
 
+// Clash says whether two tools want the same command, or one wants a command of the harness.
+func (a *Agent) Clash() error {
+	taken := map[string]bool{"new": true, "yes": true, "start": true}
+	for _, tool := range a.Choices() {
+		name := tool.About().Name
+		if taken[name] {
+			return fmt.Errorf("there is a /%s already, so no other tool can have that name", name)
+		}
+		taken[name] = true
+	}
+	return nil
+}
+
 // help answers what the assistant can do. The list comes from the tools that are there, so it is always true.
 type help struct{ a *Agent }
 

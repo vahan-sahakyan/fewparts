@@ -40,3 +40,21 @@ func TestKnowsItsTools(t *testing.T) {
 		t.Error("asking about the tools has run one")
 	}
 }
+
+func TestClash(t *testing.T) {
+	named := func(names ...string) *Agent {
+		a := &Agent{}
+		for _, n := range names {
+			a.Tools = append(a.Tools, &tool{about: About{Name: n}})
+		}
+		return a
+	}
+	if err := named("lamp", "kettle").Clash(); err != nil {
+		t.Error(err)
+	}
+	for _, name := range []string{"lamp", "help", "new", "yes", "start"} {
+		if err := named("lamp", name).Clash(); err == nil || !strings.Contains(err.Error(), "/"+name) {
+			t.Errorf("a second /%s: got %v", name, err)
+		}
+	}
+}

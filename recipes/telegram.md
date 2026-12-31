@@ -35,7 +35,7 @@ You just write to it:
 | `Did you remind me?` | tells you what came and what is still to come, from the reminders themselves |
 | something it isn't sure about | gets a question like `Should I save that?`. Answer yes or no |
 | `What can you do?` | needs a model for meanings too. `/help` always works. The list is made from the tools that are there |
-| `How is the server doing?` | needs a [model for meanings](local-model.md). `/status` always works |
+| `How is the server doing?` | needs a [model for meanings](local-model.md). `/status` always works. For more, like waiting updates, [write a list of checks](checks.md) |
 | `/find lamp`, `/forget 12`, `/pin TEXT`, `/reminders`, `/cancel 7` | without the model |
 | `/new` | forgets the conversation, but not what is in memory |
 

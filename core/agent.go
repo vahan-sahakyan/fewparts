@@ -152,6 +152,7 @@ func (a *Agent) Reply(ctx context.Context, in Input) (string, error) {
 			return answer, err
 		}
 	}
+	a.talk = talk{} // in case the conversation is what the model choked on
 	return noAnswer, nil
 }
 

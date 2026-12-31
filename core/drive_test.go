@@ -330,3 +330,20 @@ func TestMore(t *testing.T) {
 		t.Errorf("got %q and %d of %d bytes in %d parts", got, len(read), all.Len(), part-1)
 	}
 }
+
+// A conversation that the server refuses, for example because it is too long, must not make the assistant silent for good.
+func TestDriveChokes(t *testing.T) {
+	a := &Agent{Memory: &coretest.FakeMemory{}, Drives: true, Model: coretest.FakeModel(func(p Prompt) (Message, error) {
+		if len(p.Messages) > 1 {
+			return Message{}, errors.New("too long")
+		}
+		return text("Hello."), nil
+	})}
+	for i, want := range []string{"Hello.", noAnswer, "Hello."} {
+		if got := say(t, a, "hi there"); got != want {
+			t.Errorf("message %d: got %q, want %q", i+1, got, want)
+		}
+	}
+}
+
+const noAnswer = "The model gave no answer. Try again in a minute."

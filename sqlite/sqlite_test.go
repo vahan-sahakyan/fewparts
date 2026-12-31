@@ -70,25 +70,22 @@ func TestThereAndBack(t *testing.T) {
 	if id, err := db.AddReminder(t.Context(), remind.Reminder{Text: "stretch", At: at, Repeat: "0 9 * * *"}); err != nil || id <= 3 {
 		t.Errorf("the next number: %d, %v", id, err)
 	}
-	r := got[0]
-	r.Last = at // one that came and is set again
-	db.ChangeReminder(t.Context(), r)
 	db.Close()
 
 	if err := Back(t.Context(), path); err != nil {
 		t.Fatal(err)
 	}
-	migrations = all[:4]
+	migrations = all[:5]
 	old = openTest(t, path)
-	set, _ := old.List(t.Context(), "reminder")
-	came, _ := old.List(t.Context(), "reminded")
-	notes, _ := old.List(t.Context(), core.Note)
-	if len(set) != 2 || len(came) != 2 || len(notes) != 1 {
-		t.Errorf("back: set %v, came %v, notes %v", set, came, notes)
+	if back, err := old.Reminders(t.Context()); err != nil || len(back) != 3 {
+		t.Errorf("back: %v, %v", back, err)
+	}
+	if notes, err := old.List(t.Context(), core.Note); err != nil || len(notes) != 1 {
+		t.Errorf("back: %v, %v", notes, err)
 	}
 	old.Close()
 	migrations = all
-	if again, err := openTest(t, path).Reminders(t.Context()); err != nil || len(again) != 4 {
+	if again, err := openTest(t, path).Reminders(t.Context()); err != nil || len(again) != 3 {
 		t.Errorf("there again: %v, %v", again, err)
 	}
 }
@@ -276,7 +273,7 @@ func BenchmarkMeaning(b *testing.B) {
 // wide makes vectors as long as those of a real model.
 type wide struct{}
 
-func (wide) ID() string { return "wide" }
+func (wide) ID(core.TextKind) string { return "wide" }
 func (wide) Vectors(_ context.Context, _ core.TextKind, texts ...string) (all [][]float32, _ error) {
 	for i := range texts {
 		v := make([]float32, 768)
@@ -284,4 +281,40 @@ func (wide) Vectors(_ context.Context, _ core.TextKind, texts ...string) (all []
 		all = append(all, v)
 	}
 	return all, nil
+}
+
+// The examples of the tools are made once, and not again after a restart.
+func TestKeeping(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "notes.db")
+	db := openTest(t, path)
+	coretest.Meaning(t, db.Keeping(&coretest.FakeMeaning{}))
+	first, again := &counts{}, &counts{}
+	pick := &core.ByMeaning{Meaning: first, Examples: db.Keeping(first)}
+	if err := pick.Warm(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	db = openTest(t, path)
+	pick = &core.ByMeaning{Meaning: again, Examples: db.Keeping(again)}
+	if err := pick.Warm(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if first.texts < 20 || again.texts > 2 {
+		t.Errorf("%d texts for the first start, and %d for the second", first.texts, again.texts)
+	}
+	other := &counts{FakeMeaning: coretest.FakeMeaning{Name: "another"}}
+	v, err := db.Keeping(other).Vectors(t.Context(), core.Question, "thank you very much", "new", "thank you very much")
+	if err != nil || other.texts != 3 || core.Near(v[0], v[2]) < 0.99 || core.Near(v[0], v[1]) > 0.5 {
+		t.Errorf("another model made %d of 3, %v", other.texts, err)
+	}
+}
+
+type counts struct {
+	coretest.FakeMeaning
+	texts int
+}
+
+func (c *counts) Vectors(ctx context.Context, kind core.TextKind, texts ...string) ([][]float32, error) {
+	c.texts += len(texts)
+	return c.FakeMeaning.Vectors(ctx, kind, texts...)
 }

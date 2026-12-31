@@ -21,8 +21,12 @@ type Embedder struct {
 	last map[string][]float32 // of the last question, because one message is looked up more than once
 }
 
-// ID changes with everything that changes the vectors.
-func (e *Embedder) ID() string { return e.Name + "|" + e.Text }
+func (e *Embedder) ID(kind core.TextKind) string {
+	if kind == core.Question {
+		return e.Name + "|" + e.Question
+	}
+	return e.Name + "|" + e.Text
+}
 
 func (e *Embedder) Vectors(ctx context.Context, kind core.TextKind, texts ...string) ([][]float32, error) {
 	prefix := e.Text

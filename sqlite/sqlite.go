@@ -64,16 +64,15 @@ var migrations = []string{
 	INSERT INTO reminders (id, text, at, key) SELECT id, text, at, key FROM items WHERE kind = 'reminder';
 	INSERT INTO reminders (id, text, last, key) SELECT id, text, at, key FROM items WHERE kind = 'reminded';
 	DELETE FROM items WHERE kind IN ('reminder', 'reminded');`,
+	"CREATE TABLE examples (kind INTEGER NOT NULL, text TEXT NOT NULL, made_by TEXT NOT NULL, vector BLOB NOT NULL, PRIMARY KEY (kind, text));",
 }
 
-// back undoes the newest migration, for an older program. That one can't repeat, so a repeating reminder
-// comes once more. An older program refuses a file that is newer than itself.
+// back undoes what came after schema version 5, for an older program, because that one refuses a file that is
+// newer than itself.
 const (
-	backFrom = 5
-	back     = `INSERT OR IGNORE INTO items (kind, text, at, key) SELECT 'reminder', text, at, key FROM reminders WHERE at IS NOT NULL;
-	INSERT OR IGNORE INTO items (kind, text, at, key) SELECT 'reminded', text, last, 'reminded:' || id FROM reminders WHERE last IS NOT NULL;
-	DROP TABLE reminders;
-	PRAGMA user_version = 4;`
+	backFrom = 6
+	back     = `DROP TABLE examples;
+	PRAGMA user_version = 5;`
 )
 
 // Back makes the file fit the program from before. No other program may have it open.

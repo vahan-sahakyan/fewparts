@@ -104,7 +104,7 @@ type FakeMeaning struct {
 
 var same = [][]string{{"key", "locked", "door"}, {"cat", "vet", "sick"}, {"server", "machine", "disk"}, {"remind", "alarm", "tomorrow"}, {"hi", "thanks", "joke"}}
 
-func (f *FakeMeaning) ID() string { return "fake" + f.Name }
+func (f *FakeMeaning) ID(core.TextKind) string { return "fake" + f.Name }
 
 func (f *FakeMeaning) Vectors(ctx context.Context, _ core.TextKind, texts ...string) ([][]float32, error) {
 	f.Calls++

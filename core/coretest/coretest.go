@@ -205,10 +205,10 @@ func Model(t *testing.T, m core.Model) {
 // Meaning checks a core.Meaning that is reachable and working.
 func Meaning(t *testing.T, m core.Meaning) {
 	t.Helper()
-	if m.ID() == "" {
-		t.Error("the ID is empty")
-	}
 	for _, kind := range []core.TextKind{core.Text, core.Question} {
+		if m.ID(kind) == "" {
+			t.Error("the ID is empty")
+		}
 		texts := []string{"The key to the door", "I am locked out", "A recipe for soup", "The key to the door"}
 		v, err := m.Vectors(t.Context(), kind, texts...)
 		if err != nil || len(v) != len(texts) {

@@ -11,7 +11,7 @@ import (
 // are near each other, also when they share no word. Every implementation must pass coretest.Meaning.
 type Meaning interface {
 	Vectors(ctx context.Context, kind TextKind, texts ...string) ([][]float32, error)
-	ID() string // vectors with another ID can't be compared
+	ID(kind TextKind) string // changes with everything that changes the vectors of this kind
 }
 
 type TextKind int
@@ -54,6 +54,10 @@ type ByMeaning struct {
 	Least   float64 // how near an example has to be
 	Margin  float64 // and how much nearer than all that is for no tool, to be sure
 	Unsure  float64 // how much farther it may be and still be worth a question
+
+	// Examples makes the vectors of the examples, for example out of a file, so that a start is quick.
+	// No message goes there. If it is nil, Meaning makes them.
+	Examples Meaning
 
 	mu       sync.Mutex
 	examples map[string][]float32
@@ -180,8 +184,12 @@ func (b *ByMeaning) learn(ctx context.Context, texts []string) error {
 			missing = append(missing, t)
 		}
 	}
+	from := b.Examples
+	if from == nil {
+		from = b.Meaning
+	}
 	for some := range slices.Chunk(missing, 8) {
-		vectors, err := b.Meaning.Vectors(ctx, Question, some...)
+		vectors, err := from.Vectors(ctx, Question, some...)
 		if err != nil {
 			return err
 		}

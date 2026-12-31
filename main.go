@@ -149,7 +149,7 @@ func run(ctx context.Context, args []string) error {
 		if err != nil {
 			return fmt.Errorf("EMBED_UNSURE: %w", err)
 		}
-		pick = &core.ByMeaning{Meaning: db.Meaning, Least: leastTool, Margin: margin, Unsure: unsure}
+		pick = &core.ByMeaning{Meaning: db.Meaning, Examples: db.Keeping(db.Meaning), Least: leastTool, Margin: margin, Unsure: unsure}
 	}
 	conversations, err := keepConversations(filepath.Join(filepath.Dir(path), "conversations"))
 	if err != nil {

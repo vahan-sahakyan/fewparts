@@ -31,6 +31,9 @@ type Agent struct {
 	// Without it, the program picks the tool, and the model only talks. If Model is a Switch, that says it for each one.
 	Drives bool
 
+	Log     Log    // where whole conversations are kept, for the person. It may be nil
+	Version string // of the program, for the Log
+
 	Self string // what this program is and where it runs, for the person and the model
 
 	// Keep puts what the person tells into memory, so that a later conversation can find it. Then a model that
@@ -49,6 +52,7 @@ type Agent struct {
 	Busy func(ctx context.Context)
 
 	talk  talk
+	entry Entry // for the Log, about the message that is being answered
 	offer *offer
 	asked *asked
 
@@ -71,6 +75,7 @@ func (a *Agent) Told(text string) {
 	defer a.mu.Unlock()
 	a.told = append(a.told, text)
 	a.told = a.told[max(0, len(a.told)-20):] // nobody may write for months
+	a.write(Entry{At: time.Now(), Answer: text})
 }
 
 // listen puts what the person was told into the conversation, before their next message.
@@ -79,6 +84,7 @@ func (a *Agent) listen() {
 	defer a.mu.Unlock()
 	for _, text := range a.told {
 		a.ran(text)
+		a.step(Step{Told: text})
 		a.talk.meanwhile("", Outcome{Text: text})
 	}
 	a.told = nil
@@ -122,6 +128,24 @@ func (a *Agent) Reply(ctx context.Context, in Input) (string, error) {
 	if in.Text == "" {
 		return "I can only read plain text.", nil
 	}
+	began := time.Now()
+	if a.talk.name == "" {
+		a.talk.name = began.Format("20060102-150405.000000")
+	}
+	a.talk.count++
+	a.entry = Entry{At: in.At, Talk: a.talk.name, Number: a.talk.count, Said: in.Text}
+	answer, err := a.reply(ctx, in)
+	if err != nil {
+		return "", err // it comes again, and then it gets its entry
+	}
+	slices.Sort(a.entry.Items)
+	a.entry.Items = slices.Compact(a.entry.Items)
+	a.entry.Answer, a.entry.Seconds = answer, seconds(time.Since(began))
+	a.write(a.entry)
+	return answer, nil
+}
+
+func (a *Agent) reply(ctx context.Context, in Input) (string, error) {
 	a.listen()
 	if a.offer != nil && a.offer.last {
 		switch {
@@ -190,6 +214,9 @@ func (a *Agent) follow(ctx context.Context, in Input) (string, error) {
 		tool, sure, err := a.Pick.Pick(ctx, in.Text, a.Choices())
 		if err != nil {
 			log.Print("no tool picked: ", err)
+		}
+		if tool != nil {
+			a.step(Step{Picked: tool.About().Name, Sure: sure})
 		}
 		if tool != nil && sure {
 			return a.start(ctx, tool, in, ByProgram)
@@ -379,7 +406,7 @@ func (a *Agent) start(ctx context.Context, tool Tool, in Input, by By) (string, 
 
 // happened puts what came of a call into the conversation, or takes out what is gone from memory.
 func (a *Agent) happened(said string, o Outcome, by Tool) {
-	if o.Gone != 0 {
+	if o.Gone.ID != 0 {
 		a.talk.forget(o.Gone)
 		return
 	}
@@ -446,6 +473,7 @@ func (a *Agent) keep(ctx context.Context, in *Input) bool {
 			return false
 		}
 		in.kept = id
+		a.entry.Items = append(a.entry.Items, id)
 	}
 	a.talk.turns[len(a.talk.turns)-1].own = in.kept
 	return saved
@@ -482,11 +510,15 @@ func (a *Agent) use(ctx context.Context, tool Tool, call Call) (_ Outcome, wrong
 		var question Unclear
 		if errors.As(wrong, &question) {
 			a.asked = &asked{tool: tool, call: call, question: question}
+			a.called(call, "asked", wrong.Error())
+		} else {
+			a.called(call, "refused", wrong.Error())
 		}
 		return Outcome{}, wrong, nil
 	}
 	if a.mustAsk(tool.About(), call) {
 		a.offer = &offer{tool: tool, call: call, last: true}
+		a.called(call, "asked", would)
 		return Outcome{Text: would + ". Should I?" + yesOrNo, Final: true, Unclear: true}, nil, nil
 	}
 	outcome, err := a.run(ctx, tool, call)
@@ -507,6 +539,16 @@ func (a *Agent) mustAsk(about About, call Call) bool {
 
 func (a *Agent) run(ctx context.Context, tool Tool, call Call) (Outcome, error) {
 	outcome, err := tool.Run(ctx, call)
+	if err == nil {
+		how := "ran"
+		if outcome.Unclear {
+			how = "asked"
+		}
+		a.called(call, how, outcome.Text)
+		if outcome.Saved != 0 {
+			a.entry.Items = append(a.entry.Items, outcome.Saved)
+		}
+	}
 	if err == nil && outcome.Unclear {
 		a.asked = &asked{tool: tool, call: call, question: Unclear(outcome.Text)}
 	} else if err == nil && outcome.Final {
@@ -612,7 +654,11 @@ func (a *Agent) recall(ctx context.Context, in Input) ([]Item, error) {
 		return i.Kind == Said && i.Near <= in.like.General
 	})
 	pinned, err := a.Memory.List(ctx, Pinned)
-	if found, a.pinned = found[:min(len(found), maxRecall)], pinned; a.traits.Drives {
+	found = found[:min(len(found), maxRecall)]
+	for _, i := range append(found[:len(found):len(found)], pinned...) {
+		a.entry.Items = append(a.entry.Items, i.ID)
+	}
+	if a.pinned = pinned; a.traits.Drives {
 		return found, err // the pinned ones have a place of their own, see system
 	}
 	return append(found, pinned...), err
@@ -629,10 +675,15 @@ func (a *Agent) next(ctx context.Context, p Prompt) (Message, error) {
 			a.Busy(working)
 		}
 	}()
+	if len(a.talk.turns) > 0 {
+		a.entry.Sees = a.talk.turns[0].number
+	}
+	began := time.Now()
 	m, err := a.with.Next(ctx, p)
 	if err == nil && len(m.Calls) == 0 && strings.TrimSpace(m.Text) == "" {
 		err = ErrNoAnswer
 	}
+	a.wrote(m, err, time.Since(began))
 	stop()
 	<-quiet
 	return m, err

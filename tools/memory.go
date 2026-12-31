@@ -224,7 +224,10 @@ func (f Find) Run(ctx context.Context, c core.Call) (core.Outcome, error) {
 }
 
 // Forget deletes one item. The person has to name it by its number, or say yes.
-type Forget struct{ Memory core.Memory }
+type Forget struct {
+	Memory core.Memory
+	Log    core.Log // the conversations that are kept, which have to forget it too. It may be nil
+}
 
 func (Forget) About() core.About {
 	return core.About{Name: "forget", What: "Delete something from memory by its number, like /forget 12.",
@@ -240,18 +243,33 @@ func (f Forget) Check(ctx context.Context, c core.Call) (string, error) {
 	if c.By == core.ByName {
 		return fmt.Sprintf("Forget %d", id), nil
 	}
+	i, err := f.item(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	if i.ID == 0 {
+		return "", fmt.Errorf("there is no %d in memory. Look with find", id)
+	}
+	where := "from memory"
+	if f.Log != nil {
+		where += " and from the kept conversations"
+	}
+	return "This would be deleted " + where + ":\n" + i.String(), nil
+}
+
+func (f Forget) item(ctx context.Context, id int64) (core.Item, error) {
 	for _, kind := range kinds {
 		all, err := f.Memory.List(ctx, kind)
 		if err != nil {
-			return "", err
+			return core.Item{}, err
 		}
 		for _, i := range all {
 			if i.ID == id {
-				return "This would be deleted from memory:\n" + i.String(), nil
+				return i, nil
 			}
 		}
 	}
-	return "", fmt.Errorf("there is no %d in memory. Look with find", id)
+	return core.Item{}, nil
 }
 
 // number reads which entry is meant, from the model or from behind the slash.
@@ -266,11 +284,26 @@ func number(c core.Call) (int64, error) {
 
 func (f Forget) Run(ctx context.Context, c core.Call) (core.Outcome, error) {
 	id, _ := number(c)
-	err := f.Memory.Delete(ctx, id)
+	i, err := f.item(ctx, id)
+	if err != nil {
+		return core.Outcome{}, err
+	}
+	i.ID = id // also if it is of a kind that only another tool knows
+	gone := 0
+	if f.Log != nil { // first, because without the item nobody could try it again
+		if gone, err = f.Log.Forget(i); err != nil {
+			return core.Outcome{}, err
+		}
+	}
+	err = f.Memory.Delete(ctx, id)
 	if errors.Is(err, core.ErrNotFound) {
 		return core.Outcome{Text: fmt.Sprintf("There is no %d in memory.", id), Final: true}, nil
 	}
-	return core.Outcome{Text: fmt.Sprintf("Forgotten: %d.", id), Final: true, Gone: id}, err
+	text := fmt.Sprintf("Forgotten: %d.", id)
+	if gone > 0 {
+		text += fmt.Sprintf(" The kept conversations lost %d of their messages with it.", gone)
+	}
+	return core.Outcome{Text: text, Final: true, Gone: i}, err
 }
 
 func lines(items []core.Item, none string) string {

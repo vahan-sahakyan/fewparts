@@ -6,6 +6,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/vahan-sahakyan/fewparts/core"
@@ -60,6 +61,33 @@ func (f *FakeMemory) Delete(_ context.Context, id int64) error {
 		return core.ErrNotFound
 	}
 	return nil
+}
+
+// FakeLog keeps entries in a slice. It is for tests, and it passes Log too.
+type FakeLog struct {
+	mu      sync.Mutex
+	entries []core.Entry
+}
+
+func (f *FakeLog) Write(e core.Entry) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.entries = append(f.entries, e)
+	return nil
+}
+
+func (f *FakeLog) Forget(i core.Item) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	before := len(f.entries)
+	f.entries = slices.DeleteFunc(f.entries, core.Erasing(i))
+	return before - len(f.entries), nil
+}
+
+func (f *FakeLog) Entries() []core.Entry {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.entries)
 }
 
 // FakeModel answers with a function.

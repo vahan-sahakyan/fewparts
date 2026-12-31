@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/vahan-sahakyan/fewparts/core"
+	"github.com/vahan-sahakyan/fewparts/jsonl"
 	"github.com/vahan-sahakyan/fewparts/llm"
 	"github.com/vahan-sahakyan/fewparts/remind"
 	"github.com/vahan-sahakyan/fewparts/sqlite"
@@ -55,6 +56,7 @@ settings, from the environment:
   EMBED_UNSURE    how much farther it may be and still get a question like "Should I save that?" (0)
   TOOL_CALLS      on: the model at MODEL_URL calls the tools itself, too. off, the default: the program picks them
   KEEP_SAID       off: keep only what you save, and say so. Otherwise what you tell the bot is kept, and a later conversation can find it
+  LOG_DAYS        keep whole conversations for so many days, to look up why an answer was bad, see recipes/conversations.md. Empty: keep none
   REMIND_ALARM    systemd: the system wakes the program for the next reminder. Empty: the program does it itself
   FEWPARTS_CHECKS the looks at this machine that it may take, see recipes/checks.md (~/.config/fewparts-checks.json, if there is one)
   TZ              your time zone, for example Europe/Paris, if the server runs on another
@@ -140,18 +142,24 @@ func run(ctx context.Context, args []string) error {
 		}
 		pick = &core.ByMeaning{Meaning: db.Meaning, Least: leastTool, Margin: margin, Unsure: unsure}
 	}
+	conversations, err := keepConversations(filepath.Join(filepath.Dir(path), "conversations"))
+	if err != nil {
+		return err
+	}
 	worker := remind.NewWorker(db, remind.NewTimer(), nil) // the bot gives it a voice
 	// Every way in gets an agent of its own, which is a conversation of its own.
 	newAgent := func() *core.Agent {
 		a := &core.Agent{
-			Memory: db,
-			Self:   self(),
-			About:  os.Getenv("MODEL_ABOUT"),
-			Keep:   os.Getenv("KEEP_SAID") != "off",
-			Tools:  allTools(db, checks, nil),
+			Memory:  db,
+			Log:     conversations,
+			Version: version(),
+			Self:    self(),
+			About:   os.Getenv("MODEL_ABOUT"),
+			Keep:    os.Getenv("KEEP_SAID") != "off",
+			Tools:   allTools(db, conversations, checks, nil),
 		}
 		if len(models.Servers) > 0 {
-			a.Model, a.Tools = models, allTools(db, checks, models.Lines)
+			a.Model, a.Tools = models, allTools(db, conversations, checks, models.Lines)
 		}
 		if pick != nil { // a nil pointer in an interface is not nil
 			a.Pick = pick
@@ -212,12 +220,12 @@ func run(ctx context.Context, args []string) error {
 	return nil
 }
 
-func allTools(db *sqlite.DB, checks []tools.Check, models func(context.Context) []string) []core.Tool {
+func allTools(db *sqlite.DB, conversations core.Log, checks []tools.Check, models func(context.Context) []string) []core.Tool {
 	all := []core.Tool{
 		tools.Remember{Memory: db},
 		tools.Pin{Memory: db},
 		tools.Find{Memory: db, Kinds: []string{core.Note, core.Pinned, core.Said}},
-		tools.Forget{Memory: db},
+		tools.Forget{Memory: db, Log: conversations},
 		tools.Status{Checks: checks, Models: models},
 	}
 	for _, c := range checks {
@@ -228,6 +236,22 @@ func allTools(db *sqlite.DB, checks []tools.Check, models func(context.Context) 
 
 func reminders(db *sqlite.DB, changed func()) []core.Tool {
 	return []core.Tool{remind.Remind{Store: db, Changed: changed}, remind.List{Store: db}, remind.Cancel{Store: db}}
+}
+
+// keepConversations returns nil if there is nothing to keep. If there are some from before, they still have to
+// forget what the person forgets.
+func keepConversations(dir string) (core.Log, error) {
+	days := 0
+	if text := os.Getenv("LOG_DAYS"); text != "" {
+		var err error
+		if days, err = strconv.Atoi(text); err != nil || days < 0 {
+			return nil, errors.New("LOG_DAYS must be a number of days")
+		}
+	}
+	if _, err := os.Stat(dir); days == 0 && errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	return &jsonl.Files{Dir: dir, Days: days}, nil
 }
 
 // loadChecks reads the list for this machine. Without a setting, there may be none.
@@ -244,7 +268,7 @@ func loadChecks(usual string) ([]tools.Check, error) {
 
 // clash looks at all tools that there can be, also if the reminders are off.
 func clash(checks []tools.Check) error {
-	return (&core.Agent{Tools: append(allTools(nil, checks, nil), reminders(nil, nil)...)}).Clash()
+	return (&core.Agent{Tools: append(allTools(nil, nil, checks, nil), reminders(nil, nil)...)}).Clash()
 }
 
 // tryChecks runs each check once, for the person who wrote the list.
@@ -297,18 +321,22 @@ func pickModels() (line *llm.Line, slowest time.Duration, err error) {
 	return line, slowest, nil
 }
 
-// self says what runs here, from what the program finds out about itself.
-func self() string {
-	version := "of an unknown version"
+// version is the first part of the commit that this program was built from.
+func version() string {
 	if info, ok := debug.ReadBuildInfo(); ok {
 		for _, s := range info.Settings {
 			if s.Key == "vcs.revision" {
-				version = "version " + s.Value[:min(7, len(s.Value))]
+				return s.Value[:min(7, len(s.Value))]
 			}
 		}
 	}
+	return "unknown"
+}
+
+// self says what runs here, from what the program finds out about itself.
+func self() string {
 	host, _ := os.Hostname()
-	return fmt.Sprintf("fewparts, a harness for language models, %s, on the computer %s (%s)", version, cmp.Or(host, "without a name"), runtime.GOOS)
+	return fmt.Sprintf("fewparts, a harness for language models, version %s, on the computer %s (%s)", version(), cmp.Or(host, "without a name"), runtime.GOOS)
 }
 
 // chat is the shortest way in: one line is one message.

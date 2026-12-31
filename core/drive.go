@@ -98,6 +98,7 @@ func (a *Agent) drive(ctx context.Context, in Input) (_ string, gone bool, err e
 				a.talk.add(Message{Role: FromModel, Text: "(No answer.)"})
 				a.talk.add(Message{Role: FromPerson, Text: remark})
 				news = true
+				a.step(Step{Remark: remark})
 				continue
 			}
 			if len(ran) == 0 && !marked {
@@ -126,6 +127,7 @@ func (a *Agent) drive(ctx context.Context, in Input) (_ string, gone bool, err e
 					first, at = m.Text, len(a.talk.turns[len(a.talk.turns)-1].messages)
 					a.talk.add(Message{Role: FromPerson, Text: remark})
 					news = true
+					a.step(Step{Remark: remark})
 					continue
 				}
 			}
@@ -159,6 +161,7 @@ func (a *Agent) drive(ctx context.Context, in Input) (_ string, gone bool, err e
 				call.Key += ":" + same // so that two calls are two things, also if the message comes again
 			}
 			if text, ok := done[same]; ok { // here again, because a small model doesn't look for it further up
+				a.called(call, "skipped", "It is the same call again.")
 				a.result(call, text)
 				continue
 			}
@@ -171,6 +174,7 @@ func (a *Agent) drive(ctx context.Context, in Input) (_ string, gone bool, err e
 			if tool := a.named(call.Tool); tool != nil && tool.About().Keeps {
 				var instead string
 				if call, instead = a.toKeep(ctx, tool, call, &in, hint, &marked); instead != "" {
+					a.called(call, "skipped", instead)
 					tell(instead)
 					continue
 				}
@@ -315,6 +319,11 @@ func (l leftOpen) Error() string {
 	return "Nothing was done, because this is open: \"" + string(l) + "\" If the person wants this, ask them in your answer. If they don't, just answer them."
 }
 
+// skip takes back a question that the person doesn't get.
+func (a *Agent) skip() {
+	a.asked, a.entry.Steps[len(a.entry.Steps)-1].How = nil, "skipped"
+}
+
 // try makes a call. If something is open, it can be because of what the model wrote, so the person's own words
 // get a try. The program asks the person only if they have called the tool by its name.
 func (a *Agent) try(ctx context.Context, call Call, in Input) (outcome Outcome, bad, err error) {
@@ -324,7 +333,7 @@ func (a *Agent) try(ctx context.Context, call Call, in Input) (outcome Outcome, 
 	}
 	tool := a.named(call.Tool)
 	if f, ok := tool.(Fitter); ok && f.Fits(in.Text) && argument(call.Args, "text") != "" {
-		a.asked = nil
+		a.skip()
 		call.Args = json.RawMessage("{}")
 		if outcome, bad, err = a.find(ctx, call); err != nil || a.asked == nil {
 			return outcome, bad, err
@@ -332,7 +341,7 @@ func (a *Agent) try(ctx context.Context, call Call, in Input) (outcome Outcome, 
 	}
 	if s := Started(in.Text, a.Tools); s == nil || s.About().Name != call.Tool {
 		open := leftOpen(a.asked.question)
-		a.asked = nil
+		a.skip()
 		return Outcome{}, open, nil
 	}
 	var question Unclear
@@ -346,9 +355,11 @@ func (a *Agent) try(ctx context.Context, call Call, in Input) (outcome Outcome, 
 func (a *Agent) find(ctx context.Context, call Call) (Outcome, error, error) {
 	tool := a.named(call.Tool)
 	if tool == nil {
+		a.called(call, "refused", "there is no such tool")
 		return Outcome{}, fmt.Errorf("there is no tool %q", call.Tool), nil
 	}
 	if err := fits(tool.About().Args, call.Args); err != nil {
+		a.called(call, "refused", err.Error())
 		return Outcome{}, err, nil
 	}
 	if text := argument(call.Args, "text"); text != "" {
@@ -363,6 +374,9 @@ func (a *Agent) look(ctx context.Context, in *Input) Tool {
 		return nil
 	}
 	tool, sure, err := a.Pick.Pick(ctx, in.Text, a.Choices())
+	if tool != nil {
+		a.step(Step{Picked: tool.About().Name, Sure: sure})
+	}
 	if err == nil {
 		in.like, err = a.Pick.Weigh(ctx, in.Text, a.Choices())
 	}

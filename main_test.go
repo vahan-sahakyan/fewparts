@@ -48,7 +48,7 @@ func TestChecksFile(t *testing.T) {
 // The whole program, with two model servers: a strong one that comes and goes, and a small one.
 func TestTwoModels(t *testing.T) {
 	home := t.TempDir()
-	for _, name := range []string{"FEWPARTS_DB", "FEWPARTS_CHECKS", "EMBED_URL", "TELEGRAM_TOKEN", "TOOL_CALLS", "KEEP_SAID"} {
+	for _, name := range []string{"FEWPARTS_DB", "FEWPARTS_CHECKS", "EMBED_URL", "TELEGRAM_TOKEN", "TOOL_CALLS", "KEEP_SAID", "LOG_DAYS"} {
 		t.Setenv(name, "")
 	}
 	t.Setenv("HOME", home)
@@ -86,23 +86,7 @@ func TestTwoModels(t *testing.T) {
 	t.Setenv("DRIVER_URL", strong.URL+"/v1")
 	t.Setenv("MODEL_URL", small.URL+"/v1")
 
-	say := func(text string) string {
-		t.Helper()
-		out, in, err := os.Pipe()
-		if err != nil {
-			t.Fatal(err)
-		}
-		was := os.Stdout
-		os.Stdout = in
-		err = run(t.Context(), []string{"say", text})
-		os.Stdout = was
-		in.Close()
-		got, _ := io.ReadAll(out)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return strings.TrimSpace(string(got))
-	}
+	say := func(text string) string { t.Helper(); return say(t, text) }
 	say("/remember the lamp is blue")
 	if got := say("what do you have memorized?"); !strings.HasPrefix(got, "That is all.\n\nFrom /find:\nIn memory: 1 saved, 0 pinned, and 0 that you just told me.\n[1] ") || !strings.HasSuffix(got, "the lamp is blue") {
 		t.Errorf("got %q", got)
@@ -116,5 +100,74 @@ func TestTwoModels(t *testing.T) {
 	}
 	if got := say("/help"); !strings.Contains(got, "I run in fewparts, a harness for language models, ") || !strings.Contains(got, "out of reach.\nModel small: answers now") {
 		t.Errorf("got %q", got)
+	}
+}
+
+// say runs the whole program for one message.
+func say(t *testing.T, text string) string {
+	t.Helper()
+	out, in, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	was := os.Stdout
+	os.Stdout = in
+	err = run(t.Context(), []string{"say", text})
+	os.Stdout = was
+	in.Close()
+	got, _ := io.ReadAll(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(got))
+}
+
+// What the person forgets is in no file any more. Only the backups keep it, until they are too old.
+func TestConversations(t *testing.T) {
+	for _, name := range []string{"FEWPARTS_CHECKS", "EMBED_URL", "TELEGRAM_TOKEN", "KEEP_SAID", "DRIVER_URL", "MODEL_URL", "LOG_DAYS"} {
+		t.Setenv(name, "")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("FEWPARTS_DB", filepath.Join(home, "data", "memory.db"))
+	dir := filepath.Join(home, "data", "conversations")
+	logged := func() string {
+		t.Helper()
+		var all string
+		files, _ := filepath.Glob(filepath.Join(dir, "*"))
+		for _, f := range files {
+			text, err := os.ReadFile(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			all += string(text)
+		}
+		return all
+	}
+
+	say(t, "/remember the lamp is in the attic")
+	if _, err := os.Stat(dir); err == nil {
+		t.Error("it keeps conversations, and nobody asked for that")
+	}
+	t.Setenv("LOG_DAYS", "7")
+	say(t, "/remember the fern is in the kitchen")
+	say(t, "where is the lamp?")
+	say(t, "/find attic")
+	if got := logged(); strings.Count(got, "attic") < 2 || strings.Count(got, "\n") != 3 {
+		t.Errorf("got %s", got)
+	}
+	t.Setenv("LOG_DAYS", "") // switched off, but it still forgets
+	if got := say(t, "/forget_1"); got != "Forgotten: 1. The kept conversations lost 2 of their messages with it." {
+		t.Errorf("got %q", got)
+	}
+	if got := logged(); strings.Contains(got, "attic") || !strings.Contains(got, "kitchen") {
+		t.Errorf("got %s", got)
+	}
+	if got := say(t, "/forget_1"); got != "There is no 1 in memory." {
+		t.Errorf("got %q", got)
+	}
+	t.Setenv("LOG_DAYS", "a week")
+	if err := run(t.Context(), []string{"say", "hi"}); err == nil || !strings.Contains(err.Error(), "LOG_DAYS") {
+		t.Errorf("got %v", err)
 	}
 }

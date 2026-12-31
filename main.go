@@ -158,7 +158,7 @@ func run(ctx context.Context, args []string) error {
 		return err
 	}
 	worker := remind.NewWorker(db, remind.NewTimer(), nil) // the bot gives it a voice
-	// Every way in gets an agent of its own, which is a conversation of its own.
+	// Every way in gets an agent of its own. Those that serve keep their conversations over a restart.
 	newAgent := func() *core.Agent {
 		a := &core.Agent{
 			Memory:  db,
@@ -223,12 +223,14 @@ func run(ctx context.Context, args []string) error {
 				worker.Alarm = alarm
 			}
 		}
-		stopBot, err := startBot(ctx, newAgent(), worker)
+		bot, api := newAgent(), newAgent()
+		bot.Talks, api.Talks = db, db
+		stopBot, err := startBot(ctx, bot, worker)
 		if err != nil {
 			return err
 		}
 		defer stopBot()
-		return serve(ctx, env("FEWPARTS_ADDR", "127.0.0.1:8080"), handler(newAgent(), token, db.Ping), timeout)
+		return serve(ctx, env("FEWPARTS_ADDR", "127.0.0.1:8080"), handler(api, token, db.Ping), timeout)
 	default:
 		return errUsage
 	}
@@ -240,7 +242,7 @@ func allTools(db *sqlite.DB, conversations core.Log, checks []tools.Check, model
 		tools.Remember{Memory: db},
 		tools.Pin{Memory: db},
 		tools.Find{Memory: db, Kinds: []string{core.Note, core.Pinned, core.Said}},
-		tools.Forget{Memory: db, Log: conversations},
+		tools.Forget{Memory: db, Log: conversations, Talks: db},
 		tools.Status{Checks: checks, Models: models},
 	}
 	for _, c := range checks {

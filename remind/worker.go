@@ -26,21 +26,27 @@ type Alarm interface {
 type Worker struct {
 	Store Store
 	Alarm Alarm
-	Look  time.Duration                                // the safety net: how long to trust the alarm. 0 means a minute
-	Say   func(ctx context.Context, text string) error // no error means that the person got it
+	Look  time.Duration // the safety net: how long to trust the alarm. 0 means a minute
+
+	// Say brings a text to a conversation, and returns the one where it really went, because the first can be gone.
+	// No error means that the person got it.
+	Say Say
 
 	changed chan struct{}
 	tries   map[int64]try
 }
 
+type Say func(ctx context.Context, talk, text string) (went string, err error)
+
 // try is what the worker knows about a reminder that is due and still there.
 type try struct {
 	got  time.Time // the person has it, and only the store doesn't know yet
+	talk string    // and that is where
 	wait time.Duration
 	next time.Time
 }
 
-func NewWorker(s Store, a Alarm, say func(context.Context, string) error) *Worker {
+func NewWorker(s Store, a Alarm, say Say) *Worker {
 	return &Worker{Store: s, Alarm: a, Say: say, changed: make(chan struct{}, 1), tries: map[int64]try{}}
 }
 
@@ -125,13 +131,13 @@ func (w *Worker) deliver(ctx context.Context) (next time.Time) {
 			if now.Sub(r.At) > 5*time.Minute {
 				text += "\n(This was due " + day(r.At, now) + ".)"
 			}
-			if err = w.Say(ctx, text); err == nil {
+			if last.talk, err = w.Say(ctx, r.Talk, text); err == nil {
 				last.got = time.Now()
 			}
 		}
 		if !last.got.IsZero() {
 			done := r
-			done.Last, done.At = last.got, r.Repeat.Next(r.At, last.got)
+			done.Last, done.At, done.Talk = last.got, r.Repeat.Next(r.At, last.got), last.talk
 			if err = w.Store.ChangeReminder(ctx, done); err == nil && !done.At.IsZero() {
 				sooner(done.At)
 			}

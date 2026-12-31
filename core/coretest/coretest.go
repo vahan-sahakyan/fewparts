@@ -162,6 +162,58 @@ func Log(t *testing.T, l core.Log, read func() []core.Entry) {
 	forget(long, 1, "one", "three", "five", "six", "eight", "nine", "twelve")
 }
 
+// Talks checks an empty core.Talks.
+func Talks(t *testing.T, s core.Talks) {
+	t.Helper()
+	ctx := t.Context()
+	is := func(id, want string) {
+		t.Helper()
+		if got, err := s.Talk(ctx, id); err != nil || string(got) != want || want == "" && got != nil {
+			t.Errorf("%q: got %q, %v, want %q", id, got, err, want)
+		}
+	}
+	save := func(id, was, state string, want error) {
+		t.Helper()
+		bytes := func(text string) []byte {
+			if text == "" {
+				return nil
+			}
+			return []byte(text)
+		}
+		if err := s.SaveTalk(ctx, id, bytes(was), bytes(state)); !errors.Is(err, want) {
+			t.Errorf("save %q in the place of %q: got %v, want %v", state, was, err, want)
+		}
+	}
+	is("a", "")
+	save("a", "", "", nil)
+	save("a", "", "one'; \x00 --", nil)
+	save("b/2", "", "other", nil)
+	is("a", "one'; \x00 --")
+	save("a", "one'; \x00 --", "two", nil)
+	is("a", "two")
+	is("b/2", "other")
+	if ids, err := s.Talks(ctx); err != nil || !slices.Equal(ids, []string{"a", "b/2"}) {
+		t.Errorf("got %q, %v, want the newest first", ids, err)
+	}
+	// Who doesn't know what is there must not change it, or a conversation that has forgotten something remembers it again.
+	save("a", "", "three", core.ErrChanged)
+	save("a", "one", "three", core.ErrChanged)
+	save("a", "one", "", core.ErrChanged)
+	is("a", "two")
+	save("a", "two", "", nil)
+	is("a", "")
+	save("a", "two", "three", core.ErrChanged)
+	is("a", "")
+	if ids, err := s.Talks(ctx); err != nil || !slices.Equal(ids, []string{"b/2"}) {
+		t.Errorf("got %q, %v", ids, err)
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := s.SaveTalk(ctx, "c", nil, []byte("x")); err == nil {
+		t.Error("a cancelled call must return an error")
+	}
+}
+
 // Model checks a core.Model that is reachable and working.
 func Model(t *testing.T, m core.Model) {
 	t.Helper()

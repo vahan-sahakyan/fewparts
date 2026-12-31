@@ -21,6 +21,25 @@ and what a message means is decided in [`core/`](../core/agent.go).
 
 The token and your account number are now in `~/.config/fewparts.env`, which only your user can read.
 
+## A topic for each conversation
+
+You can have several conversations, each with a context of its own, and come back to one days later. What is in memory, the reminders and the tools are the same in all of them.
+
+1. In **@BotFather**, open its app with the button next to the text field, choose your bot, and switch on **Threaded mode** in its settings. Let users create topics too, if it asks.
+2. That is all. The program looks for itself, and needs no restart.
+
+| You write | It does |
+|---|---|
+| outside of any topic | opens a new one, answers there, and leaves you a link. Telegram's own apps may open the topic for you, and then you are in it already |
+| in a topic | goes on there, and knows what was said there |
+| a command like `/find` outside | answers right there, because that is no conversation |
+| `yes`, `did you do it?`, `/new` | is about this topic only |
+
+A reminder comes back to the topic where you set it. If you deleted that one, the reminder gets a new one. Deleting a topic in Telegram doesn't delete what the program has of it, because Telegram tells nobody. Send `/new` in it first.
+
+If topics are off, or Telegram refuses one, the whole chat is one conversation.
+Telegram takes [15% of what a bot with topics sells for Stars](https://telegram.org/tos/bot-developers). This one sells nothing.
+
 ## Use it
 
 You just write to it:
@@ -38,7 +57,7 @@ You just write to it:
 | `What do you have memorized?` | shows the entries, as they are. With a strong model, also `what did I tell you since Monday?` |
 | `How is the server doing?` | needs a strong model or a [model for meanings](local-model.md). `/status` always works. For more, like waiting updates, [write a list of checks](checks.md) |
 | `/find`, `/find lamp`, `/forget 12`, `/pin TEXT`, `/reminders`, `/cancel 7` | without the model |
-| `/new` | forgets the conversation, but not what is in memory |
+| `/new` | forgets this conversation, but not what is in memory |
 
 Under every question with fixed answers stand buttons, and under what can be taken back stands **Undo**. A press counts once, and only for the question above it:
 after an answer, a newer question, `/new` or a restart, an old button does nothing and says so. After a press, the message shows what you chose. Typing works as before.
@@ -86,7 +105,7 @@ Against a stand-in for Telegram, over HTTPS:
 | A model that took long | "typing" until the answer, and a message after 20 seconds |
 | The token | in no log and no error message |
 
-**Not tested:** Telegram itself, and several days without a restart.
+**Not tested:** Telegram itself, topics above all, and several days without a restart.
 
 Good to know:
 
@@ -108,9 +127,9 @@ Good to know:
 `core/` knows nothing about Telegram. For Slack, Signal or anything else, write a package next to `telegram/` that
 
 1. receives messages, and lets through only yours,
-2. keeps one `*core.Agent` and calls its `Reply` with the text, the time and a key that stays the same when a message is delivered again.
-   If it has buttons or a menu, it calls `Answer` in place of that, and shows its `Choices`,
+2. keeps one `*core.Agent` and calls its `Reply` with the text, the time, a key that stays the same when a message is delivered again, and a name for the conversation. In Slack that would be the thread. The name can be anything, as long as it begins with the messenger's own.
+   If it has buttons or a menu, it calls `Answer` in place of `Reply`, and shows its `Choices`,
 3. sends the reply, and tells the messenger that the message is done only after that, if it allows it,
-4. gives `remind.Worker` a function that sends a text and returns an error if it did not arrive, if you want reminders there.
+4. gives `remind.Worker` a function that sends a text to a conversation and returns an error if it did not arrive, if you want reminders there.
 
 Then start it in `main.go`, next to the Telegram bot. No other messenger was built or tested yet.

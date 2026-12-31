@@ -22,7 +22,10 @@ type talk struct {
 	name  string // for the Log
 	count int    // of the messages
 	turns []turn
-	read  int // so many turns the model has seen. They must not change any more
+	read  int    // so many turns the model has seen. They must not change any more
+	old   []turn // these came before, and are out of its view. A model with more room can get them back
+	lost  bool   // some just went out of view
+	short bool   // and the person knows about it
 }
 
 type turn struct {
@@ -30,7 +33,8 @@ type turn struct {
 	answer   string    // what the person got back
 	messages []Message // exactly what the model saw and wrote
 	items    []int64   // from memory, that the messages have in full
-	number   int       // of the message that it belongs to, for the Log
+	number   int       // of the message that it belongs to
+	sees     int       // the oldest one that the model had in view for it
 	own      int64     // the item that said became, see Agent.Keep
 	outside  bool      // the model reads text in it that others wrote, see About.Outside
 	done     bool      // a tool or the program did something, and the answer tells about it. A question does nothing
@@ -72,22 +76,6 @@ func (t *talk) fresh(items []Item, question bool) []Item {
 	return fresh
 }
 
-// forget drops what the conversation knows about an item, because the person wants it gone: the first turn
-// about it, and all that came after, like in the Log. See Erasing.
-func (t *talk) forget(i Item) {
-	says := mentions(i.Text)
-	from := slices.IndexFunc(t.turns, func(turn turn) bool {
-		words := turn.said + "\n" + turn.answer
-		for _, m := range turn.messages {
-			words += "\n" + m.Text
-		}
-		return turn.own == i.ID || slices.Contains(turn.items, i.ID) || says(words)
-	})
-	if from >= 0 {
-		t.turns, t.read = t.turns[:from], min(t.read, from)
-	}
-}
-
 // has says whether somebody wrote these words before the last turn: the person, or the model. What a tool said doesn't count.
 func (t *talk) has(text string) bool {
 	words := plain(text)
@@ -121,15 +109,21 @@ func (t *talk) end(answer string) string {
 }
 
 // flatten leaves of every turn what was said and what the person got. What a model did in between means
-// nothing to another one, and some can't even read it.
-func (t *talk) flatten() {
+// nothing to another one, and some can't even read it. What was out of view comes back, as far as there is room.
+func (t *talk) flatten(drives bool) {
+	most := maxDone
+	if drives {
+		most = 5 * maxDone // it has more room, and reads faster
+	}
+	t.read += len(t.old)
+	t.turns, t.old = append(t.old, t.turns...), nil
 	for i := range t.turns {
 		turn := &t.turns[i]
 		turn.items, turn.messages = nil, nil
 		if turn.said != "" {
-			turn.messages = append(turn.messages, Message{Role: FromPerson, Text: clean(cut(turn.said, maxDone))})
+			turn.messages = append(turn.messages, Message{Role: FromPerson, Text: clean(cut(turn.said, most))})
 		}
-		turn.messages = append(turn.messages, Message{Role: FromModel, Text: clean(brief(turn.answer))})
+		turn.messages = append(turn.messages, Message{Role: FromModel, Text: clean(brief(turn.answer, most))})
 	}
 }
 
@@ -173,13 +167,14 @@ func (t *talk) rewrite(text string) {
 }
 
 const (
-	maxDone   = 300 // bytes of what a tool said that the model gets
-	maxUnread = 800 // bytes of what happened without the model, before the oldest goes
+	maxDone   = 300      // bytes of what a tool said that the model gets
+	maxOld    = 64 << 10 // of what is out of the model's view
+	maxUnread = 800      // bytes of what happened without the model, before the oldest goes
 )
 
 // meanwhile adds what happened without the model. If the person said nothing, the program spoke first.
 func (t *talk) meanwhile(said string, o Outcome) {
-	one := turn{said: said, number: t.count, answer: brief(o.Text), done: !o.Unclear}
+	one := turn{said: said, number: t.count, answer: brief(o.Text, maxDone), done: !o.Unclear}
 	if said != "" {
 		one.messages = append(one.messages, Message{Role: FromPerson, Text: clean(cut(said, maxDone))})
 	}
@@ -204,10 +199,10 @@ var button = regexp.MustCompile(`[ \n]*\pL+: /[a-z]+_\d+\.?`)
 
 // brief is what the model gets of an answer that it didn't write. Without "Undo: /forget_3", because
 // a small model would write such a line too, and nothing would be behind it.
-func brief(answer string) string {
+func brief(answer string, most int) string {
 	answer = strings.TrimSpace(button.ReplaceAllString(answer, ""))
-	if len(answer) > maxDone {
-		answer = cut(answer, maxDone)
+	if len(answer) > most {
+		answer = cut(answer, most)
 		if i := strings.LastIndexByte(answer, '\n'); i > 0 {
 			answer = answer[:i]
 		}
@@ -259,8 +254,30 @@ func (t *talk) shorten(most int) {
 			turn.messages = turn.messages[1:]
 		}
 	}
-	for len(t.turns) > 0 && size() > most/2 {
-		t.turns, t.read = t.turns[1:], max(0, t.read-1)
+	gone := 0
+	for rest := size(); gone < len(t.turns) && rest > most/2; gone++ {
+		for _, m := range t.turns[gone].messages {
+			rest -= len(m.Text)
+		}
+	}
+	t.hide(gone)
+}
+
+// hide takes the first turns out of the model's view.
+func (t *talk) hide(gone int) {
+	for _, turn := range t.turns[:gone] {
+		turn.messages, turn.items = nil, nil
+		t.old = append(t.old, turn)
+	}
+	t.turns, t.read, t.lost = slices.Clone(t.turns[gone:]), max(0, t.read-gone), t.lost || gone > 0
+	for ; len(t.old) > 0; t.old = t.old[1:] {
+		size := 0
+		for _, turn := range t.old {
+			size += len(turn.said) + len(turn.answer)
+		}
+		if size <= maxOld {
+			break
+		}
 	}
 }
 

@@ -18,7 +18,7 @@ const (
 	maxRecall = 3 // items from memory that go along with a message
 )
 
-// Agent is one conversation, and the loop that drives it. It handles one message at a time.
+// Agent is the loop that drives conversations. It handles one message at a time.
 // The parts are its fields. Agents may share the parts.
 type Agent struct {
 	Memory Memory
@@ -31,6 +31,7 @@ type Agent struct {
 	// Without it, the program picks the tool, and the model only talks. If Model is a Switch, that says it for each one.
 	Drives bool
 
+	Talks   Talks  // where conversations wait. If it is nil, they are gone after a restart
 	Log     Log    // where whole conversations are kept, for the person. It may be nil
 	Version string // of the program, for the Log
 
@@ -51,44 +52,18 @@ type Agent struct {
 	// Busy shows that the model is working, until its ctx ends. The reply waits for it to return. It may be nil.
 	Busy func(ctx context.Context)
 
-	talk  talk
-	entry Entry // for the Log, about the message that is being answered
-	offer *offer
-	asked *asked
-	undo  []string // the commands that take back what this message did
+	*conversation // the one that is being talked in
+	open          map[string]*conversation
+	undo          []string // the commands that take back what this message did
 
+	entry  Entry // for the Log, about the message that is being answered
 	with   Model // what takes this message
 	traits Traits
 	pinned []Item // see system
-	before string // the name of the model that answered last
 
-	begins []string // see ran
-	long   string   // what a tool said last, see more
-
+	turn sync.Mutex // held while a message is answered
 	mu   sync.Mutex
-	told []string // see Told
-}
-
-// Told adds something to the conversation that the person got without asking, such as a reminder that came.
-// It may be called at any time. The model sees it with the next message.
-func (a *Agent) Told(text string) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.told = append(a.told, text)
-	a.told = a.told[max(0, len(a.told)-20):] // nobody may write for months
-	a.write(Entry{At: time.Now(), Answer: text})
-}
-
-// listen puts what the person was told into the conversation, before their next message.
-func (a *Agent) listen() {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	for _, text := range a.told {
-		a.ran(text)
-		a.step(Step{Told: text})
-		a.talk.meanwhile("", Outcome{Text: text})
-	}
-	a.told = nil
+	told map[string][]string // for each conversation, see Told
 }
 
 // asked is a call that waits for an answer to what was Unclear.
@@ -116,6 +91,7 @@ type Input struct {
 	At   time.Time
 	Key  string // the same when a messenger delivers a message again
 	To   string // the question that this answers, if the person took a Choice. It answers that one or nothing
+	Talk string // the conversation that it belongs to. Every other one has a context of its own
 
 	typed string // if Text is only a part of it, or an earlier message
 	like  Weight
@@ -138,16 +114,26 @@ func (a *Agent) Answer(ctx context.Context, in Input) (Answer, error) {
 	if in.Text == "" {
 		return Answer{Text: "I can only read plain text."}, nil
 	}
-	if in.To != "" && !a.Open(in.To) {
-		return Answer{Text: noQuestion}, nil
+	a.turn.Lock()
+	defer a.turn.Unlock()
+	if in.To != "" {
+		c := a.asking(in.To)
+		if c == nil {
+			return Answer{Text: noQuestion}, nil
+		}
+		in.Talk = c.id
+	}
+	if err := a.enter(ctx, in.Talk); err != nil {
+		return Answer{}, err
 	}
 	began := time.Now()
 	if a.talk.name == "" {
-		a.talk.name = began.Format("20060102-150405.000000")
+		a.talk.name = strings.TrimSpace(in.Talk + " " + began.Format("20060102-150405.000000"))
 	}
 	a.talk.count++
 	a.entry = Entry{At: in.At, Talk: a.talk.name, Number: a.talk.count, Said: in.Text}
 	a.undo = nil
+	defer a.leave(ctx)
 	answer, err := a.reply(ctx, in)
 	if err != nil {
 		return Answer{}, err // it comes again, and then it gets its entry
@@ -176,7 +162,7 @@ func (a *Agent) reply(ctx context.Context, in Input) (string, error) {
 			return a.refuse(ctx, in)
 		}
 		a.offer.last = false
-	} else if isYes(in.Text) && len(a.talk.turns) == 0 && a.asked == nil {
+	} else if isYes(in.Text) && (len(a.talk.turns) == 0 || a.waited) && a.asked == nil {
 		return noQuestion, nil // after a restart, for example. The model would play along
 	}
 	if strings.HasPrefix(in.Text, "/") {
@@ -198,22 +184,21 @@ func (a *Agent) reply(ctx context.Context, in Input) (string, error) {
 			return answer, err
 		}
 	}
-	a.talk = talk{} // in case the conversation is what the model choked on
-	return noAnswer, nil
+	return a.failure(), nil
 }
 
 const noAnswer = "The model gave no answer. Try again in a minute."
 
 // turnTo finds the model for this message.
 func (a *Agent) turnTo(ctx context.Context) {
-	was := a.traits
 	a.with, a.traits = a.Model, Traits{Drives: a.Drives && a.Model != nil, Room: a.Room}
 	if s, ok := a.Model.(Switch); ok {
 		a.with, a.traits = s.Now(ctx)
 	}
-	if was.Name != a.traits.Name || was.Drives != a.traits.Drives {
-		a.talk.flatten() // the other one may not know what a tool call is
+	if a.answers != a.traits.Name || a.drove != a.traits.Drives {
+		a.talk.flatten(a.traits.Drives) // the other one may not know what a tool call is
 	}
+	a.answers, a.drove = a.traits.Name, a.traits.Drives
 }
 
 // changed tells the person that another model answers than before. The model doesn't get to see it.
@@ -224,6 +209,15 @@ func (a *Agent) changed() string {
 		return ""
 	}
 	return "\n\n(Now " + a.before + " answers, and not " + was + ".)"
+}
+
+// cut tells the person, once in a conversation, that the model doesn't see the beginning any more.
+func (a *Agent) cut() string {
+	if !a.talk.lost || a.talk.short {
+		return ""
+	}
+	a.talk.short = true
+	return "\n\n(This conversation is getting long, so I don't see its beginning any more.)"
 }
 
 // follow is the way for a small model: the program picks the tool, and the model only talks.
@@ -441,14 +435,21 @@ func (a *Agent) start(ctx context.Context, tool Tool, in Input, by By) (string, 
 	if wrong != nil {
 		outcome = Outcome{Text: sentence(wrong.Error()), Unclear: true}
 	}
-	a.happened(in.said(), outcome, tool)
+	a.happened(ctx, in.said(), outcome, tool)
 	return outcome.Text, nil
 }
 
 // happened puts what came of a call into the conversation, or takes out what is gone from memory.
-func (a *Agent) happened(said string, o Outcome, by Tool) {
+func (a *Agent) happened(ctx context.Context, said string, o Outcome, by Tool) {
 	if o.Gone.ID != 0 {
-		a.talk.forget(o.Gone)
+		for _, c := range a.open { // the tool took care of the saved ones, but these are ahead of them
+			c.forget(o.Gone)
+		}
+		if a.Talks != nil {
+			if state, err := a.Talks.Talk(ctx, a.id); err == nil {
+				a.saved = state
+			}
+		}
 		return
 	}
 	a.talk.meanwhile(said, o)
@@ -472,13 +473,12 @@ func (a *Agent) converse(ctx context.Context, in Input, refused Tool) (_ string,
 	a.talk.begin(in.Text, sent, along)
 	m, err := a.next(ctx, Prompt{System: a.system(), Messages: a.talk.messages()})
 	if err != nil {
+		a.talk.drop() // the message comes again, from the messenger or from the person
 		if ctx.Err() != nil {
-			a.talk.drop() // the message comes again, so it must not be in the conversation yet
 			return "", ctx.Err()
 		}
 		log.Print("model: ", err)
-		a.talk = talk{} // in case the conversation is what the model choked on
-		return noAnswer + under(recalled), nil
+		return a.failure() + under(recalled), nil
 	}
 	a.talk.add(Message{Role: FromModel, Text: m.Text})
 	kept := a.keep(ctx, &in)
@@ -487,7 +487,7 @@ func (a *Agent) converse(ctx context.Context, in Input, refused Tool) (_ string,
 	if !IsQuestion(in.Text) {
 		recalled = nil // below a question they show where the answer is from
 	}
-	return a.talk.end(text) + receipt + under(recalled) + a.changed(), nil
+	return a.talk.end(text) + receipt + under(recalled) + a.cut() + a.changed(), nil
 }
 
 // tells says whether there is something in a message that may be worth finding again. A question isn't:
@@ -545,6 +545,7 @@ func IsQuestion(text string) bool { return strings.ContainsAny(text, "?՞") }
 
 // use checks a call and runs it, or asks first. wrong is what is wrong with the call.
 func (a *Agent) use(ctx context.Context, tool Tool, call Call) (_ Outcome, wrong, err error) {
+	call.Talk = a.id
 	would, wrong := tool.Check(ctx, call)
 	if wrong != nil {
 		if ctx.Err() != nil {
@@ -646,7 +647,7 @@ func (a *Agent) accept(ctx context.Context, yes Input) (string, error) {
 		return "", err
 	}
 	outcome.Text = cmp.Or(outcome.Brief, outcome.Text)
-	a.happened(yes.Text, outcome, was.tool)
+	a.happened(ctx, yes.Text, outcome, was.tool)
 	return outcome.Text, nil
 }
 
@@ -749,11 +750,15 @@ func (a *Agent) next(ctx context.Context, p Prompt) (Message, error) {
 	}()
 	if len(a.talk.turns) > 0 {
 		a.entry.Sees = a.talk.turns[0].number
+		a.talk.turns[len(a.talk.turns)-1].sees = a.entry.Sees
 	}
 	began := time.Now()
 	m, err := a.with.Next(ctx, p)
 	if err == nil && len(m.Calls) == 0 && strings.TrimSpace(m.Text) == "" {
 		err = ErrNoAnswer
+	}
+	if err == nil {
+		a.failed = false
 	}
 	a.wrote(m, err, time.Since(began))
 	stop()

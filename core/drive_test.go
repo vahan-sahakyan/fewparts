@@ -566,12 +566,14 @@ func TestDriveChokes(t *testing.T) {
 		}
 		return text("Hello."), nil
 	})}
-	for i, want := range []string{"Hello.", noAnswer, "Hello."} {
+	for i, want := range []string{"Hello.", noAnswer, noAnswer, "Hello." + long} {
 		if got := say(t, a, "hi there"); got != want {
 			t.Errorf("message %d: got %q, want %q", i+1, got, want)
 		}
 	}
 }
+
+const long = "\n\n(This conversation is getting long, so I don't see its beginning any more.)"
 
 const noAnswer = "The model gave no answer. Try again in a minute."
 

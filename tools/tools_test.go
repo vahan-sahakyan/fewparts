@@ -28,8 +28,8 @@ func TestMemoryTools(t *testing.T) {
 		{Pin{m}, "Remember me", "Saved as 3. Undo: /forget_3"},
 		{Find{m, []string{core.Note}}, "lamp", "[1] 2026-01-02  The lamp is upstairs\n[2] 2026-01-02  Don't let me forget the lamp oil"},
 		{Find{m, []string{core.Note}}, "nothing", "Nothing in memory about that."},
-		{Forget{m, nil}, "2", "Forgotten: 2."},
-		{Forget{m, nil}, "99", "There is no 99 in memory."},
+		{Forget{Memory: m}, "2", "Forgotten: 2."},
+		{Forget{Memory: m}, "99", "There is no 99 in memory."},
 	} {
 		if got := coretest.Tool(t, step.tool, core.Call{Text: step.text, At: at, Key: step.text}); got.Text != step.want {
 			t.Errorf("%q: got %q, want %q", step.text, got.Text, step.want)
@@ -41,7 +41,7 @@ func TestMemoryTools(t *testing.T) {
 	for _, bad := range []struct {
 		tool core.Tool
 		text string
-	}{{Remember{m}, " "}, {Remember{m}, strings.Repeat("ж", core.MaxText+1)}, {Pin{m}, ""}, {Find{m, nil}, "the"}, {Forget{m, nil}, "the lamp"}} {
+	}{{Remember{m}, " "}, {Remember{m}, strings.Repeat("ж", core.MaxText+1)}, {Pin{m}, ""}, {Find{m, nil}, "the"}, {Forget{Memory: m}, "the lamp"}} {
 		if _, err := bad.tool.Check(t.Context(), core.Call{Text: bad.text}); err == nil {
 			t.Errorf("%T took %.20q", bad.tool, bad.text)
 		}

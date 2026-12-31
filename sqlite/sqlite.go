@@ -1,4 +1,5 @@
-// Package sqlite keeps memory in one SQLite file. It implements core.Memory.
+// Package sqlite keeps memory in one SQLite file. It implements core.Memory, core.Talks
+// and remind.Store.
 package sqlite
 
 import (
@@ -65,13 +66,21 @@ var migrations = []string{
 	INSERT INTO reminders (id, text, last, key) SELECT id, text, at, key FROM items WHERE kind = 'reminded';
 	DELETE FROM items WHERE kind IN ('reminder', 'reminded');`,
 	"CREATE TABLE examples (kind INTEGER NOT NULL, text TEXT NOT NULL, made_by TEXT NOT NULL, vector BLOB NOT NULL, PRIMARY KEY (kind, text));",
+	`CREATE TABLE talks (
+		id    TEXT PRIMARY KEY,
+		state BLOB NOT NULL,    -- only package core can read it
+		at    INTEGER NOT NULL
+	);
+	ALTER TABLE reminders ADD COLUMN talk TEXT NOT NULL DEFAULT '';`, // where it was set
 }
 
 // back undoes what came after schema version 5, for an older program, because that one refuses a file that is
 // newer than itself.
 const (
-	backFrom = 6
-	back     = `DROP TABLE examples;
+	backFrom = 7
+	back     = `ALTER TABLE reminders DROP COLUMN talk;
+	DROP TABLE talks;
+	DROP TABLE examples;
 	PRAGMA user_version = 5;`
 )
 

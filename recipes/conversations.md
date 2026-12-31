@@ -62,7 +62,12 @@ The answer says how many lines that were. Three things to know:
 
 - **An item of one word** takes every line with that word along. **A pinned text** goes along with every message, so without it hardly a line is left.
 - **What you told it in other words**, without the item in view, stays. Look with `grep`.
-- **The backups** still have the item until they are too old, a week with the usual timer. They never have the conversations.
+- **The backups** of the database still have the item until they are too old, a week with the usual timer. They never have these files, but they do have the conversations that you can still go on with, see below.
+
+## The conversations that go on
+
+These files are only for you to look into. The bot goes on with a conversation after a restart from the database, with or without `LOG_DAYS`. That has what was said and answered, and what the tools said,
+until `/new`. `/forget` reaches it by the same rules. Nobody has to read it, so it is in no form that is nice to read.
 
 ## What it costs
 

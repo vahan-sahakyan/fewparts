@@ -118,7 +118,7 @@ func TestRemindInConversation(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
-	remind.NewWorker(s, remind.NewTimer(), func(context.Context, string) error { return nil }).Run(ctx)
+	remind.NewWorker(s, remind.NewTimer(), func(context.Context, string, string) (string, error) { return "", nil }).Run(ctx)
 	got := say("/reminders")
 	coming, came, _ := strings.Cut(got, "Reminders that came already:\n")
 	if !strings.Contains(coming, "pack lunch") || strings.Contains(coming, "cup of water") || !strings.Contains(came, "pack lunch") || !strings.Contains(came, "drink a cup of water") {
@@ -129,11 +129,15 @@ func TestRemindInConversation(t *testing.T) {
 // told collects what the person gets. While refuse says so, the person gets nothing.
 type told struct {
 	texts  []string
+	talks  []string // where they went
 	tried  map[string]int
 	refuse func(text string) error
 }
 
-func (p *told) say(_ context.Context, text string) error {
+func (p *told) say(_ context.Context, talk, text string) (string, error) {
+	if talk == "gone" {
+		talk = "new"
+	}
 	text, _, _ = strings.Cut(text, "\n")
 	text = strings.TrimPrefix(text, "Reminder: ")
 	if p.tried == nil {
@@ -142,11 +146,11 @@ func (p *told) say(_ context.Context, text string) error {
 	p.tried[text]++
 	if p.refuse != nil {
 		if err := p.refuse(text); err != nil {
-			return err
+			return "", err
 		}
 	}
-	p.texts = append(p.texts, text)
-	return nil
+	p.texts, p.talks = append(p.texts, text), append(p.talks, talk)
+	return talk, nil
 }
 
 // broken is an Alarm that does not work, or never rings.
@@ -196,6 +200,23 @@ func TestWorker(t *testing.T) {
 		if r.Text == "daily" && (!r.At.After(now) || r.At.After(now.Add(25*time.Hour))) || r.Text == "old" && (!r.At.IsZero() || r.Last.IsZero()) {
 			t.Errorf("afterwards: %+v", r)
 		}
+	}
+}
+
+// A reminder comes back to where it was set. If that is gone, the next one goes where this one went.
+func TestComesBack(t *testing.T) {
+	s, p, at := &remindtest.FakeStore{}, &told{}, time.Now().Add(-time.Minute)
+	coretest.Tool(t, remind.Remind{Store: s}, core.Call{Text: "remind me in 5 minutes to water the fern", At: time.Now(), Talk: "garden"})
+	for _, r := range []remind.Reminder{{Text: "one", At: at, Talk: "garden"}, {Text: "two", At: at.Add(time.Second), Repeat: "@every 24h0m0s", Talk: "gone"}} {
+		s.AddReminder(t.Context(), r)
+	}
+	work(t, remind.NewWorker(s, remind.NewTimer(), p.say), 50*time.Millisecond)
+	if !slices.Equal(p.talks, []string{"garden", "new"}) {
+		t.Errorf("they went to %q", p.talks)
+	}
+	all, _ := s.Reminders(t.Context())
+	if all[0].Talk != "garden" || all[len(all)-1].Talk != "new" {
+		t.Errorf("afterwards: %+v", all)
 	}
 }
 

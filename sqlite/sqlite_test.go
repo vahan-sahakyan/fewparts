@@ -31,6 +31,10 @@ func TestContract(t *testing.T) {
 	coretest.Memory(t, openTest(t, filepath.Join(t.TempDir(), "odd name?#%", "notes.db")))
 }
 
+func TestTalks(t *testing.T) {
+	coretest.Talks(t, openTest(t, filepath.Join(t.TempDir(), "notes.db")))
+}
+
 func TestReminders(t *testing.T) {
 	remindtest.Store(t, openTest(t, filepath.Join(t.TempDir(), "notes.db")))
 }
@@ -77,8 +81,10 @@ func TestThereAndBack(t *testing.T) {
 	}
 	migrations = all[:5]
 	old = openTest(t, path)
-	if back, err := old.Reminders(t.Context()); err != nil || len(back) != 3 {
-		t.Errorf("back: %v, %v", back, err)
+	var back, tables int
+	err = old.db.QueryRow(`SELECT (SELECT count(at) + count(last) FROM reminders), (SELECT count(*) FROM sqlite_master WHERE name IN ('talks', 'examples'))`).Scan(&back, &tables)
+	if err != nil || back != 3 || tables != 0 {
+		t.Errorf("back: %d times, %d tables, %v", back, tables, err)
 	}
 	if notes, err := old.List(t.Context(), core.Note); err != nil || len(notes) != 1 {
 		t.Errorf("back: %v, %v", notes, err)

@@ -227,7 +227,8 @@ func (f Find) Run(ctx context.Context, c core.Call) (core.Outcome, error) {
 // Forget deletes one item. The person has to name it by its number, or say yes.
 type Forget struct {
 	Memory core.Memory
-	Log    core.Log // the conversations that are kept, which have to forget it too. It may be nil
+	Log    core.Log   // the conversations that are kept have to forget it too. Both may be nil
+	Talks  core.Talks // and so do the ones that go on
 }
 
 func (Forget) About() core.About {
@@ -252,7 +253,7 @@ func (f Forget) Check(ctx context.Context, c core.Call) (string, error) {
 		return "", fmt.Errorf("there is no %d in memory. Look with find", id)
 	}
 	where := "from memory"
-	if f.Log != nil {
+	if f.Log != nil || f.Talks != nil {
 		where += " and from the kept conversations"
 	}
 	return "This would be deleted " + where + ":\n" + i.String(), nil
@@ -295,6 +296,13 @@ func (f Forget) Run(ctx context.Context, c core.Call) (core.Outcome, error) {
 		if gone, err = f.Log.Forget(i); err != nil {
 			return core.Outcome{}, err
 		}
+	}
+	if f.Talks != nil {
+		n, err := core.Forget(ctx, f.Talks, i)
+		if err != nil {
+			return core.Outcome{}, err
+		}
+		gone = max(gone, n) // mostly the same messages, in two places
 	}
 	err = f.Memory.Delete(ctx, id)
 	if errors.Is(err, core.ErrNotFound) {

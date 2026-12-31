@@ -114,7 +114,7 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 				continue
 			}
 			if errors.Is(err, ErrNoAnswer) && len(shown) > 0 {
-				return end("", nil) + receipt() + a.changed(), false, nil // it has nothing to add, also after the nudge
+				return end("", nil) + receipt() + a.cut() + a.changed(), false, nil // it has nothing to add, also after the nudge
 			}
 			if len(ran) == 0 && !marked {
 				a.talk.drop()
@@ -166,7 +166,7 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 			if len(ran) == 0 && IsQuestion(in.Text) {
 				below += under(append(recalled, a.pinned...))
 			}
-			return answer(text) + below + a.changed(), false, nil
+			return answer(text) + below + a.cut() + a.changed(), false, nil
 		}
 
 		news = false

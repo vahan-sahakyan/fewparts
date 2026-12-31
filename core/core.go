@@ -19,6 +19,7 @@ var (
 	ErrEmpty    = errors.New("the text is empty")
 	ErrTooLong  = fmt.Errorf("the text is longer than %d characters", MaxText)
 	ErrNotFound = errors.New("it is not in memory")
+	ErrChanged  = errors.New("somebody else has changed it")
 	ErrNoAnswer = errors.New("the model wrote no answer") // it is there, but it only thought, for example
 )
 
@@ -148,6 +149,7 @@ type Call struct {
 	More []string        // what they answered when Check found it Unclear
 	At   time.Time
 	Key  string
+	Talk string // the conversation that it came from, see Input.Talk
 }
 
 // By says who chose a tool.

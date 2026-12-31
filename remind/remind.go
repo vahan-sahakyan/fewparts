@@ -23,6 +23,7 @@ type Reminder struct {
 	At     time.Time // when it comes next. Zero: it is over
 	Repeat Repeat
 	Last   time.Time // when the person got it last. Zero: not yet
+	Talk   string    // the conversation that it was set in, and comes back to. See core.Input
 	Key    string    // optional. The same Key again adds nothing new
 }
 
@@ -30,7 +31,7 @@ type Reminder struct {
 type Store interface {
 	AddReminder(ctx context.Context, r Reminder) (int64, error) // a known Key: the ID it already has
 	Reminders(ctx context.Context) ([]Reminder, error)          // all of them, the ones that are over included
-	ChangeReminder(ctx context.Context, r Reminder) error       // At, Repeat and Last. core.ErrNotFound if it is gone
+	ChangeReminder(ctx context.Context, r Reminder) error       // At, Repeat, Last and Talk. core.ErrNotFound if it is gone
 	DeleteReminder(ctx context.Context, id int64) error         // core.ErrNotFound if it is not there
 }
 
@@ -82,7 +83,7 @@ func (r Remind) Run(ctx context.Context, c core.Call) (core.Outcome, error) {
 		}
 		n.At = n.Repeat.Next(n.At, now)
 	}
-	n.Key = c.Key
+	n.Key, n.Talk = c.Key, c.Talk
 	id, err := r.Store.AddReminder(ctx, n)
 	if err == nil && r.Changed != nil {
 		r.Changed()

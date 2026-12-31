@@ -63,3 +63,25 @@ func TestChat(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+// Other programs can keep their conversations apart by a name.
+func TestHTTPTalks(t *testing.T) {
+	agent := &core.Agent{Memory: &coretest.FakeMemory{}, Talks: &coretest.FakeTalks{}, Model: coretest.FakeModel(func(p core.Prompt) (core.Message, error) {
+		return core.Message{Text: strings.Repeat("I", len(p.Messages))}, nil
+	})}
+	srv := httptest.NewServer(handler(agent, "secret", nil))
+	defer srv.Close()
+	for _, step := range [][2]string{{`{"text":"hi there","talk":"a"}`, "I"}, {`{"text":"hi there"}`, "I"}, {`{"text":"hi there","talk":"a"}`, "III"}, {`{"text":"hi there","talk":"b"}`, "I"}, {`{"text":"hi there"}`, "III"}} {
+		req, _ := http.NewRequest("POST", srv.URL+"/say", strings.NewReader(step[0]))
+		req.Header.Set("Authorization", "Bearer secret")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if !strings.Contains(string(body), `"`+step[1]+`"`) && !strings.Contains(string(body), `"`+step[1]+`\n`) {
+			t.Errorf("%s: got %s, want %s", step[0], body, step[1])
+		}
+	}
+}

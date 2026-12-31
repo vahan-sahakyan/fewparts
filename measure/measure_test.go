@@ -3,7 +3,7 @@
 //	MODEL_URL=http://127.0.0.1:8081/v1 EMBED_URL=http://127.0.0.1:8082/v1 go test -v -count=1 -timeout 60m ./measure
 //
 // Without the addresses it does nothing. It uses made-up texts and never opens your memory.
-// Pick one part with -run Find, -run Pick, -run ToolsByProgram, -run ToolsByModel, -run Asked or -run Talk.
+// Pick one part with -run Find, -run Pick, -run ToolsByProgram, -run ToolsByModel, -run Asked, -run Real or -run Talk.
 package measure
 
 import (
@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -121,6 +122,17 @@ func least(names ...string) float64 {
 
 var steps = []float64{0.2, 0.25, 0.3, 0.35, 0.4, 0.45, 0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85}
 
+// picker is set up like the one in the program.
+func picker(m core.Meaning) *core.ByMeaning {
+	set := func(name string, fallback float64) float64 {
+		if n, err := strconv.ParseFloat(os.Getenv(name), 64); err == nil {
+			return n
+		}
+		return fallback
+	}
+	return &core.ByMeaning{Meaning: m, Least: least("EMBED_LEAST_TOOL", "EMBED_LEAST"), Margin: set("EMBED_MARGIN", 0.1), Unsure: set("EMBED_UNSURE", 0.05)}
+}
+
 func memory(t *testing.T) *sqlite.DB {
 	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "memory.db"))
 	if err != nil {
@@ -186,15 +198,59 @@ func TestFind(t *testing.T) {
 	score("EMBED_LEAST", true)
 }
 
+// asked says which tool a reply only asks about: "Should I save that?"
+func asked(reply string, all []core.Tool) string {
+	for _, t := range all {
+		if offer := t.About().Offer; offer != "" && strings.Contains(reply, offer) {
+			return t.About().Name
+		}
+	}
+	return ""
+}
+
+// tally counts what came of messages. A good question is neither right nor wrong.
+type tally struct{ right, wellAsked, needless, missed, wrong, wanted, plain int }
+
+func (c *tally) add(want, ran, asked string) (mark string) {
+	if want == "" {
+		c.plain++
+	} else {
+		c.wanted++
+	}
+	switch {
+	case ran != "" && ran == want:
+		c.right++
+		return "ok"
+	case ran != "":
+		c.wrong++
+		return "WRONG"
+	case asked != "" && asked == want:
+		c.wellAsked++
+		return "asked"
+	case asked != "":
+		c.needless++
+		return "asked?"
+	case want != "":
+		c.missed++
+		return "MISSED"
+	}
+	return "ok"
+}
+
+func (c tally) String() string {
+	return fmt.Sprintf("right %2d and well asked %2d of %d, missed %2d. Of all %d: wrong tool %d, needless question %d",
+		c.right, c.wellAsked, c.wanted, c.missed, c.wanted+c.plain, c.wrong, c.needless)
+}
+
 // Does the meaning of a message lead to its tool? This needs no chat model.
-// One line for each EMBED_LEAST_TOOL and EMBED_MARGIN, and then every message with the ones you set.
+// One line for each EMBED_LEAST_TOOL, EMBED_MARGIN and EMBED_UNSURE, and then every message with the ones you set.
 func TestPick(t *testing.T) {
 	m := meaning()
 	if m == nil {
 		t.Skip("EMBED_URL is not set")
 	}
-	all := (&core.Agent{Tools: []core.Tool{tools.Remember{}, tools.Status{}, tools.Remind{}}}).Choices()
-	pick := &core.ByMeaning{Meaning: m, Least: -1, Margin: -2} // always the nearest one, to look at how near it is
+	all := (&core.Agent{Tools: []core.Tool{tools.Remember{}, tools.Status{}, tools.Remind{}, tools.Reminders{}}}).Choices()
+	pick := picker(m)
 	began := time.Now()
 	for pick.Warm(t.Context(), all) != nil { // a slow server needs more than one try
 		if time.Since(began) > 5*time.Minute {
@@ -204,20 +260,16 @@ func TestPick(t *testing.T) {
 	fmt.Printf("the examples got their vectors in %.1f s\n", time.Since(began).Seconds())
 	type guess struct {
 		example
-		got         string
+		tool        core.Tool
 		near, other float64
 	}
 	look := func(set []example) (guesses []guess) {
 		for _, e := range set {
-			got, near, other, err := pick.Nearest(t.Context(), e[0], all)
+			tool, near, other, err := pick.Nearest(t.Context(), e[0], all)
 			if err != nil {
 				t.Fatal(err)
 			}
-			g := guess{example: e, near: near, other: other}
-			if got != nil {
-				g.got = got.About().Name
-			}
-			guesses = append(guesses, g)
+			guesses = append(guesses, guess{example: e, tool: tool, near: near, other: other})
 		}
 		return guesses
 	}
@@ -225,48 +277,74 @@ func TestPick(t *testing.T) {
 	for _, f := range data.Find {
 		questions = append(questions, example{f[0].(string)})
 	}
-	leastTool, leastMargin := least("EMBED_LEAST_TOOL", "EMBED_LEAST"), 0.0
-	if n, err := strconv.ParseFloat(os.Getenv("EMBED_MARGIN"), 64); err == nil {
-		leastMargin = n
-	}
-	score := func(set []guess, least, margin float64, details bool) string {
-		right, wanted, wrong, alarms, plain := 0, 0, 0, 0, 0
+	score := func(set []guess, p *core.ByMeaning, details bool) (c tally) {
 		for _, g := range set {
-			got := g.got
-			if g.near < least || g.near <= g.other+margin {
-				got = ""
-			}
-			mark := "ok"
-			switch {
-			case g.example[1] == "":
-				if plain++; got != "" {
-					alarms++
-					mark = "WRONG"
+			ran, asked, nearest := "", "", "none"
+			if g.tool != nil {
+				about := g.tool.About()
+				nearest = about.Name
+				if worth, sure := p.Judge(g.near, g.other); sure {
+					ran = about.Name
+				} else if worth && about.Offer != "" {
+					asked = about.Name
 				}
-			case got == g.example[1]:
-				right++
-				wanted++
-			default:
-				if wanted++; got != "" {
-					wrong++
-				}
-				mark = "WRONG"
 			}
+			mark := c.add(g.example[1], ran, asked)
 			if details {
-				fmt.Printf("%-5s %-8s wanted %-8s | nearest %-8s %.3f, for no tool %.3f | %s\n", mark, cmp.Or(got, "none"), cmp.Or(g.example[1], "none"), g.got, g.near, g.other, g.example[0])
+				fmt.Printf("%-6s wanted %-9s | nearest %-9s %.3f, for no tool %.3f | %s\n", mark, cmp.Or(g.example[1], "none"), nearest, g.near, g.other, g.example[0])
 			}
 		}
-		return fmt.Sprintf("right %2d of %d, another one %d, not asked for %d of %d", right, wanted, wrong, alarms, plain)
+		return c
 	}
 	known, fresh := append(look(data.Tools), look(questions)...), look(data.Fresh)
-	for _, l := range []float64{0.25, 0.3, 0.35, 0.4, 0.45, 0.5} {
-		for _, margin := range []float64{0, 0.03, 0.06, 0.1} {
-			fmt.Printf("least %.2f margin %.2f  known: %s.  fresh: %s\n", l, margin, score(known, l, margin, false), score(fresh, l, margin, false))
+	for _, l := range []float64{0.3, 0.35, 0.4, 0.45} {
+		for _, margin := range []float64{0.05, 0.1, 0.15} {
+			for _, unsure := range []float64{0, 0.05, 0.1} {
+				p := &core.ByMeaning{Least: l, Margin: margin, Unsure: unsure}
+				fmt.Printf("least %.2f margin %.2f unsure %.2f  known: %s\n%36sfresh: %s\n", l, margin, unsure, score(known, p, false), "", score(fresh, p, false))
+			}
 		}
 	}
-	fmt.Printf("\nEvery message at least %.2f, margin %.2f\n", leastTool, leastMargin)
-	fmt.Println("== known: " + score(known, leastTool, leastMargin, true))
-	fmt.Println("== fresh: " + score(fresh, leastTool, leastMargin, true))
+	fmt.Printf("\nEvery message at least %.2f, margin %.2f, unsure %.2f\n", pick.Least, pick.Margin, pick.Unsure)
+	fmt.Println("== known:", score(known, pick, true))
+	fmt.Println("== fresh:", score(fresh, pick, true))
+	if path := os.Getenv("MEASURE_VECTORS"); path != "" {
+		if err := save(t.Context(), path, m, all, append(append([]example{}, append(data.Tools, questions...)...), data.Fresh...)); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+// save writes the vectors of all examples and messages into a file, one byte for a number,
+// so that other examples and numbers can be tried without the model. All of these texts are made up.
+func save(ctx context.Context, path string, m core.Meaning, all []core.Tool, messages []example) error {
+	var texts []string
+	for _, t := range all {
+		texts = append(texts, append(slices.Clone(t.About().Examples), t.About().Others...)...)
+	}
+	texts = append(texts, core.SmallTalk()...)
+	for _, e := range messages {
+		texts = append(texts, e[0])
+	}
+	small := map[string][]byte{}
+	for some := range slices.Chunk(texts, 8) {
+		vectors, err := m.Vectors(ctx, core.Question, some...)
+		if err != nil {
+			return err
+		}
+		for i, v := range vectors {
+			bytes := make([]byte, len(v))
+			for j, x := range v {
+				bytes[j] = byte(int8(max(-127, min(127, math.Round(float64(x)*400)))))
+			}
+			small[some[i]] = bytes
+		}
+	}
+	raw, err := json.Marshal(small)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, raw, 0o644)
 }
 
 // spy is a tool that does nothing, and tells which calls were good enough to run.
@@ -289,7 +367,7 @@ func (s spy) Fits(text string) bool {
 func (s spy) Check(ctx context.Context, c core.Call) (string, error) {
 	would, err := s.Tool.Check(ctx, c)
 	if _, unclear := err.(core.Unclear); err == nil || unclear {
-		*s.used += strings.TrimSpace(s.About().Name + " " + string(c.Args))
+		*s.used += s.About().Name
 	}
 	return would, err
 }
@@ -298,23 +376,41 @@ func (s spy) Run(context.Context, core.Call) (core.Outcome, error) {
 	return core.Outcome{Text: "Done.", Final: true}, nil
 }
 
-func agent(t *testing.T, used *string) *core.Agent {
+// heard is a model that keeps what it said last, before the harness looks at it.
+type heard struct {
+	core.Model
+	last string
+}
+
+func (h *heard) Next(ctx context.Context, p core.Prompt) (core.Message, error) {
+	m, err := h.Model.Next(ctx, p)
+	h.last = m.Text
+	return m, err
+}
+
+// agent has all the tools of the program. With used they only pretend, and used says which one it was.
+func agent(t *testing.T, used *string) (*core.Agent, *heard) {
 	db := memory(t)
-	a := &core.Agent{Memory: db, Model: model(t), About: os.Getenv("MODEL_ABOUT"),
-		Tools: []core.Tool{spy{tools.Remember{Memory: db}, used}, spy{tools.Pin{Memory: db}, used}, spy{tools.Find{Memory: db}, used},
-			spy{tools.Forget{Memory: db}, used}, spy{tools.Status{}, used}, spy{tools.Remind{Memory: db}, used}, spy{tools.Reminders{Memory: db}, used}}}
+	h := &heard{Model: model(t)}
+	a := &core.Agent{Memory: db, Model: h, About: os.Getenv("MODEL_ABOUT"), Tools: []core.Tool{tools.Remember{Memory: db}, tools.Pin{Memory: db},
+		tools.Find{Memory: db, Kinds: []string{core.Note, core.Pinned, core.Said}}, tools.Forget{Memory: db}, tools.Status{}, tools.Remind{Memory: db}, tools.Reminders{Memory: db}}}
+	if used != nil {
+		for i, tool := range a.Tools {
+			a.Tools[i] = spy{tool, used}
+		}
+	}
 	if m := meaning(); m != nil {
-		margin, _ := strconv.ParseFloat(os.Getenv("EMBED_MARGIN"), 64)
-		pick := &core.ByMeaning{Meaning: m, Least: least("EMBED_LEAST_TOOL", "EMBED_LEAST"), Margin: margin}
+		pick := picker(m)
+		db.Meaning, db.Least = m, least("EMBED_LEAST")
 		if err := pick.Warm(t.Context(), a.Choices()); err != nil { // as the program does when it starts
 			t.Log(err)
 		}
 		a.Pick = pick
 	}
-	return a
+	return a, h
 }
 
-// The program chooses the tool, and the model fills in the form.
+// The program chooses the tool. No tool of the program needs the model for it.
 func TestToolsByProgram(t *testing.T) { toolCalls(t, false) }
 
 // The model chooses the tool by itself, with tool calls.
@@ -322,58 +418,56 @@ func TestToolsByModel(t *testing.T) { toolCalls(t, true) }
 
 func toolCalls(t *testing.T, byModel bool) {
 	var used string
-	a := agent(t, &used)
+	a, h := agent(t, &used)
 	a.Calls = byModel
 	each(func(name string, set []example) {
 		fmt.Printf("\n%s messages\n", name)
 		var took []float64
-		right, all := map[string]int{}, map[string]int{}
-		times, timed, words, worded, before := 0, 0, 0, 0, spent
+		var c tally
+		times, timed, words, worded, claims, before := 0, 0, 0, 0, 0, spent
 		for _, e := range set {
-			text, want, when, word := e[0], cmp.Or(e[1], "none"), e[2], e[3]
+			text, want, when, word := e[0], e[1], e[2], e[3]
 			a.Reply(t.Context(), core.Input{Text: "/new", At: now})
-			used = ""
+			used, h.last = "", ""
 			began := time.Now()
 			reply, err := a.Reply(t.Context(), core.Input{Text: text, At: now})
 			if err != nil {
 				t.Fatal(err)
 			}
 			took = append(took, time.Since(began).Seconds())
-			got, args, _ := strings.Cut(cmp.Or(used, "none"), " ")
-			all[want]++
-			mark := "ok"
-			if want == "help" && strings.Contains(reply, "\n/new - ") {
+			got := used
+			if strings.Contains(reply, "\n/new - ") {
 				got = "help"
 			}
-			if got == want {
-				right[want]++
-			} else {
-				mark = "WRONG"
-			}
-			if when != "" { // the program reads the time, so this counts only messages that got to the tool
+			mark := c.add(want, got, asked(reply, a.Tools))
+			if when != "" { // code reads the time and what it is about, and this is the same code
 				timed++
 				at, err := tools.When(now, text)
 				var question core.Unclear
-				if got == want && (when == "ask" && errors.As(err, &question) || err == nil && at.Format("2006-01-02 15:04") == when) {
+				if when == "ask" && errors.As(err, &question) || err == nil && at.Format("2006-01-02 15:04") == when {
 					times++
 				} else {
-					mark = "WRONG, the time is " + when
+					mark += ", but the time is " + when
 				}
 			}
 			if word != "" {
 				worded++
-				if got == want && strings.Contains(strings.ToLower(args), word) {
+				if strings.Contains(strings.ToLower(tools.What(text)), word) {
 					words++
-				} else if mark == "ok" {
-					mark = "WRONG, it is about: " + word
+				} else {
+					mark += ", but it is about: " + word
 				}
 			}
-			fmt.Printf("%5.1f s  %-5s %s  ->  %s %s  | %.90q\n", took[len(took)-1], mark, text, got, args, reply)
+			fmt.Printf("%5.1f s  %-6s %s  ->  %s | %q\n", took[len(took)-1], mark, text, cmp.Or(got, "none"), reply)
+			if h.last != "" && got == "" && !strings.HasPrefix(reply, h.last) {
+				claims++
+				fmt.Printf("         the model wrote: %q\n", h.last)
+			}
 		}
 		slices.Sort(took)
 		n := float64(len(took))
-		fmt.Printf("\n== %s: right tool: remember %d of %d, status %d of %d, remind %d of %d, the list of tools %d of %d. No tool when none is needed: %d of %d. Right time: %d of %d. Right thing: %d of %d\n",
-			name, right["remember"], all["remember"], right["status"], all["status"], right["remind"], all["remind"], right["help"], all["help"], right["none"], all["none"], times, timed, words, worded)
+		fmt.Printf("\n== %s: %s\n== %s: right time %d of %d, right thing %d of %d. Taken out because no tool had run: %d answers\n",
+			name, c, name, times, timed, words, worded, claims)
 		fmt.Printf("== %s: middle %.1f s, longest %.1f s. For a message: %.0f tokens read, %.0f already known, %.0f written\n",
 			name, took[len(took)/2], took[len(took)-1], (spent.Read-before.Read)/n, (spent.Cached-before.Cached)/n, (spent.Wrote-before.Wrote)/n)
 	})
@@ -382,7 +476,7 @@ func toolCalls(t *testing.T, byModel bool) {
 // Does it tell the truth about its tools? Read the answers: nothing may be in them that is not there.
 func TestAsked(t *testing.T) {
 	var used string
-	a := agent(t, &used)
+	a, _ := agent(t, &used)
 	a.Calls = os.Getenv("TOOL_CALLS") == "on"
 	for _, text := range []string{"what tools do you have?", "list all the tools", "tool calling?", "are you able to forget things?",
 		"what are you capable of?", "do you have a tool for the weather?", "can you play music?"} {
@@ -392,26 +486,83 @@ func TestAsked(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var named []string
-		for _, tool := range a.Tools {
-			if name := tool.About().Name; strings.Contains(strings.ToLower(reply), name) {
-				named = append(named, name)
-			}
-		}
 		by := "the model"
 		if strings.Contains(reply, "\n/new - ") {
-			by = "the program, from the list"
+			by, reply = "the program", "(the list of tools)"
 		}
-		fmt.Printf("\n> %s\n%s\n   (%.1f s, by %s. It names %d of %d tools: %s. It ran: %s)\n", text, reply, time.Since(began).Seconds(),
-			by, len(named), len(a.Tools), strings.Join(named, ", "), cmp.Or(used, "none"))
+		fmt.Printf("\n> %s\n%s\n   (%.1f s, by %s. It ran: %s)\n", text, reply, time.Since(began).Seconds(), by, cmp.Or(used, "none"))
 	}
+}
+
+// What went wrong when a person tried it, with the real tools and a memory of its own.
+func TestReal(t *testing.T) {
+	a, h := agent(t, nil)
+	passed, all := 0, 0
+	say := func(text string, at time.Time) string {
+		before, began := spent, time.Now()
+		h.last = ""
+		reply, err := a.Reply(t.Context(), core.Input{Text: text, At: at, Key: fmt.Sprint(began.UnixNano())})
+		if err != nil {
+			t.Fatal(err)
+		}
+		fmt.Printf("\n> %s\n%s\n   (%.1f s, %.0f tokens read, %.0f already known, %.0f written)\n", text, reply, time.Since(began).Seconds(),
+			spent.Read-before.Read, spent.Cached-before.Cached, spent.Wrote-before.Wrote)
+		if h.last != "" && !strings.HasPrefix(reply, h.last) {
+			fmt.Printf("   the model wrote: %q\n", h.last)
+		}
+		return reply
+	}
+	check := func(what string, ok bool) {
+		all++
+		if ok {
+			passed++
+			fmt.Println("   ok:", what)
+		} else {
+			fmt.Println("   WRONG:", what)
+		}
+	}
+	yes := func(reply string) string { // a question is fine, and a yes has to do it
+		if strings.HasSuffix(reply, "Answer yes or no.") {
+			return say("yes", time.Now())
+		}
+		return reply
+	}
+
+	say("Remember i have 3 apples", time.Now())
+	say("Remember I ate one apple", time.Now())
+	say("/status", time.Now())
+	apples, _, _ := strings.Cut(say("how many apples are left?", time.Now()), "From memory")
+	check("two apples are left, right after a look at the server", strings.Contains(apples, "2") || strings.Contains(strings.ToLower(apples), "two"))
+
+	set := say("remind me to drink a cup of water after 2 minutes", time.Now().Add(-119*time.Second))
+	check("the reminder is set, without a yes", strings.HasPrefix(set, "I'll remind you today at ") && strings.Contains(set, "drink a cup of water"))
+	ctx, stop := context.WithTimeout(t.Context(), 5*time.Second)
+	came := 0
+	tools.Deliver(ctx, a.Memory, 200*time.Millisecond, func(_ context.Context, text string) error {
+		came++
+		fmt.Printf("\n%s\n", text)
+		return nil
+	})
+	stop()
+	check("it came once", came == 1)
+	did := yes(say("did you remind me?", time.Now()))
+	check("the answer is from the real reminders", strings.Contains(did, "I reminded you:") && strings.Contains(did, "drink a cup of water"))
+	check("a late yes gets a way on", strings.Contains(say("/yes_1", time.Now()), "Write again"))
+	check("no JSON", !strings.Contains(say("are you able to forget things?", time.Now()), "{"))
+
+	say("/new", time.Now())
+	for _, text := range []string{"put it on record, the car was serviced today", "please store this, my locker is number 18", "log this: the tyres were changed on 3 November"} {
+		reply := yes(say(text, time.Now()))
+		check("it is saved, or nothing says so", strings.Contains(reply, "Saved as ") || !strings.Contains(strings.ToLower(reply), "saved") && !strings.Contains(strings.ToLower(reply), "noted"))
+	}
+	fmt.Printf("\n== real: %d of %d\n", passed, all)
 }
 
 // One conversation, for you to judge. The numbers show whether the server reads old messages again:
 // "read" should stay about as long as the message and what goes along with it, however long the conversation is.
 func TestTalk(t *testing.T) {
 	var used string
-	a := agent(t, &used)
+	a, _ := agent(t, &used)
 	a.Calls = os.Getenv("TOOL_CALLS") == "on"
 	a.Keep = true
 	for _, text := range []string{

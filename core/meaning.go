@@ -56,6 +56,9 @@ var smallTalk = []string{"hi, good morning", "great, thank you", "that's funny",
 	"how many people live in France?", "how do I cook rice?", "what do you think about that?", "my brother has a new job",
 	"where did I put my glasses?", "what did I say about the trip?", "are you able to learn new things?", "who made you?"}
 
+// SmallTalk is for no tool, whatever tools there are.
+func SmallTalk() []string { return slices.Clone(smallTalk) }
+
 func (b *ByMeaning) Pick(ctx context.Context, text string, tools []Tool) (Tool, bool, error) {
 	tool, near, other, err := b.Nearest(ctx, text, tools)
 	if tool == nil || err != nil {

@@ -54,7 +54,7 @@ func (d *DB) Save(ctx context.Context, i core.Item) (id int64, err error) {
 	return id, err
 }
 
-const columns = "id, kind, text, at, coalesce(key, '')"
+const columns = "id, kind, text, at, coalesce(key, ''), 0::float8" // the last one is Near: this search has no closeness
 
 func (d *DB) Search(ctx context.Context, question string, limit int, kinds ...string) ([]core.Item, error) {
 	return d.query(ctx, `SELECT `+columns+` FROM items, websearch_to_tsquery('english', $1) q

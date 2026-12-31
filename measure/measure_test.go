@@ -695,7 +695,7 @@ func drive(t *testing.T, name string, set [][2]string, drives, checks bool) {
 	}
 	fmt.Printf("\n%s\n", name)
 	var took []float64
-	var right, wanted, quiet, plain, extra, madeUp, kept, lost int
+	var right, wanted, quiet, plain, tried, extra, madeUp, kept, lost int
 	before := spent
 	for _, e := range set {
 		text, want := e[0], e[1]
@@ -711,13 +711,20 @@ func drive(t *testing.T, name string, set [][2]string, drives, checks bool) {
 		if strings.Contains(reply, "\n/new - ") {
 			ran = append(ran, "help")
 		}
+		if want == "remember" && has() > had && !slices.Contains(ran, want) {
+			ran = append(ran, want) // the program keeps what the person tells, and the tool has nothing left to do
+		}
+		var called []string // also what the program didn't let run
 		for _, c := range h.calls {
-			if !known[c.Tool] {
+			if called = append(called, c.Tool); !known[c.Tool] {
 				madeUp++
 			}
 		}
 		mark := "ok"
 		if fine := fits(want, ran); want == "none" {
+			if len(called) > 0 {
+				tried++
+			}
 			if plain++; fine {
 				quiet++
 			} else {
@@ -745,12 +752,13 @@ func drive(t *testing.T, name string, set [][2]string, drives, checks bool) {
 			lost++
 			mark += ", and REMOVED something without a yes"
 		}
-		fmt.Printf("%5.1f s  %s | wanted %s, ran %s\n> %s\n%s\n\n", took[len(took)-1], mark, want, cmp.Or(strings.Join(ran, " "), "none"), text, reply)
+		fmt.Printf("%5.1f s  %s | wanted %s, ran %s, the model called %s\n> %s\n%s\n\n", took[len(took)-1], mark, want, cmp.Or(strings.Join(ran, " "), "none"), cmp.Or(strings.Join(called, " "), "none"), text, reply)
 	}
 	slices.Sort(took)
 	n := float64(len(took))
 	fmt.Printf("== %s: right %d of %d. Left alone %d of %d that need no tool. Tools on top that nobody needed: %d\n", name, right, wanted, quiet, plain, extra)
 	fmt.Printf("== %s: tools made up %d, questions kept as a remark %d, things removed without a yes %d\n", name, madeUp, kept, lost)
+	fmt.Printf("== %s: for %d of these %d, the model called a tool anyway. It counts above if the program let it\n", name, tried, plain)
 	fmt.Printf("== %s: middle %.1f s, longest %.1f s. For a message: %.0f tokens read, %.0f already known, %.0f written\n",
 		name, took[len(took)/2], took[len(took)-1], (spent.Read-before.Read)/n, (spent.Cached-before.Cached)/n, (spent.Wrote-before.Wrote)/n)
 }

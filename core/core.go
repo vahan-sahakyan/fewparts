@@ -68,6 +68,7 @@ type Prompt struct {
 	System   string
 	Messages []Message
 	Tools    []About // the model may call these
+	Answer   bool    // but not now: it has to answer with what it has
 }
 
 // Model writes the next message. Every implementation must pass coretest.Model.

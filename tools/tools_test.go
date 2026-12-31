@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -195,5 +196,18 @@ func TestLoadChecks(t *testing.T) {
 	}
 	if _, err := LoadChecks(path + "x"); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("got %v", err)
+	}
+}
+
+// A model may have a text from memory. Then it is there already.
+func TestNotTwice(t *testing.T) {
+	m := &coretest.FakeMemory{}
+	id, _ := m.Save(t.Context(), core.Item{Kind: core.Pinned, Text: "I live in the green house"})
+	_, err := Remember{m}.Check(t.Context(), core.Call{Text: "i live in the green house ", By: core.ByModel})
+	if err == nil || err.Error() != fmt.Sprintf("it is in memory already, as %d", id) {
+		t.Errorf("got %v", err)
+	}
+	if _, err := (Remember{m}).Check(t.Context(), core.Call{Text: "I live in the green house", By: core.ByName}); err != nil {
+		t.Errorf("the person may: %v", err)
 	}
 }

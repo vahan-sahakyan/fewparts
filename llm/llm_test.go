@@ -149,3 +149,25 @@ func TestCutOff(t *testing.T) {
 		t.Errorf("got %q, %v", m.Text, err)
 	}
 }
+
+// Who has to answer may not call a tool, and still reads the same prompt.
+func TestMustAnswer(t *testing.T) {
+	for _, must := range []bool{false, true} {
+		var in struct {
+			Tools  []any
+			Choice string `json:"tool_choice"`
+		}
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			json.NewDecoder(r.Body).Decode(&in)
+			w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"Yes."}}]}`))
+		}))
+		c := Client{URL: srv.URL, Timeout: time.Second}
+		if _, err := c.Next(t.Context(), core.Prompt{Messages: []core.Message{{Role: core.FromPerson, Text: "hi"}}, Tools: []core.About{{Name: "look"}}, Answer: must}); err != nil {
+			t.Fatal(err)
+		}
+		srv.Close()
+		if want := map[bool]string{true: "none"}[must]; in.Choice != want || len(in.Tools) != 1 {
+			t.Errorf("must answer %v: got %+v", must, in)
+		}
+	}
+}

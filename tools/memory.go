@@ -25,7 +25,7 @@ func (Remember) About() core.About {
 		Name:   "remember",
 		Does:   core.Adds,
 		What:   "Keep something that the person wants to find again later.",
-		Args:   json.RawMessage(`{"type":"object","properties":{"text":{"type":"string","description":"What to keep, in the person's own words. Leave it out to keep their whole message"}}}`),
+		Args:   json.RawMessage(`{"type":"object","properties":{"text":{"type":"string","description":"Something from earlier in this conversation, word for word. Leave it out to keep the person's last message"}}}`),
 		Starts: []string{"remember that", "remember to", "remember", "հիշիր, որ", "հիշիր որ", "հիշիր", "запомни, что", "запомни что", "запомни"},
 		Examples: []string{"don't let me forget that the lamp is in the attic", "note this down: the code is on the box",
 			"write down that I paid the plumber", "keep in mind that they close early", "save this for later", "add this to my notes",
@@ -44,13 +44,26 @@ func (Remember) About() core.About {
 // unless it is a polite way to ask for it.
 func (Remember) Fits(text string) bool { return !core.IsQuestion(text) || core.Polite(text) }
 
-func (r Remember) Check(_ context.Context, c core.Call) (string, error) {
+func (r Remember) Check(ctx context.Context, c core.Call) (string, error) {
 	text := r.text(c)
 	if text == "" {
 		return "", core.ErrEmpty
 	}
 	if utf8.RuneCountInString(text) > core.MaxText {
 		return "", core.ErrTooLong
+	}
+	if c.By == core.ByModel { // which may have it from there
+		for _, kind := range kinds {
+			all, err := r.Memory.List(ctx, kind)
+			if err != nil {
+				return "", err
+			}
+			for _, i := range all {
+				if strings.EqualFold(strings.TrimSpace(i.Text), text) {
+					return "", fmt.Errorf("it is in memory already, as %d", i.ID)
+				}
+			}
+		}
 	}
 	return "Remember: " + text, nil
 }
@@ -110,7 +123,7 @@ func (Find) About() core.About {
 		What: "Look into memory: count and list everything, or search, like /find lamp.",
 		Args: json.RawMessage(`{"type":"object","properties":{
 			"words":{"type":"string","description":"What to search for. Leave it out to list everything"},
-			"kind":{"type":"string","enum":["saved","pinned","told"],"description":"saved: on purpose. told: just said in a conversation"},
+			"pinned":{"type":"boolean","description":"true: only what goes along with every conversation"},
 			"since":{"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}$","description":"First day, like 2026-12-31"},
 			"until":{"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}$","description":"Last day"},
 			"page":{"type":"integer","description":"2 for the next entries, and so on"}}}`),
@@ -120,11 +133,12 @@ func (Find) About() core.About {
 const page = 15 // entries at once, which still fit on a phone
 
 type query struct {
-	Words, Kind, Since, Until string
-	Page                      int
+	Words, Since, Until string
+	Pinned              bool
+	Page                int
 }
 
-var kinds = map[string]string{"saved": core.Note, "pinned": core.Pinned, "told": core.Said}
+var kinds = []string{core.Note, core.Pinned, core.Said}
 
 var nextPage = regexp.MustCompile(`(?:^| )p(\d{1,4})$`)
 
@@ -161,8 +175,8 @@ func (f Find) Check(_ context.Context, c core.Call) (string, error) {
 func (f Find) Run(ctx context.Context, c core.Call) (core.Outcome, error) {
 	q, _ := f.query(c)
 	look := f.Kinds
-	if q.Kind != "" {
-		look = []string{kinds[q.Kind]}
+	if q.Pinned {
+		look = []string{core.Pinned}
 	}
 	var found []core.Item
 	if q.Words != "" {

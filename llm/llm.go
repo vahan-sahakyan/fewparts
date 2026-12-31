@@ -43,6 +43,9 @@ func (c Client) Next(ctx context.Context, p core.Prompt) (core.Message, error) {
 	in := map[string]any{"model": c.Name, "messages": messages(p)}
 	if len(p.Tools) > 0 {
 		in["tools"] = tools(p.Tools)
+		if p.Answer { // the tools stay in the prompt, so that the server doesn't have to read it again
+			in["tool_choice"] = "none"
+		}
 	}
 	var out struct {
 		Choices []struct {

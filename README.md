@@ -57,6 +57,8 @@ The program asks it for a sign of life before each message and while it works. I
 The program keeps a strong model honest, too:
 
 - **It looks before it says no.** If it answers without a look, and a tool seems right for the message, it gets one hint and one more try.
+- **Your words stay yours.** What a model keeps has to stand in the conversation, word for word. What is in memory comes from the program and says so, and a time that only the model wrote is no reason to ask you anything.
+- **It doesn't go in circles.** A model that asks the same again has to answer with what it has.
 - **It claims nothing that no tool did.** Such a sentence gets a remark, and goes if that doesn't help.
 - **Taking something away needs your yes**, for exactly the call that you see. The program asks, not the model. After a tool brought in text that others wrote, adding something needs a yes as well, because such a text can talk a model into things.
 

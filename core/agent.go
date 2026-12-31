@@ -54,6 +54,7 @@ type Agent struct {
 
 	with   Model // what takes this message
 	traits Traits
+	pinned []Item // see system
 	before string // the name of the model that answered last
 
 	begins []string // see ran
@@ -611,7 +612,10 @@ func (a *Agent) recall(ctx context.Context, in Input) ([]Item, error) {
 		return i.Kind == Said && i.Near <= in.like.General
 	})
 	pinned, err := a.Memory.List(ctx, Pinned)
-	return append(found[:min(len(found), maxRecall)], pinned...), err
+	if found, a.pinned = found[:min(len(found), maxRecall)], pinned; a.traits.Drives {
+		return found, err // the pinned ones have a place of their own, see system
+	}
+	return append(found, pinned...), err
 }
 
 // next calls the model, with Busy next to it.

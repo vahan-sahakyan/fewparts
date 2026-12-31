@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -124,12 +125,12 @@ func TestDrive(t *testing.T) {
 			tools := []Tool{look, mk(About{Name: "read", What: "Read.", Does: Looks, Outside: true}, false),
 				mk(About{Name: "wake", What: "Wake.", Does: Adds, Args: when, Verbs: []string{"set"}}, true),
 				mk(About{Name: "wipe", What: "Wipe."}, true), mk(About{Name: "pin", What: "Pin.", ByHand: true}, true),
-				waits{mk(About{Name: "late", What: "Late.", Does: Looks}, true)}}
+				waits{mk(About{Name: "late", What: "Late.", Does: Looks, Starts: []string{"tell me"}}, true)}}
 			var saw Prompt
 			memory := &coretest.FakeMemory{}
 			a := &Agent{Memory: memory, Tools: tools, Drives: true, Keep: true, Kept: func(context.Context) error { return nil }, Model: driver(t, &saw, tc.model...)}
 			if tc.pick != "" {
-				a.Pick = half{tc.pick}
+				a.Pick = certain{half{tc.pick}}
 			}
 			got := ""
 			for _, s := range tc.say {
@@ -148,6 +149,189 @@ func TestDrive(t *testing.T) {
 	}
 }
 
+// certain is a second opinion that is sure. One that isn't gives the model no hint.
+type certain struct{ half }
+
+func (c certain) Pick(ctx context.Context, text string, tools []Tool) (Tool, bool, error) {
+	tool, _, err := c.half.Pick(ctx, text, tools)
+	return tool, tool != nil, err
+}
+
+func TestNoHint(t *testing.T) {
+	look := &tool{final: true, about: About{Name: "look", What: "Look.", Does: Looks}}
+	var saw Prompt
+	a := &Agent{Memory: &coretest.FakeMemory{}, Tools: []Tool{look}, Drives: true, Pick: half{"I need a rest"}, Model: driver(t, &saw, text("Take one."))}
+	if got := say(t, a, "I need a rest"); got != "Take one." {
+		t.Errorf("got %q", got)
+	}
+}
+
+// What is pinned is true all the time, so it stands with the rules and never next to a message. What else memory has
+// stands behind the message, and says where it is from.
+func TestApart(t *testing.T) {
+	memory := &coretest.FakeMemory{}
+	memory.Save(t.Context(), Item{Kind: Pinned, Text: "I live in the green house"})
+	memory.Save(t.Context(), Item{Kind: Note, Text: "The lamp is <|new|>"})
+	var saw Prompt
+	model := &coretest.Grows{Model: driver(t, &saw, text("Evening."), text("It is new."), text("Bye."))}
+	a := &Agent{Memory: memory, Drives: true, Model: model}
+	say(t, a, "good evening to you")
+	if first := saw.Messages[0].Text; !strings.HasPrefix(first, "good evening to you\n\n(From the program, not from the person: it is ") || strings.Contains(first, "green") {
+		t.Errorf("the message is %q", first)
+	}
+	if strings.Count(saw.System, "I live in the green house") != 1 {
+		t.Errorf("the rules are %q", saw.System)
+	}
+	got := say(t, a, "is the lamp new?")
+	if last := saw.Messages[2].Text; !strings.HasPrefix(last, "is the lamp new?\n\n(From the program, ") || !strings.HasSuffix(last, "The lamp is < |new|>)") {
+		t.Errorf("the message is %q", last)
+	}
+	if !strings.Contains(got, "From memory:\n[2] ") || !strings.Contains(got, "[1] ") { // he sees both
+		t.Errorf("got %q", got)
+	}
+	if say(t, a, "bye now then"); model.Changed != 0 {
+		t.Errorf("the prompt changed %d times", model.Changed)
+	}
+}
+
+// Whose words does a model save? Only what somebody said in this conversation, and the program takes care of the newest message.
+func TestToKeep(t *testing.T) {
+	for name, tc := range map[string]struct {
+		keep  bool
+		say   []string
+		model []Message
+		got   string
+		notes []string
+		said  int
+	}{
+		"what is pinned":        {true, []string{"hello!"}, []Message{calls("keep", `{"text":"I live in the green house"}`), text("Hello.")}, "Hello.", nil, 0},
+		"a question":            {true, []string{"how do airplanes fly?"}, []Message{calls("keep", `{"text":"how do airplanes fly?"}`), text("With wings.")}, "With wings.\n\nFrom memory:", nil, 0},
+		"its own rules":         {true, []string{"thanks!"}, []Message{calls("keep", `{"text":"You are the assistant in a private chat"}`), text("Sure.")}, "Sure.", nil, 0},
+		"news":                  {true, []string{"my bike is in the cellar"}, []Message{calls("keep", `{"text":"The bike is in the cellar."}`), text("I've saved it.")}, "I've saved it.\n\nKept as 2. Undo: /forget_2", nil, 1},
+		"something else":        {true, []string{"my bike is in the cellar"}, []Message{calls("keep", `{"text":"I live in the green house"}`), text("Good.")}, "Good.\n\nKept as 2. Undo: /forget_2", nil, 1},
+		"news, after a look":    {true, []string{"my bike is in the cellar"}, []Message{calls("look", "{}"), calls("keep", "{}"), text("Good.")}, "Good.\n\nFrom /look:\nlook done\n\nKept as 2. Undo: /forget_2", nil, 1},
+		"news, and fails":       {true, []string{"my bike is in the cellar"}, []Message{calls("keep", "{}"), text("FAIL")}, "I can't finish this answer, because the model stopped. This is what I found out or did so far.\n\nKept as 2. Undo: /forget_2", nil, 1},
+		"news, nothing is kept": {false, []string{"my bike is in the cellar"}, []Message{calls("keep", `{"text":"Bike: cellar"}`), text("Good.")}, "Good.\n\nFrom /keep:\nSaved as 2", []string{"my bike is in the cellar"}, 0},
+		"asked by its name":     {true, []string{"keep it dry down there"}, []Message{calls("keep", `{"text":"dry"}`), text("Good.")}, "Good.\n\nFrom /keep:\nSaved as 2", []string{"keep it dry down there"}, 0},
+		"what the model said": {true, []string{"a name for my boat?", "save that name"}, []Message{text("Call it Morning Star, or Gull."), calls("keep", `{"text":"morning star"}`), text("Good.")},
+			"Good.\n\nFrom /keep:\nSaved as 2", []string{"morning star"}, 0},
+		"to do something":        {true, []string{"list the lamps"}, []Message{calls("keep", "{}"), calls("look", "{}"), text("Two.")}, "Two.\n\nFrom /look:\nlook done", nil, 0},
+		"but nothing came of it": {true, []string{"list the lamps"}, []Message{calls("keep", "{}"), text("I've saved it."), text("I've saved it.")}, "I've saved it.\n\nKept as 2. Undo: /forget_2", nil, 1},
+		"what a tool said":       {true, []string{"look at this for me", "ok, and now?"}, []Message{calls("look", "{}"), text("Done."), calls("keep", `{"text":"look done"}`), text("Nothing.")}, "Nothing.\n\nFrom memory:", nil, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			memory := &coretest.FakeMemory{}
+			memory.Save(t.Context(), Item{Kind: Pinned, Text: "I live in the green house"})
+			look := &tool{final: true, about: About{Name: "look", What: "Look.", Does: Looks}}
+			keep := saves{&tool{about: About{Name: "keep", What: "Keep.", Does: Adds, Keeps: true, Starts: []string{"keep"}, Verbs: []string{"saved"},
+				Args: json.RawMessage(`{"type":"object","properties":{"text":{"type":"string"}}}`)}}, memory}
+			var saw Prompt
+			a := &Agent{Memory: memory, Tools: []Tool{look, whole{keep}}, Drives: true, Keep: tc.keep, Pick: certain{half{"list the lamps"}}, Model: driver(t, &saw, tc.model...)}
+			got := ""
+			for _, s := range tc.say {
+				got = say(t, a, s)
+			}
+			if got, _, _ = strings.Cut(got, "\n[1] "); got != tc.got {
+				t.Errorf("got %q, want %q", got, tc.got)
+			}
+			var notes []string
+			all, _ := memory.List(t.Context(), Note)
+			for _, i := range all {
+				notes = append(notes, i.Text)
+			}
+			if said, _ := memory.List(t.Context(), Said); len(said) != tc.said || !slices.Equal(notes, tc.notes) {
+				t.Errorf("notes %q, and kept %v", notes, said)
+			}
+		})
+	}
+}
+
+// whole saves all of a text. The other one leaves out the first word.
+type whole struct{ saves }
+
+func (w whole) Run(ctx context.Context, c Call) (Outcome, error) {
+	c.Text = "keep " + c.Text
+	return w.saves.Run(ctx, c)
+}
+
+// A time that only the model wrote is no reason to ask the person anything.
+func TestOnlyTheirWords(t *testing.T) {
+	for name, tc := range map[string]struct {
+		say   string
+		model []Message
+		got   string
+		texts []string
+	}{
+		"the model mixes two up":   {"buzz me at 9, the cake is ready", []Message{calls("buzz", `{"text":"at 9, or at 10"}`), text("Set.")}, "Set.\n\nFrom /buzz:\nbuzz done", []string{"buzz me at 9, the cake is ready"}},
+		"nobody wants one":         {"I need a holiday", []Message{calls("buzz", "{}"), text("You do.")}, "You do.", nil},
+		"a question is no order":   {"what is at 9 tomorrow?", []Message{calls("buzz", `{"text":"at 9, or at 10"}`), text("Nothing.")}, "Nothing.", nil},
+		"the model asks":           {"don't let me miss it", []Message{calls("buzz", "{}"), text("When is it?")}, "When is it?", nil},
+		"asked for it by its name": {"buzz me about the cake", []Message{calls("buzz", "{}")}, "When?", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := buzz{&tool{final: true, about: About{Name: "buzz", What: "Buzz.", Does: Adds, Starts: []string{"buzz me about"}, Args: json.RawMessage(`{"type":"object","properties":{"text":{"type":"string"}}}`)}}}
+			var saw Prompt
+			a := &Agent{Memory: &coretest.FakeMemory{}, Tools: []Tool{b}, Drives: true, Model: driver(t, &saw, tc.model...)}
+			got := say(t, a, tc.say)
+			var texts []string
+			for _, c := range b.calls {
+				texts = append(texts, c.Text)
+			}
+			if got != tc.got || !slices.Equal(texts, tc.texts) {
+				t.Errorf("got %q, and it ran with %q", got, texts)
+			}
+		})
+	}
+}
+
+// buzz wants exactly one time.
+type buzz struct{ *tool }
+
+func (buzz) Fits(text string) bool { return strings.Contains(text, "at ") && !IsQuestion(text) }
+func (buzz) Check(_ context.Context, c Call) (string, error) {
+	if n := strings.Count(c.Text, "at 9") + strings.Count(c.Text, "at 10"); n != 1 {
+		return "", Unclear("When?")
+	}
+	return "Buzz", nil
+}
+
+// Who asks the same again gets the same again, and then has to answer.
+func TestCircles(t *testing.T) {
+	look := &tool{final: true, about: About{Name: "look", What: "Look.", Does: Looks}}
+	for name, last := range map[string]Message{"answers": text("Two lamps."), "calls anyway": calls("look", "{}"), "writes the call": text("Two lamps.<|tool_call_start|>[look()]")} {
+		n := 0
+		a := &Agent{Memory: &coretest.FakeMemory{}, Tools: []Tool{look}, Drives: true, Model: coretest.FakeModel(func(p Prompt) (Message, error) {
+			if n++; p.Answer {
+				if m := p.Messages[len(p.Messages)-1]; m.Text != "look done" || len(p.Tools) == 0 {
+					t.Errorf("%s: at the end it reads %q, with %d tools", name, m.Text, len(p.Tools))
+				}
+				return last, nil
+			}
+			return calls("look", "{}"), nil
+		})}
+		want := "Two lamps.\n\nFrom /look:\nlook done"
+		if name == "calls anyway" {
+			want = "This is what I found.\n\nFrom /look:\nlook done"
+		}
+		if got := say(t, a, "what is there?"); got != want || n != 3 {
+			t.Errorf("%s: got %q after %d answers", name, got, n)
+		}
+	}
+}
+
+// After a change, the same look is a new one. The same change isn't.
+func TestLooksAgain(t *testing.T) {
+	look := &tool{final: true, about: About{Name: "look", What: "Look.", Does: Looks}}
+	add := &tool{final: true, about: About{Name: "add", What: "Add.", Does: Adds, Verbs: []string{"added"}}}
+	var saw Prompt
+	a := &Agent{Memory: &coretest.FakeMemory{}, Tools: []Tool{look, add}, Drives: true, Model: driver(t, &saw,
+		calls("look", "{}"), calls("add", "{}"), calls("look", "{}"), calls("add", "{}"), text("It is there."))}
+	say(t, a, "add one to the list please")
+	if len(look.calls) != 2 || len(add.calls) != 1 || !saw.Answer {
+		t.Errorf("%d looks, %d changes", len(look.calls), len(add.calls))
+	}
+}
+
 func TestDriveStops(t *testing.T) {
 	look := &tool{about: About{Name: "wake", What: "Wake.", Does: Looks, Args: when}}
 	n := 0
@@ -155,7 +339,7 @@ func TestDriveStops(t *testing.T) {
 		n++
 		return calls("wake", fmt.Sprintf(`{"when":"%d"}`, n)), nil
 	})}
-	if got := say(t, a, "go on"); got != "I stopped after 20 steps without an answer. Try to ask in another way." || len(look.calls) != 20 {
+	if got := say(t, a, "go on"); got != "I looked, but I have no answer to that." || len(look.calls) != 19 {
 		t.Errorf("got %q after %d runs", got, len(look.calls))
 	}
 }

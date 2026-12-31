@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -37,10 +38,11 @@ func (a *Agent) drive(ctx context.Context, in Input) (_ string, gone bool, err e
 	limited, stop := context.WithTimeout(ctx, maxDrive)
 	defer stop()
 
-	var ran []string   // the tools that did something
-	var shown []string // what they said, for the person
-	var last Outcome   // the newest thing that was saved
-	done := map[string]bool{}
+	var ran []string            // the tools that did something
+	var shown []string          // what they said, for the person
+	var last Outcome            // the newest thing that was saved
+	done := map[string]string{} // what the model got for each call
+	marked := false             // the program has kept the message, because the model wanted to
 	answer := func(text string) string {
 		a.talk.turns[len(a.talk.turns)-1].done = len(ran) > 0
 		if last.Saved != 0 {
@@ -71,9 +73,19 @@ func (a *Agent) drive(ctx context.Context, in Input) (_ string, gone bool, err e
 	for _, about := range offered {
 		size += len(about.Name) + len(about.What) + len(about.Args) + 60
 	}
-	for range maxSteps {
+	// receipt is for the person alone, see Agent.receipt.
+	receipt := func() string {
+		if marked {
+			return a.receipt(ctx, &in, true, nil)
+		}
+		return ""
+	}
+	news := true // the last step brought something that the model didn't have yet
+	for step := range maxSteps {
 		a.talk.fit(a.room(100) - size)
-		m, err := a.next(limited, Prompt{System: a.system(), Messages: a.talk.messages(), Tools: offered})
+		// Whoever asks the same again goes in circles. Then it has to answer, and also when it has looked long enough.
+		p := Prompt{System: a.system(), Messages: a.talk.messages(), Tools: offered, Answer: !news || step == maxSteps-1}
+		m, err := a.next(limited, p)
 		if err != nil {
 			if ctx.Err() != nil {
 				return "", false, ctx.Err()
@@ -85,22 +97,35 @@ func (a *Agent) drive(ctx context.Context, in Input) (_ string, gone bool, err e
 				at = len(a.talk.turns[len(a.talk.turns)-1].messages) + 1
 				a.talk.add(Message{Role: FromModel, Text: "(No answer.)"})
 				a.talk.add(Message{Role: FromPerson, Text: remark})
+				news = true
 				continue
 			}
-			if len(ran) == 0 {
+			if len(ran) == 0 && !marked {
 				a.talk.drop()
 				return "", true, nil
 			}
-			return end("I can't finish this answer, because the model stopped. This is what I found out or did so far.", nil), false, nil
+			return end("I can't finish this answer, because the model stopped. This is what I found out or did so far.", nil) + receipt(), false, nil
 		}
 		m.Role = FromModel
+		if p.Answer { // some servers let it call a tool anyway, or write the call as text
+			if m.Calls = nil; marks.MatchString(m.Text) {
+				m.Text = m.Text[:marks.FindStringIndex(m.Text)[0]]
+			}
+			if strings.TrimSpace(m.Text) == "" {
+				m.Text = "I looked, but I have no answer to that."
+				if len(shown) > 0 {
+					m.Text = "This is what I found."
+				}
+			}
+		}
 		a.talk.add(m)
 		if len(m.Calls) == 0 {
-			if at == 0 {
+			if at == 0 && !p.Answer {
 				if remark := a.remark(m.Text, in, ran, hint); remark != "" {
 					// One more try. A remark is no word of the person, so it doesn't stay in the conversation.
 					first, at = m.Text, len(a.talk.turns[len(a.talk.turns)-1].messages)
 					a.talk.add(Message{Role: FromPerson, Text: remark})
+					news = true
 					continue
 				}
 			}
@@ -116,47 +141,72 @@ func (a *Agent) drive(ctx context.Context, in Input) (_ string, gone bool, err e
 				text = "I haven't done anything."
 			}
 			a.talk.rewrite(text)
-			receipt := ""
-			if len(ran) == 0 { // what was for a tool is no remark to keep
-				receipt = a.receipt(ctx, &in, a.keep(ctx, &in), nil)
-				if IsQuestion(in.Text) {
-					receipt += under(recalled)
-				}
+			below := receipt()
+			if len(ran) == 0 && !marked { // what was for a tool is no remark to keep
+				below = a.receipt(ctx, &in, a.keep(ctx, &in), nil)
 			}
-			return answer(text) + receipt + a.changed(), false, nil
+			if len(ran) == 0 && IsQuestion(in.Text) {
+				below += under(append(recalled, a.pinned...))
+			}
+			return answer(text) + below + a.changed(), false, nil
 		}
 
+		news = false
 		for i, call := range m.Calls {
 			call.By, call.Text, call.At, call.Key = ByModel, in.Text, in.At, in.Key
 			same := call.Tool + " " + string(call.Args)
 			if call.Key != "" {
 				call.Key += ":" + same // so that two calls are two things, also if the message comes again
 			}
-			if done[same] {
-				a.result(call, "You called this already, and what it said is above.")
+			if text, ok := done[same]; ok { // here again, because a small model doesn't look for it further up
+				a.result(call, text)
 				continue
 			}
-			outcome, bad, err := a.find(ctx, call)
+			news = true
+			tell := func(text string) {
+				done[same] = text
+				a.result(call, text)
+			}
+			keeps := false
+			if tool := a.named(call.Tool); tool != nil && tool.About().Keeps {
+				var instead string
+				if call, instead = a.toKeep(ctx, tool, call, &in, hint, &marked); instead != "" {
+					tell(instead)
+					continue
+				}
+				keeps = true
+			}
+			outcome, bad, err := a.try(ctx, call, in)
 			if err != nil {
 				return "", false, err
 			}
-			var unclear Unclear
-			if errors.As(bad, &unclear) {
-				outcome, bad = Outcome{Text: string(unclear), Unclear: true}, nil
-			}
-			if bad != nil {
-				a.result(call, "This call is wrong: "+bad.Error()+".")
+			var open leftOpen
+			switch {
+			case errors.As(bad, &open):
+				tell(open.Error())
+				continue
+			case bad != nil && keeps:
+				tell("Nothing was saved: " + bad.Error() + ".")
+				continue
+			case bad != nil:
+				tell("This call is wrong: " + bad.Error() + ".")
 				if wrong++; wrong == maxWrong {
-					return end("I could not do that: "+bad.Error()+".", m.Calls[i+1:]), false, nil
+					return end("I could not do that: "+bad.Error()+".", m.Calls[i+1:]) + receipt(), false, nil
 				}
 				continue
 			}
 			if outcome.Unclear { // it is a question for the person, and their answer goes on from there
 				a.result(call, "The program asked the person: "+outcome.Text)
 				question := end("", m.Calls[i+1:])
-				return a.talk.end(strings.TrimSpace(question + "\n\n" + outcome.Text)), false, nil
+				return a.talk.end(strings.TrimSpace(question+"\n\n"+outcome.Text)) + receipt(), false, nil
 			}
-			done[same], ran = true, append(ran, call.Tool)
+			ran = append(ran, call.Tool)
+			// A look can be worth another one after something has changed. And more reads on in the newest text.
+			does := a.named(call.Tool).About().Does
+			maps.DeleteFunc(done, func(earlier, _ string) bool {
+				name, _, _ := strings.Cut(earlier, " ")
+				return call.Tool != "more" && name == "more" || does != Looks && a.named(name) != nil && a.named(name).About().Does == Looks
+			})
 			if outcome.Saved != 0 {
 				last = outcome
 			}
@@ -166,12 +216,12 @@ func (a *Agent) drive(ctx context.Context, in Input) (_ string, gone bool, err e
 			if tool := a.named(call.Tool); tool.About().Outside {
 				a.talk.turns[len(a.talk.turns)-1].outside = true
 			}
-			if a.result(call, outcome.Text); call.Tool != "more" {
+			if tell(outcome.Text); call.Tool != "more" {
 				a.long = outcome.Text
 			}
 		}
 	}
-	return end(fmt.Sprintf("I stopped after %d steps without an answer. Try to ask in another way.", maxSteps), nil), false, nil
+	return end(fmt.Sprintf("I stopped after %d steps without an answer. Try to ask in another way.", maxSteps), nil) + receipt(), false, nil
 }
 
 // result is what the model gets to read of a tool. If that is long, it is the first part.
@@ -234,6 +284,64 @@ func (a *Agent) named(name string) Tool {
 	return nil
 }
 
+// toKeep settles whose words a tool saves that Keeps them. A model may choose something from earlier in the conversation,
+// word for word. About this message there is nothing to choose, and what stands nowhere is the model's own, or from memory.
+// If the call is not to be made, instead is what the model gets to know.
+func (a *Agent) toKeep(ctx context.Context, tool Tool, call Call, in *Input, hint Tool, marked *bool) (_ Call, instead string) {
+	started := Started(in.Text, a.Tools)
+	switch own := argument(call.Args, "text"); {
+	case started != nil && started.About().Name == call.Tool: // "remember that ...": the person chose the tool
+	case a.talk.has(own):
+		return call, ""
+	case !in.tells():
+		return call, "There is nothing to keep in this message, and nothing was saved. Just answer it."
+	case a.Keep && hint != nil: // it sounds like something to do. If nothing comes of it, the program keeps it at the end
+		return call, "Nothing was saved. If the person asks for something, call the tool for that. If not, just answer."
+	case a.Keep:
+		*marked = a.keep(ctx, in) || *marked
+		if in.kept == 0 {
+			return call, "It could not be saved."
+		}
+		return call, "The program has kept this message by itself. Nothing else was saved. Just answer it."
+	}
+	call.Args, call.By = json.RawMessage("{}"), ByProgram
+	return call, ""
+}
+
+// leftOpen is a question about a call that nobody but the model wanted, so the person doesn't get it from the program.
+type leftOpen Unclear
+
+func (l leftOpen) Error() string {
+	return "Nothing was done, because this is open: \"" + string(l) + "\" If the person wants this, ask them in your answer. If they don't, just answer them."
+}
+
+// try makes a call. If something is open, it can be because of what the model wrote, so the person's own words
+// get a try. The program asks the person only if they have called the tool by its name.
+func (a *Agent) try(ctx context.Context, call Call, in Input) (outcome Outcome, bad, err error) {
+	outcome, bad, err = a.find(ctx, call)
+	if err != nil || a.asked == nil {
+		return outcome, bad, err
+	}
+	tool := a.named(call.Tool)
+	if f, ok := tool.(Fitter); ok && f.Fits(in.Text) && argument(call.Args, "text") != "" {
+		a.asked = nil
+		call.Args = json.RawMessage("{}")
+		if outcome, bad, err = a.find(ctx, call); err != nil || a.asked == nil {
+			return outcome, bad, err
+		}
+	}
+	if s := Started(in.Text, a.Tools); s == nil || s.About().Name != call.Tool {
+		open := leftOpen(a.asked.question)
+		a.asked = nil
+		return Outcome{}, open, nil
+	}
+	var question Unclear
+	if errors.As(bad, &question) {
+		outcome, bad = Outcome{Text: string(question), Unclear: true}, nil
+	}
+	return outcome, bad, nil
+}
+
 // find looks up the tool of a call that the model made, and uses it.
 func (a *Agent) find(ctx context.Context, call Call) (Outcome, error, error) {
 	tool := a.named(call.Tool)
@@ -254,7 +362,7 @@ func (a *Agent) look(ctx context.Context, in *Input) Tool {
 	if a.Pick == nil {
 		return nil
 	}
-	tool, _, err := a.Pick.Pick(ctx, in.Text, a.Choices())
+	tool, sure, err := a.Pick.Pick(ctx, in.Text, a.Choices())
 	if err == nil {
 		in.like, err = a.Pick.Weigh(ctx, in.Text, a.Choices())
 	}
@@ -262,7 +370,7 @@ func (a *Agent) look(ctx context.Context, in *Input) Tool {
 		log.Print("no second opinion: ", err)
 		return nil
 	}
-	if tool == nil || tool.About().ByHand || tool.About().Keeps && a.Keep {
+	if tool == nil || !sure || tool.About().ByHand || tool.About().Keeps && a.Keep {
 		return nil
 	}
 	return tool
@@ -285,7 +393,7 @@ func (a *Agent) empty(text string, in Input, ran []string) (all []string) {
 	for _, sentence := range sentences.FindAllString(text, -1) {
 		if slices.ContainsFunc(a.Tools, func(t Tool) bool {
 			about := t.About()
-			kept := about.Keeps && a.Keep && in.tells() && len(ran) == 0 // the program does that right after
+			kept := about.Keeps && a.Keep && in.tells() && (len(ran) == 0 || in.kept != 0) // the program does that, or has done it
 			return !kept && !slices.Contains(ran, about.Name) && claims(sentence, about.Verbs)
 		}) {
 			all = append(all, sentence)

@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -73,6 +74,22 @@ func (t *talk) forget(id int64) {
 	t.turns = slices.DeleteFunc(t.turns[:t.read], about)
 	t.read = len(t.turns)
 	t.turns = append(t.turns, unread...)
+}
+
+// has says whether somebody wrote these words before the last turn: the person, or the model. What a tool said doesn't count.
+func (t *talk) has(text string) bool {
+	words := plain(text)
+	in := func(all []string) bool {
+		for i := range len(all) - len(words) + 1 {
+			if slices.Equal(all[i:i+len(words)], words) {
+				return true
+			}
+		}
+		return false
+	}
+	return len(words) > 0 && slices.ContainsFunc(t.turns[:len(t.turns)-1], func(turn turn) bool {
+		return in(plain(turn.said)) || slices.ContainsFunc(turn.messages, func(m Message) bool { return m.Role == FromModel && in(plain(m.Text)) })
+	})
 }
 
 func (t *talk) add(m Message) {
@@ -247,6 +264,10 @@ func (a *Agent) system() string {
 		if a.Keep {
 			text += "\n- What the person tells you is kept by the program, without a tool."
 		}
+		if len(a.pinned) > 0 { // they are true all the time, so they don't belong to any message
+			list, _ := lines(a.pinned, a.room(20))
+			text += "\nThe person wrote this for every conversation, so \"I\" in it is the person. It is in memory already:\n" + clean(strings.TrimSpace(list))
+		}
 	} else if len(a.Tools) > 0 {
 		var names []string
 		for _, tool := range a.Tools {
@@ -293,16 +314,23 @@ func (a *Agent) compose(text string, recalled []Item) (string, []Item) {
 		new := slices.DeleteFunc(slices.Clone(a.talk.turns[a.talk.read:]), func(t turn) bool { return t.said != "" })
 		a.talk.turns = append(a.talk.turns[:a.talk.read], new...)
 	}
-	sent := ""
 	along := a.talk.fresh(recalled)
-	if len(along) > 0 {
-		list, n := lines(along, a.room(20))
-		sent = "What I told you before:\n" + list + "\nMy message: " // in the person's words, like the rest
-		along = along[:n]
+	list, n := lines(along, a.room(20))
+	along, text = along[:n], cut(text, a.room(22))
+	sent, now := text, "it is "+time.Now().Format("Monday, 2 January 2006, 15:04")+"."
+	switch {
+	case a.traits.Drives:
+		// Their message comes first and alone. A model that can act takes everything in front of it for news from the
+		// person, and saves it again.
+		if list != "" {
+			now += " This is in memory already, and may help:\n" + strings.TrimSpace(list)
+		}
+		sent += "\n\n(From the program, not from the person: " + now + ")"
+	case list != "":
+		sent = "What I told you before:\n" + list + "\nMy message: " + sent // in the person's words, like the rest
 	}
-	sent += cut(text, a.room(22))
-	if a.traits.Drives || asksTime.MatchString(text) && aboutTime.MatchString(text) {
-		sent += "\n(It is " + time.Now().Format("Monday, 2 January 2006, 15:04") + ".)"
+	if !a.traits.Drives && asksTime.MatchString(text) && aboutTime.MatchString(text) {
+		sent += "\n(It" + now[2:] + ")"
 	}
 	return clean(sent), along
 }
@@ -319,6 +347,10 @@ func lines(items []Item, room int) (text string, n int) {
 		room -= len(line)
 	}
 	return text, n
+}
+
+func plain(text string) []string {
+	return strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
 }
 
 // Model servers read these marks as the end of a message or the start of a tool call.

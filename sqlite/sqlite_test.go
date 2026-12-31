@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -323,4 +324,25 @@ type counts struct {
 func (c *counts) Vectors(ctx context.Context, kind core.TextKind, texts ...string) ([][]float32, error) {
 	c.texts += len(texts)
 	return c.FakeMeaning.Vectors(ctx, kind, texts...)
+}
+
+// What was deleted is not in the file any more either.
+func TestReallyGone(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "notes.db")
+	db := openTest(t, path)
+	const secret = "behind the green door"
+	id, err := db.Save(t.Context(), core.Item{Kind: core.Note, Text: secret, At: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	long := []byte(strings.Repeat(secret+" ", 1000))
+	db.SaveTalk(t.Context(), "a", nil, long)
+	db.SaveTalk(t.Context(), "a", long, []byte("short"))
+	if err := db.Delete(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	if raw, err := os.ReadFile(path); err != nil || strings.Contains(string(raw), secret) {
+		t.Errorf("it is still in the file, %v", err)
+	}
 }

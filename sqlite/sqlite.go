@@ -118,7 +118,7 @@ func Open(ctx context.Context, path string) (*DB, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
-	db, err := open(path, "busy_timeout(5000)", "journal_mode(WAL)", "synchronous(FULL)")
+	db, err := open(path, "busy_timeout(5000)", "journal_mode(WAL)", "synchronous(FULL)", "secure_delete(ON)") // what is forgotten is overwritten
 	if err != nil {
 		return nil, err
 	}

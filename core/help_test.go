@@ -10,8 +10,8 @@ import (
 
 // What the assistant says about its tools follows the tools that are there.
 func TestKnowsItsTools(t *testing.T) {
-	lamp := &tool{final: true, about: About{Name: "lamp", What: "Switch the lamp."}}
-	kettle := &tool{final: true, about: About{Name: "kettle", What: "Boil water."}}
+	lamp := &tool{final: true, about: About{Name: "lamp", What: "Switch the lamp.", Does: Looks}}
+	kettle := &tool{final: true, about: About{Name: "kettle", What: "Boil water.", Does: Looks}}
 	system := ""
 	a := &Agent{Memory: &coretest.FakeMemory{}, Pick: &ByMeaning{Meaning: &coretest.FakeMeaning{}, Least: 0.6},
 		Model: coretest.FakeModel(func(p Prompt) (Message, error) { system = p.System; return text("Hello."), nil })}
@@ -38,5 +38,23 @@ func TestKnowsItsTools(t *testing.T) {
 	}
 	if len(lamp.calls)+len(kettle.calls) != 0 {
 		t.Error("asking about the tools has run one")
+	}
+}
+
+func TestClash(t *testing.T) {
+	named := func(names ...string) *Agent {
+		a := &Agent{}
+		for _, n := range names {
+			a.Tools = append(a.Tools, &tool{about: About{Name: n}})
+		}
+		return a
+	}
+	if err := named("lamp", "kettle").Clash(); err != nil {
+		t.Error(err)
+	}
+	for _, name := range []string{"lamp", "help", "new", "yes", "start"} {
+		if err := named("lamp", name).Clash(); err == nil || !strings.Contains(err.Error(), "/"+name) {
+			t.Errorf("a second /%s: got %v", name, err)
+		}
 	}
 }

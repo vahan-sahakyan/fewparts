@@ -17,11 +17,9 @@ import (
 func TestContract(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
-			Model      string
-			Messages   []message
-			Tools      []struct{ Function struct{ Name string } }
-			ToolChoice string         `json:"tool_choice"`
-			Format     map[string]any `json:"response_format"`
+			Model    string
+			Messages []message
+			Tools    []struct{ Function struct{ Name string } }
 		}
 		json.NewDecoder(r.Body).Decode(&in)
 		if r.URL.Path != "/v1/chat/completions" || r.Header.Get("Authorization") != "Bearer secret" ||
@@ -31,8 +29,6 @@ func TestContract(t *testing.T) {
 		last := in.Messages[len(in.Messages)-1]
 		reply := map[string]any{"role": "assistant", "content": " Hello \n"}
 		switch {
-		case in.Format != nil:
-			reply["content"] = `{"color":"blue"}`
 		case last.Role == "tool":
 			if before := in.Messages[len(in.Messages)-2]; len(before.Calls) != 1 || before.Calls[0].ID != last.CallID || before.Calls[0].Function.Arguments != `{"color":"blue"}` {
 				t.Errorf("the result does not follow its call: %+v", in.Messages)
@@ -91,8 +87,11 @@ func TestFailures(t *testing.T) {
 	}{
 		"error status": {func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "loading model", 503) }, "loading model"},
 		"not JSON":     {func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("<html>")) }, "invalid character"},
-		"no answer":    {func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte(`{"choices":[]}`)) }, "empty answer"},
-		"too slow":     {func(_ http.ResponseWriter, r *http.Request) { time.Sleep(200 * time.Millisecond) }, "deadline"},
+		"no answer":    {func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte(`{"choices":[]}`)) }, "no answer"},
+		"only thought": {func(w http.ResponseWriter, _ *http.Request) {
+			w.Write([]byte(`{"choices":[{"finish_reason":"length","message":{"role":"assistant","content":"","reasoning_content":"Hm. Well"}}]}`))
+		}, "no answer: it reached the limit of the server"},
+		"too slow": {func(_ http.ResponseWriter, r *http.Request) { time.Sleep(200 * time.Millisecond) }, "deadline"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			srv := httptest.NewServer(tc.handler)
@@ -137,5 +136,38 @@ func TestTwoInARow(t *testing.T) {
 			t.Errorf("strict %v: sent %q", strict, got)
 		}
 		s.Close()
+	}
+}
+
+func TestCutOff(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Write([]byte(`{"choices":[{"finish_reason":"length","message":{"role":"assistant","content":"The first thing is"}}]}`))
+	}))
+	defer srv.Close()
+	m, err := Client{URL: srv.URL, Timeout: time.Second}.Next(t.Context(), core.Prompt{Messages: []core.Message{{Role: core.FromPerson, Text: "hi"}}})
+	if err != nil || m.Text != "The first thing is ..." {
+		t.Errorf("got %q, %v", m.Text, err)
+	}
+}
+
+// Who has to answer may not call a tool, and still reads the same prompt.
+func TestMustAnswer(t *testing.T) {
+	for _, must := range []bool{false, true} {
+		var in struct {
+			Tools  []any
+			Choice string `json:"tool_choice"`
+		}
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			json.NewDecoder(r.Body).Decode(&in)
+			w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"Yes."}}]}`))
+		}))
+		c := Client{URL: srv.URL, Timeout: time.Second}
+		if _, err := c.Next(t.Context(), core.Prompt{Messages: []core.Message{{Role: core.FromPerson, Text: "hi"}}, Tools: []core.About{{Name: "look"}}, Answer: must}); err != nil {
+			t.Fatal(err)
+		}
+		srv.Close()
+		if want := map[bool]string{true: "none"}[must]; in.Choice != want || len(in.Tools) != 1 {
+			t.Errorf("must answer %v: got %+v", must, in)
+		}
 	}
 }

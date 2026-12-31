@@ -4,6 +4,7 @@ package remind
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -42,7 +43,9 @@ type Remind struct {
 func (Remind) About() core.About {
 	return core.About{
 		Name: "remind",
+		Does: core.Adds,
 		What: "Remind the person of something at a time they name, once or every day, week or month.",
+		Args: json.RawMessage(`{"type":"object","properties":{"text":{"type":"string","description":"One sentence with the time and what it is about, like: remind me tomorrow at 9 to call mom. Leave it out to use the person's message"}}}`),
 		Starts: []string{"remind me", "wake me up", "wake me", "set a reminder", "set me a reminder", "set an alarm", "set a timer",
 			"հիշեցրու ինձ", "հիշեցրու", "напомни мне", "напомни"},
 		Examples: []string{"I have to call the bank on Monday at ten, tell me then", "ping me in an hour", "wake me up at seven",
@@ -127,7 +130,7 @@ func day(t, now time.Time) string {
 type List struct{ Store Store }
 
 func (List) About() core.About {
-	return core.About{Name: "reminders", What: "List the reminders: those still to come, and those that the person already got.",
+	return core.About{Name: "reminders", Does: core.Looks, What: "List the reminders: those still to come, and those that the person already got.",
 		Examples: []string{"which reminders do I have?", "have you reminded me already?", "is my reminder set?", "what did you want to remind me of?",
 			"when will you remind me?", "did my reminder go off?", "show me my reminders"},
 		Others: []string{"what is a reminder?", "you remind me of my brother", "do you remember me?"},
@@ -180,18 +183,43 @@ func capital(text string) string { return strings.ToUpper(text[:1]) + text[1:] }
 type Cancel struct{ Store Store }
 
 func (Cancel) About() core.About {
-	return core.About{Name: "cancel", What: "Take a reminder away by its number, like /cancel 12."}
+	return core.About{Name: "cancel", What: "Take a reminder away by its number, like /cancel 12.",
+		Args:  json.RawMessage(`{"type":"object","properties":{"number":{"type":"integer","description":"The number of the reminder, from reminders"}},"required":["number"]}`),
+		Verbs: []string{"cancelled", "canceled"}}
 }
 
-func (Cancel) Check(_ context.Context, c core.Call) (string, error) {
-	if _, err := strconv.ParseInt(c.Text, 10, 64); err != nil {
+func (k Cancel) Check(ctx context.Context, c core.Call) (string, error) {
+	id, err := number(c)
+	if err != nil {
 		return "", errors.New("put the number after it, like this: /cancel 12")
 	}
-	return "Cancel " + c.Text, nil
+	if c.By == core.ByName {
+		return fmt.Sprintf("Cancel %d", id), nil
+	}
+	all, err := k.Store.Reminders(ctx)
+	if err != nil {
+		return "", err
+	}
+	for _, r := range all {
+		if r.ID == id {
+			return fmt.Sprintf("This reminder would be cancelled: %s", r.Text), nil
+		}
+	}
+	return "", fmt.Errorf("there is no reminder %d. Look with reminders", id)
+}
+
+// number reads which reminder is meant, from the model or from behind the slash.
+func number(c core.Call) (int64, error) {
+	if c.By == core.ByModel {
+		var args struct{ Number int64 }
+		err := json.Unmarshal(c.Args, &args)
+		return args.Number, err
+	}
+	return strconv.ParseInt(c.Text, 10, 64)
 }
 
 func (k Cancel) Run(ctx context.Context, c core.Call) (core.Outcome, error) {
-	id, _ := strconv.ParseInt(c.Text, 10, 64)
+	id, _ := number(c)
 	err := k.Store.DeleteReminder(ctx, id)
 	if errors.Is(err, core.ErrNotFound) {
 		return core.Outcome{Text: fmt.Sprintf("There is no reminder %d.", id), Final: true}, nil

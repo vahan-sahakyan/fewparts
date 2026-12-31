@@ -34,9 +34,10 @@ You just write to it:
 | `Remind me every weekday at 8:15 to pack lunch` | the same, again and again. Also `every 2 hours`, `every monday and friday`, `every month on the 5th` or `every 14 march` |
 | `Did you remind me?` | tells you what came and what is still to come, from the reminders themselves |
 | something it isn't sure about | gets a question like `Should I save that?`. Answer yes or no |
-| `What can you do?` | needs a model for meanings too. `/help` always works. The list is made from the tools that are there |
-| `How is the server doing?` | needs a [model for meanings](local-model.md). `/status` always works |
-| `/find lamp`, `/forget 12`, `/pin TEXT`, `/reminders`, `/cancel 7` | without the model |
+| `What can you do?`, `which model are you?` | says what it runs in, which model answers, how much is in memory, and lists its tools, all from what is really there. `/help` always works |
+| `What do you have memorized?` | shows the entries, as they are. With a strong model, also `what did I tell you since Monday?` |
+| `How is the server doing?` | needs a strong model or a [model for meanings](local-model.md). `/status` always works. For more, like waiting updates, [write a list of checks](checks.md) |
+| `/find`, `/find lamp`, `/forget 12`, `/pin TEXT`, `/reminders`, `/cancel 7` | without the model |
 | `/new` | forgets the conversation, but not what is in memory |
 
 Tell the model who it is, and set your time zone, in `~/.config/fewparts.env`:

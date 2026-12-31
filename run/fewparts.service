@@ -8,7 +8,9 @@ EnvironmentFile=%h/.config/fewparts.env
 Restart=on-failure
 # Slow enough that systemd never gives up (its limit is 5 starts in 10 seconds).
 RestartSec=3
-MemoryMax=64M
+# The program needs about 20 MB. The rest is for the commands of its checks. If one takes more, it should stop alone (from the manual, not tested).
+MemoryMax=256M
+OOMPolicy=continue
 Environment=GOMEMLIMIT=48MiB
 NoNewPrivileges=yes
 

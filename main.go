@@ -4,6 +4,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -12,6 +13,8 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"syscall"
@@ -30,6 +33,7 @@ const usage = `usage:
   fewparts say TEXT     say one thing and print the reply
   fewparts serve        the Telegram bot, if there is one, and HTTP on FEWPARTS_ADDR
   fewparts telegram     connect a Telegram bot that answers only you
+  fewparts checks       run every check from FEWPARTS_CHECKS once and show what comes out
   fewparts backup DIR   write a checked copy of the memory into DIR and keep the newest 7
   fewparts back         make the memory fit the version before this one. Stop the service first
 
@@ -37,6 +41,8 @@ settings, from the environment:
   FEWPARTS_DB     ~/.local/share/fewparts/memory.db
   FEWPARTS_ADDR   127.0.0.1:8080
   FEWPARTS_TOKEN  required by serve
+  DRIVER_URL      a strong model that calls the tools itself, for example on another computer. If it is out of reach, MODEL_URL takes over
+  DRIVER_NAME, DRIVER_KEY, DRIVER_TIMEOUT (60s), DRIVER_CONTEXT (8192, of which a quarter stays free for thinking and the answer)
   MODEL_URL       for example http://127.0.0.1:8081/v1; empty means no model
   MODEL_NAME, MODEL_KEY, MODEL_TIMEOUT (90s)
   MODEL_CONTEXT   how many tokens the model can read at once (2048)
@@ -47,9 +53,10 @@ settings, from the environment:
   EMBED_LEAST_TOOL   the same for choosing a tool (EMBED_LEAST)
   EMBED_MARGIN    how much nearer than small talk a tool has to be to run at once (0.1)
   EMBED_UNSURE    how much farther it may be and still get a question like "Should I save that?" (0)
-  TOOL_CALLS      on: the model chooses the tools. off, the default: the program does, and the model fills in the rest
+  TOOL_CALLS      on: the model at MODEL_URL calls the tools itself, too. off, the default: the program picks them
   KEEP_SAID       off: keep only what you save, and say so. Otherwise what you tell the bot is kept, and a later conversation can find it
   REMIND_ALARM    systemd: the system wakes the program for the next reminder. Empty: the program does it itself
+  FEWPARTS_CHECKS the looks at this machine that it may take, see recipes/checks.md (~/.config/fewparts-checks.json, if there is one)
   TZ              your time zone, for example Europe/Paris, if the server runs on another
   TELEGRAM_TOKEN, TELEGRAM_OWNER   written by "fewparts telegram"
 `
@@ -88,13 +95,24 @@ func run(ctx context.Context, args []string) error {
 		return sqlite.Back(ctx, path)
 	}
 
+	var checks []tools.Check
+	if command != "backup" { // which has to work with a mistake in the list, too
+		if checks, err = loadChecks(filepath.Join(home, ".config/fewparts-checks.json")); err != nil {
+			return err
+		}
+	}
+
+	if command == "checks" && text == "" { // it leaves the memory alone
+		return tryChecks(ctx, os.Stdout, checks)
+	}
+
 	// The parts. Swap one by changing its line.
 	db, err := sqlite.Open(ctx, path)
 	if err != nil {
 		return err
 	}
 	defer db.Close()
-	model, timeout, room, err := pickModel()
+	models, timeout, err := pickModels()
 	if err != nil {
 		return err
 	}
@@ -127,26 +145,25 @@ func run(ctx context.Context, args []string) error {
 	newAgent := func() *core.Agent {
 		a := &core.Agent{
 			Memory: db,
-			Model:  model,
-			Room:   room,
+			Self:   self(),
 			About:  os.Getenv("MODEL_ABOUT"),
 			Keep:   os.Getenv("KEEP_SAID") != "off",
-			Calls:  os.Getenv("TOOL_CALLS") == "on",
-			Tools: []core.Tool{
-				tools.Remember{Memory: db},
-				tools.Pin{Memory: db},
-				tools.Find{Memory: db, Kinds: []string{core.Note, core.Pinned, core.Said}},
-				tools.Forget{Memory: db},
-				tools.Status{},
-			},
+			Tools:  allTools(db, checks, nil),
+		}
+		if len(models.Servers) > 0 {
+			a.Model, a.Tools = models, allTools(db, checks, models.Lines)
 		}
 		if pick != nil { // a nil pointer in an interface is not nil
 			a.Pick = pick
 		}
 		if os.Getenv("TELEGRAM_TOKEN") != "" { // the only way in that can speak first
-			a.Tools = append(a.Tools, remind.Remind{Store: db, Changed: worker.Changed}, remind.List{Store: db}, remind.Cancel{Store: db})
+			a.Tools = append(a.Tools, reminders(db, worker.Changed)...)
 		}
 		return a
+	}
+
+	if err := clash(checks); err != nil {
+		return err
 	}
 
 	switch {
@@ -195,18 +212,103 @@ func run(ctx context.Context, args []string) error {
 	return nil
 }
 
-func pickModel() (model core.Model, timeout time.Duration, room int, err error) {
-	if timeout, err = time.ParseDuration(env("MODEL_TIMEOUT", "90s")); err != nil {
-		return nil, 0, 0, fmt.Errorf("MODEL_TIMEOUT: %w", err)
+func allTools(db *sqlite.DB, checks []tools.Check, models func(context.Context) []string) []core.Tool {
+	all := []core.Tool{
+		tools.Remember{Memory: db},
+		tools.Pin{Memory: db},
+		tools.Find{Memory: db, Kinds: []string{core.Note, core.Pinned, core.Said}},
+		tools.Forget{Memory: db},
+		tools.Status{Checks: checks, Models: models},
 	}
-	tokens, err := strconv.Atoi(env("MODEL_CONTEXT", "2048"))
-	if err != nil || tokens < 1024 {
-		return nil, 0, 0, errors.New("MODEL_CONTEXT must be a number of tokens, at least 1024")
+	for _, c := range checks {
+		all = append(all, c)
 	}
-	if url := os.Getenv("MODEL_URL"); url != "" {
-		model = llm.Client{URL: url, Name: os.Getenv("MODEL_NAME"), Key: os.Getenv("MODEL_KEY"), Timeout: timeout}
+	return all
+}
+
+func reminders(db *sqlite.DB, changed func()) []core.Tool {
+	return []core.Tool{remind.Remind{Store: db, Changed: changed}, remind.List{Store: db}, remind.Cancel{Store: db}}
+}
+
+// loadChecks reads the list for this machine. Without a setting, there may be none.
+func loadChecks(usual string) ([]tools.Check, error) {
+	if path := os.Getenv("FEWPARTS_CHECKS"); path != "" {
+		return tools.LoadChecks(path)
 	}
-	return model, timeout, (tokens - 300) * 5 / 2, nil // 300 for the answer, and see core.Agent
+	checks, err := tools.LoadChecks(usual)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	return checks, err
+}
+
+// clash looks at all tools that there can be, also if the reminders are off.
+func clash(checks []tools.Check) error {
+	return (&core.Agent{Tools: append(allTools(nil, checks, nil), reminders(nil, nil)...)}).Clash()
+}
+
+// tryChecks runs each check once, for the person who wrote the list.
+func tryChecks(ctx context.Context, out io.Writer, checks []tools.Check) error {
+	if err := clash(checks); err != nil {
+		return err
+	}
+	if len(checks) == 0 {
+		fmt.Fprintln(out, "There are no checks for this machine. See recipes/checks.md.")
+	}
+	for _, c := range checks {
+		began := time.Now()
+		o, err := c.Run(ctx, core.Call{})
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "/%s - %s\n%q, %.1f s\n%s\n\n", c.Name, c.What, c.Argv, time.Since(began).Seconds(), o.Text)
+	}
+	return nil
+}
+
+// pickModels makes the line of models, the strong one first. slowest is how long one message can take.
+func pickModels() (line *llm.Line, slowest time.Duration, err error) {
+	line = &llm.Line{}
+	slowest = 3 * time.Minute // see core.Agent: a model that drives stops after that
+	for _, m := range []struct {
+		name, timeout, context string
+		drives                 bool
+	}{{"DRIVER", "60s", "8192", true}, {"MODEL", "90s", "2048", os.Getenv("TOOL_CALLS") == "on"}} {
+		url := os.Getenv(m.name + "_URL")
+		if url == "" {
+			continue
+		}
+		timeout, err := time.ParseDuration(env(m.name+"_TIMEOUT", m.timeout))
+		if err != nil {
+			return nil, 0, fmt.Errorf("%s_TIMEOUT: %w", m.name, err)
+		}
+		tokens, err := strconv.Atoi(env(m.name+"_CONTEXT", m.context))
+		if err != nil || tokens < 1024 {
+			return nil, 0, fmt.Errorf("%s_CONTEXT must be a number of tokens, at least 1024", m.name)
+		}
+		slowest += timeout
+		answer := 300 // tokens that stay free for it
+		if m.drives { // such a model may think first, and that takes the same room
+			answer = tokens / 4
+		}
+		line.Servers = append(line.Servers, llm.Server{Drives: m.drives, Room: (tokens - answer) * 5 / 2, // see core.Agent
+			Client: llm.Client{URL: url, Name: os.Getenv(m.name + "_NAME"), Key: os.Getenv(m.name + "_KEY"), Timeout: timeout}})
+	}
+	return line, slowest, nil
+}
+
+// self says what runs here, from what the program finds out about itself.
+func self() string {
+	version := "of an unknown version"
+	if info, ok := debug.ReadBuildInfo(); ok {
+		for _, s := range info.Settings {
+			if s.Key == "vcs.revision" {
+				version = "version " + s.Value[:min(7, len(s.Value))]
+			}
+		}
+	}
+	host, _ := os.Hostname()
+	return fmt.Sprintf("fewparts, a harness for language models, %s, on the computer %s (%s)", version, cmp.Or(host, "without a name"), runtime.GOOS)
 }
 
 // chat is the shortest way in: one line is one message.

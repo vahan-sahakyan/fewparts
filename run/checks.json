@@ -1,0 +1,24 @@
+[
+  {
+    "name": "updates",
+    "what": "List the updates that are waiting.",
+    "run": ["apt", "-qq", "list", "--upgradable"],
+    "none": "Updates: none waiting, as far as the machine knew when it last looked for some."
+  },
+  {
+    "name": "failed",
+    "what": "List what failed in the system, outside your own services.",
+    "run": ["systemctl", "list-units", "--failed", "--plain", "--no-legend"],
+    "none": "System: nothing has failed."
+  },
+  {
+    "name": "services",
+    "what": "List your services that are running.",
+    "run": ["systemctl", "--user", "list-units", "--type=service", "--state=running", "--plain", "--no-legend"]
+  },
+  {
+    "name": "timers",
+    "what": "Show what runs on a schedule, and when it ran last.",
+    "run": ["systemctl", "--user", "list-timers", "--all", "--no-legend"]
+  }
+]

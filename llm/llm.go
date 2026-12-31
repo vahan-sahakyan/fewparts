@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -44,16 +43,14 @@ func (c Client) Next(ctx context.Context, p core.Prompt) (core.Message, error) {
 	in := map[string]any{"model": c.Name, "messages": messages(p)}
 	if len(p.Tools) > 0 {
 		in["tools"] = tools(p.Tools)
-	}
-	if len(p.Form) > 0 {
-		in["response_format"] = map[string]any{"type": "json_schema", "json_schema": map[string]any{"name": "form", "schema": p.Form}}
-		if len(p.Tools) > 0 {
-			in["tool_choice"] = "none" // the tools stay in the prompt, so that the server need not read it again
+		if p.Answer { // the tools stay in the prompt, so that the server doesn't have to read it again
+			in["tool_choice"] = "none"
 		}
 	}
 	var out struct {
 		Choices []struct {
 			Message message `json:"message"`
+			Finish  string  `json:"finish_reason"`
 		} `json:"choices"`
 	}
 	err := c.post(ctx, "/chat/completions", in, &out)
@@ -66,7 +63,7 @@ func (c Client) Next(ctx context.Context, p core.Prompt) (core.Message, error) {
 		return core.Message{}, err
 	}
 	if len(out.Choices) == 0 {
-		return core.Message{}, errors.New("model server: empty answer")
+		return core.Message{}, core.ErrNoAnswer
 	}
 	got := out.Choices[0].Message
 	// The text goes back to the server as it came, or it would have to read it again.
@@ -81,8 +78,14 @@ func (c Client) Next(ctx context.Context, p core.Prompt) (core.Message, error) {
 		}
 		m.Calls = append(m.Calls, core.Call{ID: one.ID, Tool: one.Function.Name, Args: json.RawMessage(args)})
 	}
-	if strings.TrimSpace(m.Text) == "" && len(m.Calls) == 0 {
-		return core.Message{}, errors.New("model server: empty answer")
+	cut := out.Choices[0].Finish == "length"
+	switch {
+	case strings.TrimSpace(m.Text) == "" && len(m.Calls) == 0 && cut:
+		return core.Message{}, fmt.Errorf("%w: it reached the limit of the server while it was thinking", core.ErrNoAnswer)
+	case strings.TrimSpace(m.Text) == "" && len(m.Calls) == 0:
+		return core.Message{}, core.ErrNoAnswer
+	case cut && len(m.Calls) == 0:
+		m.Text += " ..." // so that nobody takes half an answer for a whole one
 	}
 	return m, nil
 }
@@ -144,11 +147,7 @@ func tools(all []core.About) []any {
 		if len(args) == 0 {
 			args = json.RawMessage(`{"type":"object","properties":{}}`)
 		}
-		what := t.What
-		if t.Hint != "" {
-			what += " " + t.Hint
-		}
-		out = append(out, map[string]any{"type": "function", "function": map[string]any{"name": t.Name, "description": what, "parameters": args}})
+		out = append(out, map[string]any{"type": "function", "function": map[string]any{"name": t.Name, "description": t.What, "parameters": args}})
 	}
 	return out
 }

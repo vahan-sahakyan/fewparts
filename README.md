@@ -7,17 +7,17 @@ So fewparts turns it around: **code does what code can do, and the model does on
 
 - **One loop.** It builds a prompt that fits, asks the model, checks and runs a tool, and gives the result back. You can read all of it in `core/`.
 - **Every part swaps.** Model, memory, tools and the chat app sit behind small interfaces. A shared test for each one makes a swap safe.
-- **Real tool calls**, checked before they run. A bad call never runs, and the model gets one more try. If it isn't sure which tool you mean, it asks.
+- **Real tool calls**, one after the other, checked before they run. A bad call never runs, and the model gets another try.
 - **No false claims.** A small model says "I've saved that" when nothing was saved. So the program keeps what you tell it, and marks the message. No mark means that it wasn't kept, whatever the model says. It also knows which tools ran, and takes out what claims more.
 - **It reads little.** A conversation only grows at its end, so a model server that keeps what it read has to read only your new message.
-- **One binary, one file.** About 4,600 lines, about 20 MB of memory, no containers. SQLite is built in.
+- **One binary, one file.** About 6,200 lines, about 20 MB of memory, no containers. SQLite is built in.
 
 ```
 you ──> way in ──────> loop ──────> model
         Telegram       │   ▲        llama.cpp, Ollama, a paid API
         HTTP           ▼   │
         terminal     check, ask,
-                     run a tool ──> tools      remember, find, status, remind, yours
+                     run a tool ──> tools      remember, find, status, checks, remind, yours
                          │
                          ├────────> memory     SQLite, by words and by meaning
                          └────────> reminders  the same file, and an alarm that wakes the program
@@ -43,14 +43,26 @@ Without a model, commands and messages that start with "remember" still work.
 
 ## Who chooses the tool
 
-| | `TOOL_CALLS=off`, the default | `TOOL_CALLS=on` |
-|---|---|---|
-| Who chooses | the program: by a command, by how a message starts, or by its meaning | the model, with tool calls |
-| What the model does | fills in a form, if the tool needs one. The server makes sure that it fits | chooses the tool and writes the arguments |
-| Costs | nothing for messages without a tool | the model reads every tool's description once for a conversation |
-| Good for | about 1 to 4 billion parameters | models that are good at tool calls |
+That depends on the model, and the program can have two of them.
 
-Don't guess which one your model needs. `go test -v ./measure` tries both on your machine and prints the score.
+| | A strong model, at `DRIVER_URL` | A small one, at `MODEL_URL` |
+|---|---|---|
+| Who chooses | the model. It calls tools, reads what they say, and goes on until it can answer | the program: by a command, by how a message starts, or by its meaning. The model only talks |
+| What you see | its answer, and below it, word for word, what the tools said | what the tool said, or an answer |
+| Costs | it reads the list of tools once for a conversation | nothing for a message that is for a tool |
+
+Every message goes to the strong model if it is there, and otherwise to the small one. So the strong one can run on a laptop that sleeps and travels.
+The program asks it for a sign of life before each message and while it works. If it fails before a tool ran, the small one starts over with the message. After a tool ran, nobody does, or it could run twice. `/help` and `/status` say who answers, and you get a line when that changes.
+
+The program keeps a strong model honest, too:
+
+- **It looks before it says no.** If it answers without a look, and a tool seems right for the message, it gets one hint and one more try.
+- **Your words stay yours.** What a model keeps has to stand in the conversation, word for word. What is in memory comes from the program and says so, and a time that only the model wrote is no reason to ask you anything.
+- **It doesn't go in circles.** A model that asks the same again has to answer with what it has.
+- **It claims nothing that no tool did.** Such a sentence gets a remark, and goes if that doesn't help.
+- **Taking something away needs your yes**, for exactly the call that you see. The program asks, not the model. After a tool brought in text that others wrote, adding something needs a yes as well, because such a text can talk a model into things.
+
+How good is yours? `go test -v -run 'Drive$|Crowd' ./measure` counts it. `TOOL_CALLS=on` lets the model at `MODEL_URL` call tools as well.
 
 ## Write a tool
 
@@ -63,6 +75,7 @@ func (Dice) About() core.About {
 	return core.About{
 		Name:     "dice",
 		What:     "Roll a dice.",
+		Does:     core.Looks,
 		Examples: []string{"roll a dice", "give me a number from 1 to 6", "let luck decide"},
 	}
 }
@@ -76,27 +89,29 @@ func (Dice) Run(context.Context, core.Call) (core.Outcome, error) {
 
 Add it to the list in `main.go`, and test it with `coretest.Tool`. It works with `/dice` and with tool calls, and by its meaning if [a model for meanings](recipes/local-model.md) is connected.
 
-- `Args` is a JSON schema, for a tool that needs a model to fill something in. First try to do without: [`remind/`](remind/remind.go) finds the time and the rest in the person's own words.
+- `Does` is what it does to the world: `core.Looks`, `core.Adds` for what is easy to undo, or `core.Changes`. The program asks the person by that. If you leave it out, it counts as `Changes`.
+- `Outside: true` is for a tool that brings in text which others wrote, like a file, a page or the output of a command.
+- `Args` is a JSON schema for what a model may fill in when it calls the tool. A small model never does, so the tool should also work with the person's own words: [`remind/`](remind/remind.go) finds the time in them.
 - `Keeps: true` is for a tool that saves the person's own words. The harness offers it when a message wasn't kept.
 - `Offer` is a question like "Should I save that?", for when a message is only close to the examples. `Verbs` are what a model says when it only pretends to have used the tool, like "saved".
 - `Others` are messages that only sound like it. They make a wrong guess rarer. A tool can also have a method `Fits`, which rules a message out: without a time in it, nobody wants a reminder.
 - Return `core.Unclear` from `Check` to ask the person something. Their next message comes with the call in `More`. If a tool finds out only while it runs, `Unclear: true` in the outcome does the same.
-- `Asks: true` makes the harness ask the person first. Set it for everything that is hard to undo.
-- `Final: false` gives the text to the model, which then answers with it. Do that only if the model is good enough not to change your numbers.
+- `Final: true` shows the person the text as it is. Without it, only a model that calls tools gets it.
 
 ## What is where
 
 | File | What it does |
 |---|---|
-| `core/agent.go` | The loop: commands, choosing a tool, tool calls, asking first |
+| `core/agent.go` | Commands, choosing a tool for a small model, asking first |
+| `core/drive.go` | The loop for a model that calls tools itself |
 | `core/honest.go` | Takes out what a model only claims to have done |
 | `core/talk.go` | The conversation and the prompt: what goes in, what gets cut and when |
 | `core/core.go`, `core/meaning.go` | The interfaces: `Model`, `Memory`, `Tool`, `Meaning`, `Picker` |
 | `core/coretest/` | The shared test for each interface |
-| `tools/` | Remember, find, forget, status |
+| `tools/` | Remember, find, forget, status, and checks: fixed commands that look at your machine, from [a list you write](recipes/checks.md) |
 | `remind/` | Reminders: reading when and how often, setting them, saying them on time |
 | `systemd/` | Lets the system wake the program for the next reminder, if you want that |
-| `llm/` | Any server with an OpenAI-style API: llama.cpp, Ollama, paid services |
+| `llm/` | Any server with an OpenAI-style API: llama.cpp, Ollama, paid services. And a line of them, the best one first |
 | `sqlite/` | Memory in one file: search, schema changes, backups |
 | `telegram/`, `bot.go`, `web.go` | Ways in |
 | `measure/` | How good are your models at this, on your machine? |
@@ -125,7 +140,7 @@ curl -H "Authorization: Bearer $TOKEN" -d '{"text":"Where is the spare key?"}' l
 ## What a swap looks like
 
 [PostgreSQL instead of SQLite](recipes/postgres.md) is one new file and one changed line in `main.go`. It passes the same test.
-A bigger model is `MODEL_URL`, `MODEL_CONTEXT` and `TOOL_CALLS`. Another messenger is a package like `telegram/` that calls `Agent.Reply`.
+A bigger model is `DRIVER_URL` and `DRIVER_CONTEXT`. Another messenger is a package like `telegram/` that calls `Agent.Reply`.
 
 What wakes the program for a reminder swaps too. It wakes itself unless you set `REMIND_ALARM=systemd`. An alarm only knows the next time, never what for,
 and the program looks at what is due when it starts and once a minute anyway. So an alarm that fails makes a reminder late, and never loses it.

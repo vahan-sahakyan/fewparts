@@ -120,14 +120,8 @@ func Model(t *testing.T, m core.Model) {
 	next(core.Prompt{System: "Reply with one word.", Messages: []core.Message{hello,
 		{Role: core.FromModel, Text: "Hello."}, {Role: core.FromPerson, Text: "Now say goodbye."}}})
 
-	form := json.RawMessage(`{"type":"object","properties":{"color":{"type":"string","enum":["red","blue"]}},"required":["color"]}`)
-	filled := next(core.Prompt{Messages: []core.Message{{Role: core.FromPerson, Text: "The sky is blue. Which color?"}}, Form: form})
-	var got struct{ Color string }
-	if err := json.Unmarshal([]byte(filled.Text), &got); err != nil || got.Color != "red" && got.Color != "blue" {
-		t.Fatalf("form: got %q, want JSON with a color, red or blue", filled.Text)
-	}
-
-	paint := core.About{Name: "paint", What: "Paint the wall.", Args: form}
+	color := json.RawMessage(`{"type":"object","properties":{"color":{"type":"string","enum":["red","blue"]}},"required":["color"]}`)
+	paint := core.About{Name: "paint", What: "Paint the wall.", Args: color}
 	asked := []core.Message{{Role: core.FromPerson, Text: "Paint the wall blue."}}
 	m1 := next(core.Prompt{Messages: asked, Tools: []core.About{paint}})
 	for _, c := range m1.Calls { // whether it calls is up to the model, but a call has to be complete
@@ -193,12 +187,15 @@ func Tool(t *testing.T, tool core.Tool, good core.Call) core.Outcome {
 		var schema struct {
 			Type       string
 			Properties map[string]any
+			Required   []string
 		}
 		if err := json.Unmarshal(about.Args, &schema); err != nil || schema.Type != "object" || len(schema.Properties) == 0 {
 			t.Errorf("args: want the JSON schema of an object, got %s, %v", about.Args, err)
 		}
-		if _, err := tool.Check(t.Context(), core.Call{Tool: about.Name, Args: json.RawMessage(`{}`), At: good.At}); err == nil {
-			t.Error("check: a call without arguments has to be refused")
+		if len(schema.Required) == 0 && len(schema.Properties) > 0 && schema.Properties["text"] == nil {
+			if _, err := tool.Check(t.Context(), core.Call{Tool: about.Name, By: core.ByModel, Args: json.RawMessage(`{}`), At: good.At}); err != nil {
+				t.Errorf("check: the schema requires nothing, and still: %v", err)
+			}
 		}
 	}
 	if len(about.Examples) > 0 && len(about.Examples) < 3 {

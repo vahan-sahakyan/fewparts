@@ -152,7 +152,7 @@ func (a *Agent) Reply(ctx context.Context, in Input) (string, error) {
 		if in.like, err = a.Pick.Weigh(ctx, in.Text, a.Choices()); err != nil {
 			log.Print("not weighed: ", err)
 		}
-		if tool != nil && tool.About().Offer != "" && !(a.Keep && tool.About().Keeps && in.tells()) {
+		if tool != nil && Offers(tool, in.Text) && !(a.Keep && tool.About().Keeps && in.tells()) {
 			question := a.guess(tool, in)
 			a.talk.meanwhile(in.Text, Outcome{Text: question, Unclear: true})
 			// The guess can be wrong, and then the words would be lost.
@@ -177,6 +177,13 @@ func isNo(text string) bool  { return short(text, noWords, 3) }
 func short(text string, words []string, most int) bool {
 	f := strings.Fields(strings.ToLower(text))
 	return len(f) > 0 && len(f) <= most && !IsQuestion(text) && slices.Contains(words, strings.TrimRight(f[0], ".,!"))
+}
+
+// Offers says whether to ask about a tool at all. Somebody who tells something doesn't expect
+// "Should I look at the server?", unless the tool can see in the message that it may be meant.
+func Offers(tool Tool, text string) bool {
+	f, ok := tool.(Fitter)
+	return tool.About().Offer != "" && (ok && f.Fits(text) || !ok && IsQuestion(text))
 }
 
 // guess asks whether a message is for a tool.
@@ -518,12 +525,8 @@ func (a *Agent) accept(ctx context.Context, yes Input) (string, error) {
 		answer, err := a.start(ctx, was.tool, in)
 		if err != nil {
 			a.offer = was
-			return "", err
 		}
-		if _, ok := was.tool.(Fitter); !ok { // it can't tell if the message was for it, so it may not have been
-			answer += a.receipt(ctx, &in, false, nil)
-		}
-		return answer, nil
+		return answer, err
 	}
 	outcome, err := a.run(ctx, was.tool, was.call)
 	if err != nil {

@@ -30,6 +30,8 @@ if systemctl --user restart fewparts.service; then
 else
 	journalctl --user -u fewparts.service -n 5 --no-pager || true
 	if [ -f bin/fewparts.old ]; then
+		(set -a; . ./.config/fewparts.env # an older version may not know the newer file
+			bin/fewparts.old say /help >/dev/null 2>&1 || bin/fewparts back)
 		mv bin/fewparts.old bin/fewparts
 		systemctl --user restart fewparts.service
 		echo "the new version did not start, the old one is back" >&2

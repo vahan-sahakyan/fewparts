@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/vahan-sahakyan/fewparts/core/coretest"
+	"github.com/vahan-sahakyan/fewparts/remind/remindtest"
 )
 
 // DATABASE_URL must point at an empty database.
@@ -18,6 +19,7 @@ func TestContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	defer db.pool.Exec(t.Context(), "DROP TABLE items")
+	defer db.pool.Exec(t.Context(), "DROP TABLE items, reminders")
 	coretest.Memory(t, db)
+	remindtest.Store(t, db)
 }

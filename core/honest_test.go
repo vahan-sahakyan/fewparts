@@ -9,6 +9,7 @@ import (
 
 	. "github.com/vahan-sahakyan/fewparts/core"
 	"github.com/vahan-sahakyan/fewparts/core/coretest"
+	"github.com/vahan-sahakyan/fewparts/remind"
 	"github.com/vahan-sahakyan/fewparts/tools"
 )
 
@@ -41,7 +42,7 @@ func TestHonest(t *testing.T) {
 			m := &coretest.FakeMemory{}
 			seen, marks := "", 0
 			a := &Agent{Memory: m, Keep: keep, Kept: func(context.Context) error { marks++; return nil },
-				Tools: []Tool{tools.Remember{Memory: m}, tools.Status{}, tools.Remind{Memory: m}, tools.Reminders{Memory: m}},
+				Tools: []Tool{tools.Remember{Memory: m}, tools.Status{}, remind.Remind{}, remind.List{}},
 				Model: coretest.FakeModel(func(p Prompt) (Message, error) {
 					var all []string
 					for _, one := range p.Messages {

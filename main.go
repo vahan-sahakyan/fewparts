@@ -19,6 +19,7 @@ import (
 
 	"github.com/vahan-sahakyan/fewparts/core"
 	"github.com/vahan-sahakyan/fewparts/llm"
+	"github.com/vahan-sahakyan/fewparts/remind"
 	"github.com/vahan-sahakyan/fewparts/sqlite"
 	"github.com/vahan-sahakyan/fewparts/tools"
 )
@@ -29,6 +30,7 @@ const usage = `usage:
   fewparts serve        the Telegram bot, if there is one, and HTTP on FEWPARTS_ADDR
   fewparts telegram     connect a Telegram bot that answers only you
   fewparts backup DIR   write a checked copy of the memory into DIR and keep the newest 7
+  fewparts back         make the memory fit the version before this one. Stop the service first
 
 settings, from the environment:
   FEWPARTS_DB     ~/.local/share/fewparts/memory.db
@@ -80,8 +82,13 @@ func run(ctx context.Context, args []string) error {
 		return connectTelegram(ctx, filepath.Join(home, ".config/fewparts.env"))
 	}
 
+	path := env("FEWPARTS_DB", filepath.Join(home, ".local/share/fewparts/memory.db"))
+	if command == "back" && text == "" {
+		return sqlite.Back(ctx, path)
+	}
+
 	// The parts. Swap one by changing its line.
-	db, err := sqlite.Open(ctx, env("FEWPARTS_DB", filepath.Join(home, ".local/share/fewparts/memory.db")))
+	db, err := sqlite.Open(ctx, path)
 	if err != nil {
 		return err
 	}
@@ -118,6 +125,7 @@ func run(ctx context.Context, args []string) error {
 		}
 		pick = &core.ByMeaning{Meaning: db.Meaning, Least: leastTool, Margin: margin, Unsure: unsure, Doubt: doubt}
 	}
+	worker := remind.NewWorker(db, remind.NewTimer(), nil) // the bot gives it a voice
 	// Every way in gets an agent of its own, which is a conversation of its own.
 	newAgent := func() *core.Agent {
 		a := &core.Agent{
@@ -139,7 +147,7 @@ func run(ctx context.Context, args []string) error {
 			a.Pick = pick
 		}
 		if os.Getenv("TELEGRAM_TOKEN") != "" { // the only way in that can speak first
-			a.Tools = append(a.Tools, tools.Remind{Memory: db}, tools.Reminders{Memory: db})
+			a.Tools = append(a.Tools, remind.Remind{Store: db, Changed: worker.Changed}, remind.List{Store: db}, remind.Cancel{Store: db})
 		}
 		return a
 	}
@@ -171,7 +179,7 @@ func run(ctx context.Context, args []string) error {
 				}
 			}()
 		}
-		stopBot, err := startBot(ctx, newAgent())
+		stopBot, err := startBot(ctx, newAgent(), worker)
 		if err != nil {
 			return err
 		}

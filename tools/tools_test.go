@@ -80,3 +80,13 @@ func TestStatus(t *testing.T) {
 	}
 	t.Log(coretest.Tool(t, Status{}, core.Call{}).Text) // this machine
 }
+
+func TestRememberFits(t *testing.T) {
+	for text, want := range map[string]bool{
+		"put it in your notes: the code is 12": true, "are you able to forget things?": false, "could you keep this: the code is 12?": true,
+	} {
+		if got := (Remember{}).Fits(text); got != want {
+			t.Errorf("%q: got %v", text, got)
+		}
+	}
+}

@@ -1,14 +1,16 @@
-// Package postgres keeps memory in PostgreSQL. It implements core.Memory,
-// and it is a module of its own so that the starter does not depend on it.
+// Package postgres keeps memory in PostgreSQL. It implements core.Memory
+// and remind.Store, and it is a module of its own so that the starter does not depend on it.
 package postgres
 
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/vahan-sahakyan/fewparts/core"
+	"github.com/vahan-sahakyan/fewparts/remind"
 )
 
 const schema = `CREATE TABLE IF NOT EXISTS items (
@@ -19,7 +21,15 @@ const schema = `CREATE TABLE IF NOT EXISTS items (
 	key  text        UNIQUE
 );
 CREATE INDEX IF NOT EXISTS items_words ON items USING gin (to_tsvector('english', text));
-CREATE INDEX IF NOT EXISTS items_kind ON items (kind, at);`
+CREATE INDEX IF NOT EXISTS items_kind ON items (kind, at);
+CREATE TABLE IF NOT EXISTS reminders (
+	id     bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	text   text   NOT NULL,
+	at     timestamptz,
+	repeat text   NOT NULL,
+	last   timestamptz,
+	key    text   UNIQUE
+);`
 
 type DB struct{ pool *pgxpool.Pool }
 
@@ -66,9 +76,50 @@ func (d *DB) query(ctx context.Context, q string, args ...any) ([]core.Item, err
 }
 
 func (d *DB) Delete(ctx context.Context, id int64) error {
-	tag, err := d.pool.Exec(ctx, "DELETE FROM items WHERE id = $1", id)
+	return d.one(ctx, "DELETE FROM items WHERE id = $1", id)
+}
+
+// null is what stands for a time that is not there.
+func null(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	return &t
+}
+
+func (d *DB) AddReminder(ctx context.Context, r remind.Reminder) (id int64, err error) {
+	err = d.pool.QueryRow(ctx, `INSERT INTO reminders (text, at, repeat, last, key) VALUES ($1, $2, $3, $4, NULLIF($5, ''))
+		ON CONFLICT (key) DO UPDATE SET key = excluded.key RETURNING id`, r.Text, null(r.At), string(r.Repeat), null(r.Last), r.Key).Scan(&id)
+	return id, err
+}
+
+func (d *DB) Reminders(ctx context.Context) ([]remind.Reminder, error) {
+	rows, _ := d.pool.Query(ctx, "SELECT id, text, at, repeat, last, COALESCE(key, '') FROM reminders") // CollectRows returns the error
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (r remind.Reminder, err error) {
+		var at, last *time.Time
+		err = row.Scan(&r.ID, &r.Text, &at, &r.Repeat, &last, &r.Key)
+		if at != nil {
+			r.At = *at
+		}
+		if last != nil {
+			r.Last = *last
+		}
+		return r, err
+	})
+}
+
+func (d *DB) ChangeReminder(ctx context.Context, r remind.Reminder) error {
+	return d.one(ctx, "UPDATE reminders SET at = $1, repeat = $2, last = $3 WHERE id = $4", null(r.At), string(r.Repeat), null(r.Last), r.ID)
+}
+
+func (d *DB) DeleteReminder(ctx context.Context, id int64) error {
+	return d.one(ctx, "DELETE FROM reminders WHERE id = $1", id)
+}
+
+func (d *DB) one(ctx context.Context, q string, args ...any) error {
+	tag, err := d.pool.Exec(ctx, q, args...)
 	if err == nil && tag.RowsAffected() == 0 {
-		err = core.ErrNotFound
+		return core.ErrNotFound
 	}
 	return err
 }

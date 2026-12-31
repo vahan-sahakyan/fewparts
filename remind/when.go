@@ -1,6 +1,7 @@
-package tools
+package remind
 
 import (
+	"cmp"
 	"fmt"
 	"regexp"
 	"slices"
@@ -11,15 +12,19 @@ import (
 	"github.com/vahan-sahakyan/fewparts/core"
 )
 
-// When reads the time that a person asks for from their own words. A small model gets this wrong,
-// and code either knows it or says so: every error is a core.Unclear, a question for the person.
+// When reads the time that a person asks for from their own words, and how often. A small model gets this
+// wrong, and code either knows it or says so: every error is a core.Unclear, a question for the person.
 // What they answer comes in more, and counts more than what was said before.
-func When(now time.Time, text string, more ...string) (time.Time, error) {
+func When(now time.Time, text string, more ...string) (time.Time, Repeat, error) {
 	w := gather(scan(text, false))
 	for _, m := range more {
 		w = w.with(gather(scan(m, true)))
 	}
-	return w.at(now)
+	if w.every != nil {
+		return w.often(now)
+	}
+	at, err := w.at(now)
+	return at, "", err
 }
 
 // What is what a message with a time is about: the same words, without the time and the way to ask.
@@ -84,7 +89,7 @@ func What(text string) string {
 }
 
 // These stand in front of a time and belong to it.
-var small = words(map[string]bool{"at on in the for by around this next of from , в на к с": true})
+var small = words(map[string]bool{"at on in the for by around this next of from starting , в на к с": true})
 
 // These connect a time or the way to ask with what it is about.
 var glued = regexp.MustCompile(`^(?i:(?:to|about|that|so that|so|for|because|որ|что|чтобы|о|про|[,.:;-])(?:\s+|$)|[,.:;-]+)`)
@@ -111,6 +116,15 @@ type moment struct {
 	part  string // of the day: am, pm, morning, noon, evening, night or wake
 	odd   string // a question for the person, if something can't be understood
 	oddly bool   // odd is about the clock, and not about the day
+	every *rule  // it comes again and again
+	nth   int    // the day of a month that nobody named
+}
+
+// rule is one way to repeat. The clock and the day are in the moment.
+type rule struct {
+	step            time.Duration // since the last time
+	days            string        // of the week, as in a crontab
+	monthly, yearly bool
 }
 
 type date struct {
@@ -266,29 +280,118 @@ func (s scanned) read(i int, answer bool) (moment, int) {
 	return moment{}, 0
 }
 
-const once = "I can remind you only once, and not again and again. Which day should I take?"
+const (
+	often   = "How often should I remind you? For example every day at 9:00, every monday at 18:30 or every 2 hours."
+	endless = "I can't stop by myself on some day. How often should I remind you, without an end? For example every day at 9:00."
+	months  = "I can do every month or every year, and nothing in between. How often should I remind you?"
+	seconds = "Once a minute is the most that I can do. How often should I remind you?"
+)
 
 func (s scanned) repeated(i int, _ bool) (moment, int) {
+	if s.token(i) == "daily" && (ats[s.token(i+1)] || s.token(i-1) == "me") {
+		return moment{every: &rule{days: "*"}}, 1
+	}
+	if days, n := s.weekdays(i, true); n > 0 { // on mondays
+		return moment{every: &rule{days: days}}, n
+	}
 	if !every[s.token(i)] {
 		return moment{}, 0
 	}
-	next := s.token(i + 1)
-	_, unit := units[next]
-	_, day := weekdays[next]
-	if unit || day || dayparts[next] != "" || next == "օր" || next == "утро" || next == "вечер" {
-		return moment{odd: once}, 2
+	next := i + 1
+	if n := s.first(next, "now and then", "now and again", "so often", "once in a while"); n > 0 {
+		return moment{odd: often}, n + 1
 	}
-	if _, n := s.number(i + 1); n > 0 {
-		if _, unit := units[s.token(i+1+n)]; unit { // every 2 hours
-			return moment{odd: once}, n + 2
+	if days, n := s.weekdays(next, false); n > 0 {
+		return moment{every: &rule{days: days}}, n + 1
+	}
+	if part := cmp.Or(dayparts[s.token(next)], map[string]string{"утро": "morning", "вечер": "evening"}[s.token(next)]); part != "" {
+		return moment{every: &rule{days: "*"}, part: part}, 2
+	}
+	if day, n := s.date(next, false); n > 0 && day.day.month != 0 && day.day.year == 0 { // every 14 march
+		day.every = &rule{yearly: true}
+		return day, n + 1
+	}
+	times, size := time.Duration(1), 0
+	if s.token(next) == "other" {
+		times, size = 2, 1
+	}
+	switch s.token(next + size) {
+	case "day", "օր", "день":
+		if times == 1 {
+			return moment{every: &rule{days: "*"}}, 2
+		}
+	case "month", "ամիս", "месяц", "year", "տարի", "год":
+		if times > 1 {
+			return moment{odd: months}, 3
+		}
+		yearly := slices.Contains([]string{"year", "տարի", "год"}, s.token(next))
+		return moment{every: &rule{monthly: !yearly, yearly: yearly}}, 2
+	}
+	step, far := units[s.token(next+size)], false
+	if step == 0 {
+		step, size, far = s.amount(next)
+		size--
+	}
+	switch {
+	case far:
+		return moment{odd: months}, size + 2
+	case step == 0:
+		return moment{}, 0 // every customer
+	case step*times < time.Minute:
+		return moment{odd: seconds}, size + 2
+	}
+	return moment{every: &rule{step: step * times}}, size + 2
+}
+
+// weekdays reads "monday, wednesday and friday" or "weekday". With several, only "mondays" and "weekdays".
+func (s scanned) weekdays(i int, several bool) (days string, n int) {
+	t := s.token(i)
+	if several != strings.HasSuffix(t, "days") && t != "weekends" {
+		return "", 0
+	}
+	switch strings.TrimSuffix(t, "s") {
+	case "weekday", "workday":
+		return "1-5", 1
+	case "weekend":
+		return "0,6", 1
+	}
+	var on [7]bool
+	for at := i; ; {
+		day, ok := weekdays[s.token(at)]
+		if !ok {
+			break
+		}
+		on[day], n = true, at+1-i
+		at++
+		for slices.Contains([]string{",", "and", "&", "և", "и"}, s.token(at)) {
+			at++
 		}
 	}
-	return moment{}, 0
+	var all []string
+	for day, yes := range on {
+		if yes {
+			all = append(all, strconv.Itoa(day))
+		}
+	}
+	return strings.Join(all, ","), n
+}
+
+// ends says whether a text wants the repeating to stop some day.
+func (s scanned) ends() bool {
+	for i, t := range s.tokens {
+		if t == "until" || t == "till" || t == "до" || t == "մինչև" {
+			return true
+		}
+		if d, n, far := s.amount(i + 1); t == "for" && n > 0 && (far || d >= 24*time.Hour) {
+			return true
+		}
+	}
+	return false
 }
 
 const which = "Which day do you mean? Say it like \"friday\" or \"14 march\"."
 
-func (s scanned) vague(i int, _ bool) (moment, int) {
+func (s scanned) vague(i int, answer bool) (moment, int) {
 	if n := s.first(i, "next week", "next month", "next year", "this week", "this month", "this weekend", "next weekend", "the weekend",
 		"հաջորդ շաբաթ", "на следующей неделе", "в следующем месяце", "на выходных"); n > 0 {
 		return moment{odd: which}, n
@@ -299,12 +402,12 @@ func (s scanned) vague(i int, _ bool) (moment, int) {
 		}
 	}
 	// "on the 14th", with no month next to it
-	if _, n := s.number(i); n > 0 && s.token(i-1) == "the" && slices.Contains([]string{"st", "nd", "rd", "th"}, s.token(i+n)) &&
-		monthOf[s.token(i+n+1)] == 0 && !(s.token(i+n+1) == "of" && monthOf[s.token(i+n+2)] != 0) && monthOf[s.token(i-2)] == 0 && s.token(i-2) == "on" {
+	if nth, n := s.number(i); n > 0 && s.token(i-1) == "the" && slices.Contains([]string{"st", "nd", "rd", "th"}, s.token(i+n)) &&
+		monthOf[s.token(i+n+1)] == 0 && !(s.token(i+n+1) == "of" && monthOf[s.token(i+n+2)] != 0) && monthOf[s.token(i-2)] == 0 && (s.token(i-2) == "on" || answer) {
 		if next := s.token(i + n + 1); next != "" && !links[next] && next != "to" && next != "about" && next != "that" {
 			return moment{}, 0 // on the 5th floor
 		}
-		return moment{odd: which}, n + 1
+		return moment{odd: which, nth: nth}, n + 1
 	}
 	return moment{}, 0
 }
@@ -594,6 +697,9 @@ const when = "When should I remind you? For example in 20 minutes, tomorrow at 9
 // begins with counts: "at 8 about the meeting at 10".
 func gather(s scanned) moment {
 	all, ok := join(s.found)
+	if all.every != nil && s.ends() {
+		return moment{odd: endless}
+	}
 	if ok {
 		return all
 	}
@@ -616,7 +722,7 @@ func (s scanned) lead() int {
 		}
 		next, n = f.to, n+1
 	}
-	if first, ok := join(s.found[:n]); ok && (first.in != nil || first.clock != nil) {
+	if first, ok := join(s.found[:n]); ok && (first.in != nil || first.clock != nil || first.every != nil && first.every.step != 0) {
 		return n
 	}
 	return 0
@@ -628,6 +734,7 @@ func join(parts []found) (m moment, ok bool) {
 		p := f.moment
 		if p.in != nil && (m.in != nil && *m.in != *p.in) || p.clock != nil && m.clock != nil && *p.clock != *m.clock ||
 			p.day != nil && m.day != nil && !p.day.same(*m.day) ||
+			p.every != nil && m.every != nil && *p.every != *m.every || p.nth != 0 && m.nth != 0 && p.nth != m.nth ||
 			p.part != "" && m.part != "" && p.part != m.part && p.part != "wake" && m.part != "wake" && !(m.part == "night" && p.part == "evening") {
 			ok = false
 			continue
@@ -644,9 +751,18 @@ func join(parts []found) (m moment, ok bool) {
 		if m.clock == nil {
 			m.clock = p.clock
 		}
+		if m.every == nil {
+			m.every = p.every
+		}
+		if m.nth == 0 {
+			m.nth = p.nth
+		}
 		if m.odd == "" {
 			m.odd, m.oddly = p.odd, p.oddly
 		}
+	}
+	if m.every != nil && m.every.monthly && m.nth != 0 && m.odd == which { // now somebody named the month
+		m.odd = ""
 	}
 	if m.in != nil && *m.in%(24*time.Hour) != 0 && (m.clock != nil || m.day != nil && !m.day.same(date{})) { // in 20 minutes, and on friday
 		ok = false
@@ -665,6 +781,12 @@ func (d date) same(e date) bool {
 func (m moment) with(a moment) moment {
 	if a.in != nil {
 		return a
+	}
+	if a.every != nil {
+		return a
+	}
+	if m.every != nil && a.nth != 0 {
+		m.nth, a.odd = a.nth, ""
 	}
 	if a.odd != "" && a.day == nil && a.clock == nil {
 		m.odd, m.oddly = a.odd, a.oddly
@@ -691,6 +813,53 @@ func (m moment) with(a moment) moment {
 }
 
 func ask(format string, a ...any) error { return core.Unclear(fmt.Sprintf(format, a...)) }
+
+// often works out how often, and the first time. A day that was named is where it starts.
+func (m moment) often(now time.Time) (at time.Time, r Repeat, err error) {
+	now = now.In(time.Local)
+	rule, once := *m.every, m
+	once.every = nil
+	switch {
+	case m.odd != "":
+		return at, "", ask("%s", m.odd)
+	case m.clock == nil && rule.step != 0 && rule.step%(24*time.Hour) != 0:
+		return now.Add(rule.step), Repeat("@every " + rule.step.String()), nil
+	case rule.monthly && m.nth == 0:
+		return at, "", ask("On which day of the month, and at what time? For example on the 5th at 10:00.")
+	case rule.yearly && (m.day == nil || m.day.month == 0):
+		return at, "", ask("On which day of the year, and at what time? For example 14 march at 10:00.")
+	case m.clock == nil:
+		return at, "", ask("At what time? For example 9:00 or 18:30.")
+	}
+	if m.day == nil { // the clock has to be clear for any day, and tomorrow is one
+		once.day = &date{days: 1}
+	}
+	if at, err = once.at(now); err != nil {
+		return at, "", err
+	}
+	if rule.step != 0 {
+		if today := at.AddDate(0, 0, -1); m.day == nil && today.After(now) {
+			at = today
+		}
+		return at, Repeat("@every " + rule.step.String()), nil
+	}
+	day, month := "*", "*"
+	switch {
+	case rule.monthly:
+		day = strconv.Itoa(m.nth)
+	case rule.yearly:
+		day, month = strconv.Itoa(at.Day()), strconv.Itoa(int(at.Month()))
+	}
+	r = Repeat(fmt.Sprintf("%d %d %s %s %s", at.Minute(), at.Hour(), day, month, cmp.Or(rule.days, "*")))
+	from := now
+	if m.day != nil {
+		from = at.Add(-time.Minute)
+	}
+	if at = r.Next(at, from); at.IsZero() {
+		return at, "", ask("There is no such day. Which one do you mean?")
+	}
+	return at, r, nil
+}
 
 // at works out the time, or asks.
 func (m moment) at(now time.Time) (time.Time, error) {

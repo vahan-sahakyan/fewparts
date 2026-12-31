@@ -20,12 +20,15 @@ import (
 // Files implements core.Log. Several programs may use the same directory.
 type Files struct {
 	Dir  string // only the owner can read what is in it
-	Days int    // how long to keep a file. 0 writes nothing new, and leaves alone what is there
+	Days int    // how long to keep a file, or Forever. 0 writes nothing new, and leaves alone what is there
 
 	mu  sync.Mutex
 	day string           // when old files were looked for
 	now func() time.Time // for the tests
 }
+
+// Forever is for Files.Days: only what the person forgets goes.
+const Forever = -1
 
 const (
 	ending  = ".jsonl"
@@ -74,29 +77,42 @@ func (f *Files) Forget(i core.Item) (gone int, err error) {
 			return err
 		}
 		erase := core.Erasing(i)
-		left := make([][]byte, len(paths))
-		less := make([]bool, len(paths))
+		drop := make([]map[int]bool, len(paths)) // the numbers of lines, because there can be years of files
 		for n, path := range paths {
+			drop[n] = map[int]bool{}
+			number := -1
 			old, err := os.ReadFile(path)
 			if err != nil {
 				return err
 			}
 			for line := range bytes.Lines(old) {
+				number++
 				var e core.Entry
 				// What can't be read may be about the item, too.
 				if json.Unmarshal(line, &e) != nil || erase(e) {
-					gone, less[n] = gone+1, true
-				} else {
-					left[n] = append(left[n], line...)
+					drop[n][number] = true
 				}
 			}
+			gone += len(drop[n])
 		}
 		// The newest first. After a crash, the older files still show what has to go in the newer ones.
 		for n, path := range slices.Backward(paths) {
-			if less[n] {
-				if err := f.replace(path, left[n]); err != nil {
-					return err
+			if len(drop[n]) == 0 {
+				continue
+			}
+			old, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			var left []byte
+			number := -1
+			for line := range bytes.Lines(old) {
+				if number++; !drop[n][number] {
+					left = append(left, line...)
 				}
+			}
+			if err := f.replace(path, left); err != nil {
+				return err
 			}
 		}
 		return nil
@@ -128,6 +144,9 @@ func (f *Files) replace(path string, text []byte) error {
 func (f *Files) clean() error {
 	if err := os.Remove(filepath.Join(f.Dir, rewrite)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
+	}
+	if f.Days == Forever {
+		return nil
 	}
 	paths, err := f.files()
 	if err != nil {

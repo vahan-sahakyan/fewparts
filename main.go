@@ -60,7 +60,7 @@ settings, from the environment:
   EMBED_UNSURE    how much farther it may be and still get a question like "Should I save that?" (0)
   TOOL_CALLS      on: the model at MODEL_URL calls the tools itself, too. off, the default: the program picks them
   KEEP_SAID       off: keep only what you save, and say so. Otherwise what you tell the bot is kept, and a later conversation can find it
-  LOG_DAYS        keep whole conversations for so many days, to look up why an answer was bad, see recipes/conversations.md. Empty: keep none
+  LOG_DAYS        keep whole conversations for so many days, or forever, to look up why an answer was bad, see recipes/conversations.md. Empty: keep none
   REMIND_ALARM    systemd: the system wakes the program for the next reminder. Empty: the program does it itself
   FEWPARTS_CHECKS the looks at this machine that it may take, see recipes/checks.md (~/.config/fewparts-checks.json, if there is one)
   COMMANDS        on: it may run any command there, after your yes to each, see recipes/commands.md. Empty: none. It needs HANDS
@@ -259,10 +259,12 @@ func reminders(db *sqlite.DB, changed func()) []core.Tool {
 // forget what the person forgets.
 func keepConversations(dir string) (core.Log, error) {
 	days := 0
-	if text := os.Getenv("LOG_DAYS"); text != "" {
+	if text := os.Getenv("LOG_DAYS"); text == "forever" {
+		days = jsonl.Forever
+	} else if text != "" {
 		var err error
 		if days, err = strconv.Atoi(text); err != nil || days < 0 {
-			return nil, errors.New("LOG_DAYS must be a number of days")
+			return nil, errors.New("LOG_DAYS must be a number of days, or forever")
 		}
 	}
 	if _, err := os.Stat(dir); days == 0 && errors.Is(err, os.ErrNotExist) {

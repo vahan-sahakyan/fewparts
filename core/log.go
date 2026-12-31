@@ -144,15 +144,17 @@ func mentions(what string) func(text string) bool {
 	if n == 0 {
 		return func(text string) bool { return what != "" && strings.Contains(text, what) }
 	}
-	parts := map[string]bool{}
+	starts := map[string][][]string{} // the parts by their first word, because there can be years of texts to go through
 	for i := range len(words) - n + 1 {
-		parts[strings.Join(words[i:i+n], " ")] = true
+		starts[words[i]] = append(starts[words[i]], words[i:i+n])
 	}
 	return func(text string) bool {
 		words := plain(text)
 		for i := range len(words) - n + 1 {
-			if parts[strings.Join(words[i:i+n], " ")] {
-				return true
+			for _, part := range starts[words[i]] {
+				if slices.Equal(words[i:i+n], part) {
+					return true
+				}
 			}
 		}
 		return false

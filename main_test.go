@@ -183,7 +183,7 @@ func TestConversations(t *testing.T) {
 	if _, err := os.Stat(dir); err == nil {
 		t.Error("it keeps conversations, and nobody asked for that")
 	}
-	t.Setenv("LOG_DAYS", "7")
+	t.Setenv("LOG_DAYS", "forever")
 	say(t, "/remember the fern is in the kitchen")
 	say(t, "where is the lamp?")
 	say(t, "/find attic")

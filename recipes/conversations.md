@@ -11,10 +11,10 @@ It is off until you set `LOG_DAYS`, because it writes down everything that you s
 ## Set it up
 
 ```sh
-LOG_DAYS=30
+LOG_DAYS=30        # or: forever
 ```
 
-in `~/.config/fewparts.env`, and then `systemctl --user restart fewparts`. The files are in `conversations/`, next to the database. Only your account can read them, and a file goes when it is older than those days.
+in `~/.config/fewparts.env`, and then `systemctl --user restart fewparts`. The files are in `conversations/`, next to the database. Only your account can read them, and a file goes when it is older than those days. With `forever`, only `/forget` takes something out.
 If you take the setting out, nothing new is written. What is there stays until you delete it.
 
 ## Look into them
@@ -71,6 +71,6 @@ until `/new`. `/forget` reaches it by the same rules. Nobody has to read it, so 
 
 ## What it costs
 
-Nothing for the model, and one write for each message. A message took about 1 KB in the tests, and one with a long list from a tool up to 5 KB or so. A lock keeps several programs from writing over each other, but not on Windows.
+Nothing for the model, and one write for each message. A message took about 1 KB in the tests, and one with a long list from a tool up to 5 KB or so. `/forget` reads all of it: three years with 30 long messages a day took 2.4 seconds here. The start of the program reads none of it. A lock keeps several programs from writing over each other, but not on Windows.
 
 **Switch when** you want to ask questions about months of conversations. Then SQLite can read the lines with its JSON functions, and `core.Log` is the interface to write a second adapter for.

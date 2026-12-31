@@ -303,7 +303,7 @@ func (a *Agent) system() string {
 	if a.traits.Drives {
 		text = driving
 		if i := slices.IndexFunc(a.Tools, func(t Tool) bool { return t.About().Keeps }); a.Keep && i >= 0 {
-			text += "\n- What the person tells you is kept for this conversation by the program, without a tool. Call " + a.Tools[i].About().Name + " only if they want something kept."
+			text += "\n- You decide what of the conversation is worth keeping. When the person tells you something that they or you may want to know another day, call " + a.Tools[i].About().Name + ", also if they don't ask for it. Then every conversation has it. This conversation itself stays as it is, so nothing has to be kept for it. What is only about this moment, or a wish for you to do something, is not worth it."
 		}
 		if len(a.pinned) > 0 { // they are true all the time, so they don't belong to any message
 			// Without their days, because those say nothing about now, and the model takes them for something that happened.

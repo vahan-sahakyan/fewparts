@@ -68,10 +68,10 @@ func TestConversationsApart(t *testing.T) {
 	}
 }
 
-// What was only said belongs to its conversation. What somebody wanted kept is for all of them.
+// What the program keeps by itself belongs to its conversation. What a strong model found worth keeping is for all of them.
 func TestSaidInOne(t *testing.T) {
 	kept := &tool{final: true, about: About{Name: "keep", What: "Keep.", Does: Adds, Keeps: true, Offer: "Keep it?",
-		Args: json.RawMessage(`{"type":"object","properties":{"text":{"type":"string"},"asked":{"type":"boolean"}}}`)}}
+		Args: json.RawMessage(`{"type":"object","properties":{"text":{"type":"string"}}}`)}}
 	for _, drives := range []bool{false, true} {
 		memory := &coretest.FakeMemory{}
 		memory.Save(t.Context(), Item{Kind: Note, Text: "The pump is in the shed"})
@@ -88,8 +88,11 @@ func TestSaidInOne(t *testing.T) {
 			}
 			return text("Fine."), nil
 		})}
+		if drives {
+			next = []Message{calls("keep", "{}")}
+		}
 		in(t, a, "a", "I want to grow tomatoes")
-		for talk, has := range map[string]bool{"a": true, "b": false, "": false} {
+		for talk, has := range map[string]bool{"a": true, "b": drives, "": drives} {
 			in(t, a, talk, "/new") // or it is in front of the model anyway
 			if got := in(t, a, talk, "what about the tomatoes, the pump and the hose?"); strings.Contains(saw+got, "want to grow tomatoes") != has ||
 				!strings.Contains(saw, "in the shed") || !strings.Contains(saw, "hose is new") {
@@ -99,15 +102,18 @@ func TestSaidInOne(t *testing.T) {
 		if !drives {
 			continue
 		}
-		next = []Message{calls("keep", `{"asked":true}`)}
-		if got := in(t, a, "a", "put this down for me: the plumber comes on the 12th"); !strings.HasPrefix(got, "From /keep:") {
+		next = []Message{calls("keep", "{}")}
+		if got := in(t, a, "a", "put this down for me: the plumber comes on the 12th"); !strings.Contains(got, "Kept as") {
 			t.Errorf("got %q", got)
 		}
-		in(t, a, "b", "when does the plumber come?")
-		if !strings.Contains(saw, "comes on the 12th") {
-			t.Errorf("b doesn't have what was kept for all: %s", saw)
+		in(t, a, "a", "the gate is green") // the model doesn't find that worth it
+		if in(t, a, "a", "which color has the gate?"); !strings.Contains(saw, "is green") {
+			t.Errorf("a doesn't have what was said in it: %s", saw)
 		}
-		if all, _ := memory.List(t.Context(), Said); len(all) != 2 {
+		if in(t, a, "b", "which color has the gate, and when does the plumber come?"); strings.Contains(saw, "is green") || !strings.Contains(saw, "comes on the 12th") {
+			t.Errorf("b has to know what was kept, and nothing else from a: %s", saw)
+		}
+		if all, _ := memory.List(t.Context(), Said); len(all) != 3 {
 			t.Errorf("it is there twice: %v", all)
 		}
 	}

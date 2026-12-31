@@ -74,7 +74,7 @@ func TestDrive(t *testing.T) {
 		pick  string // the message that the second opinion has a tool for
 		want  want
 	}{
-		"small talk":      {[]string{"hello there you"}, []Message{text("Hello.")}, "", want{"Hello.", "", 1}},
+		"small talk":      {[]string{"hello there you"}, []Message{text("Hello.")}, "", want{"Hello.", "", 0}},
 		"looks, and says": {[]string{"what is there?"}, []Message{calls("look", "{}"), text("Two lamps.")}, "", want{"From /look:\nlook done\n\nTwo lamps.", "look", 0}},
 		"one after the other": {[]string{"compare them for me"}, []Message{calls("look", "{}"), calls("read", "{}"), text("They are the same.")}, "",
 			want{"From /look:\nlook done\n\nThey are the same.", "look read", 0}}, // read is for the model alone
@@ -216,7 +216,10 @@ func TestToKeep(t *testing.T) {
 		"what the model said": {true, []string{"a name for my boat?", "save that name"}, []Message{text("Call it Morning Star, or Gull."), calls("keep", `{"text":"morning star"}`), text("Good.")},
 			"From /keep:\nSaved as 2\n\nGood.", []string{"morning star"}, 0},
 		"to do something":        {true, []string{"list the lamps"}, []Message{calls("keep", "{}"), calls("look", "{}"), text("Two.")}, "From /look:\nlook done\n\nTwo.", nil, 0},
-		"but nothing came of it": {true, []string{"list the lamps"}, []Message{calls("keep", "{}"), text("I've saved it."), text("I've saved it.")}, "I've saved it.\n\nKept as 2. Undo: /forget_2", nil, 1},
+		"but it insists":         {true, []string{"list the lamps"}, []Message{calls("keep", "{}"), calls("keep", "{}"), text("I've saved it.")}, "I've saved it.\n\nKept as 2. Undo: /forget_2", nil, 1},
+		"not worth it":           {true, []string{"msg in the topic"}, []Message{text("I see it.")}, "I see it.", nil, 0},
+		"says so, and doesn't":   {true, []string{"my bike is in the cellar"}, []Message{text("I've saved it. Nice bike."), text("I've saved it. Nice bike.")}, "Nice bike.", nil, 0},
+		"says so, and then does": {true, []string{"my bike is in the cellar"}, []Message{text("I've saved it."), calls("keep", "{}"), text("I've saved it.")}, "I've saved it.\n\nKept as 2. Undo: /forget_2", nil, 1},
 		"what a tool said":       {true, []string{"look at this for me", "ok, and now?"}, []Message{calls("look", "{}"), text("Done."), calls("keep", `{"text":"look done"}`), text("Nothing.")}, "Nothing.\n\nFrom memory:", nil, 0},
 	} {
 		t.Run(name, func(t *testing.T) {

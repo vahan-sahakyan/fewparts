@@ -89,7 +89,7 @@ func TestTwoModels(t *testing.T) {
 
 	say := func(text string) string { t.Helper(); return say(t, text) }
 	say("/remember the lamp is blue")
-	if got := say("what do you have memorized?"); !strings.HasPrefix(got, "That is all.\n\nFrom /find:\nIn memory: 1 saved, 0 pinned, and 0 that you just told me.\n[1] ") || !strings.HasSuffix(got, "the lamp is blue") {
+	if got := say("what do you have memorized?"); !strings.HasPrefix(got, "From /find:\nIn memory: 1 saved, 0 pinned, and 0 that you told me in conversation.\n[1] ") || !strings.HasSuffix(got, "the lamp is blue\n\nThat is all.") {
 		t.Errorf("got %q", got)
 	}
 	if got := say("/status"); !strings.Contains(got, "Model strong: answers now, and it calls the tools itself.\nModel small: ready") {

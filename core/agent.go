@@ -428,7 +428,7 @@ func Count(ctx context.Context, m Memory) string {
 		}
 		n[kind] = len(all)
 	}
-	return fmt.Sprintf("In memory: %d saved, %d pinned, and %d that you just told me.", n[Note], n[Pinned], n[Said])
+	return fmt.Sprintf("In memory: %d saved, %d pinned, and %d that you told me in conversation.", n[Note], n[Pinned], n[Said])
 }
 
 // start runs a tool that the person or the program chose.
@@ -778,8 +778,11 @@ func list(items []Item) string {
 
 func (i Item) String() string {
 	text := i.Text
-	if i.Kind == Said {
+	switch i.Kind {
+	case Said:
 		text = "You said: " + text
+	case Pinned:
+		text += " (pinned)"
 	}
 	return fmt.Sprintf("[%d] %s  %s", i.ID, i.At.Format(time.DateOnly), text)
 }

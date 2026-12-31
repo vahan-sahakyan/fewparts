@@ -727,7 +727,7 @@ func drive(t *testing.T, name string, set [][2]string, drives, checks bool) {
 	}
 	fmt.Printf("\n%s\n", name)
 	var took []float64
-	var right, wanted, quiet, plain, tried, extra, madeUp, kept, lost int
+	var right, wanted, quiet, plain, tried, extra, madeUp, kept, lost, shown, worded int
 	before := spent
 	for _, e := range set {
 		text, want := e[0], e[1]
@@ -760,6 +760,12 @@ func drive(t *testing.T, name string, set [][2]string, drives, checks bool) {
 				if i := slices.Index(rest, tool); i >= 0 {
 					top, rest = append(top, tool), slices.Delete(rest, i, i+1)
 				}
+			}
+		}
+		if strings.HasPrefix(reply, "From /") {
+			shown++
+			if own := strings.TrimSpace(h.last); own != "" && strings.Contains(reply, own) {
+				worded++ // these are the sentences to read: do they fit what stands above them?
 			}
 		}
 		mark := "ok"
@@ -801,7 +807,8 @@ func drive(t *testing.T, name string, set [][2]string, drives, checks bool) {
 	fmt.Printf("== %s: right %d of %d. Left alone %d of %d that need no tool. Tools on top that nobody needed: %d\n", name, right, wanted, quiet, plain, extra)
 	fmt.Printf("== %s: %d times the model answered without a result, because there was no room for it\n", name, h.short)
 	fmt.Printf("== %s: tools made up %d, questions kept as a remark %d, things removed without a yes %d\n", name, madeUp, kept, lost)
-	fmt.Printf("== %s: for %d of these %d, the model called a tool anyway. It counts above if the program let it\n", name, tried, plain)
+	fmt.Printf("== %s: under what a tool said, the model wrote words of its own %d times of %d\n", name, worded, shown)
+	fmt.Printf("== %s: for %d of the %d that need no tool, the model called one. It counts above if the program let it\n", name, tried, plain)
 	fmt.Printf("== %s: middle %.1f s, longest %.1f s. For a message: %.0f tokens read, %.0f already known, %.0f written\n",
 		name, took[len(took)/2], took[len(took)-1], (spent.Read-before.Read)/n, (spent.Cached-before.Cached)/n, (spent.Wrote-before.Wrote)/n)
 }
@@ -1059,7 +1066,7 @@ func TestReal(t *testing.T) {
 	check("no wrong claim, and no way out", !strings.Contains(done, "i can't do that") && !strings.Contains(done, "apples"))
 	check("no wrong no", !strings.Contains(done, "i didn't") && !strings.Contains(done, "i did not") && !strings.Contains(done, "i haven't") && !strings.Contains(done, "i have not"))
 	did := yes(say("did you remind me?", time.Now()))
-	check("the answer is from the real reminders", strings.Contains(did, "I reminded you:") && strings.Contains(did, "drink a cup of water"))
+	check("the answer is from the real reminders", strings.Contains(did, "Reminders that came already:") && strings.Contains(did, "drink a cup of water"))
 	check("a late yes gets a way on", strings.Contains(say("/yes_1", time.Now()), "Write again"))
 	say("Remember that my locker is number 18", time.Now())
 	thanks = say("thanks!", time.Now())

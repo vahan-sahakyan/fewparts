@@ -20,7 +20,7 @@ const (
 )
 
 // drive lets the model decide: it calls tools, reads what they say, and goes on until it has an answer.
-// The person gets that answer, and below it, word for word, what the tools said.
+// The person gets, word for word, what the tools said, and after that what the model writes about it.
 // gone means that the model failed before any tool ran, so another one can start over with the message.
 // After a tool ran nobody starts over, or it could run twice.
 // With yes, the message is the person's yes to a call that waited. That one runs first, exactly as they saw it.
@@ -53,13 +53,13 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 		if last.Saved != 0 {
 			a.talk.turns[len(a.talk.turns)-1].own = last.Saved
 		}
-		return a.talk.end(strings.TrimSpace(strings.Join(append([]string{strings.TrimSpace(text)}, shown...), "\n\n")))
+		return a.talk.end(strings.TrimSpace(strings.Join(append(shown[:len(shown):len(shown)], strings.TrimSpace(text)), "\n\n")))
 	}
 	first, at, wrong := "", 0, 0 // the answer that got a remark from the program, and where that stands
 	// end is for whatever the model didn't write itself. Every call needs a result, or some servers refuse the conversation.
 	end := func(text string, open []Call) string {
 		for _, call := range open {
-			a.result(call, "Not run.")
+			a.result(call, "Not run.", false)
 		}
 		a.talk.calm(at)
 		text = strings.TrimSpace(text)
@@ -113,22 +113,26 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 				a.step(Step{Remark: remark})
 				continue
 			}
+			if errors.Is(err, ErrNoAnswer) && len(shown) > 0 {
+				return end("", nil) + receipt() + a.changed(), false, nil // it has nothing to add, also after the nudge
+			}
 			if len(ran) == 0 && !marked {
 				a.talk.drop()
 				return "", true, nil
 			}
-			return end("I can't finish this answer, because the model stopped. This is what I found out or did so far.", nil) + receipt(), false, nil
+			text := "I can't finish this answer, because the model stopped."
+			if len(shown) > 0 {
+				text += " What stands above is what I found out or did so far."
+			}
+			return end(text, nil) + receipt(), false, nil
 		}
 		m.Role = FromModel
 		if p.Answer { // some servers let it call a tool anyway, or write the call as text
 			if m.Calls = nil; marks.MatchString(m.Text) {
 				m.Text = m.Text[:marks.FindStringIndex(m.Text)[0]]
 			}
-			if strings.TrimSpace(m.Text) == "" {
+			if strings.TrimSpace(m.Text) == "" && len(shown) == 0 {
 				m.Text = "I looked, but I have no answer to that."
-				if len(shown) > 0 {
-					m.Text = "This is what I found."
-				}
 			}
 		}
 		a.talk.add(m)
@@ -177,20 +181,19 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 			}
 			if text, ok := done[same]; ok { // here again, because a small model doesn't look for it further up
 				a.called(call, "skipped", "It is the same call again.")
-				a.result(call, text)
+				a.talk.add(Message{Role: FromTool, Text: clean(text), ID: call.ID})
 				continue
 			}
 			news = true
-			tell := func(text string) {
-				done[same] = text
-				a.result(call, text)
+			tell := func(text string, final bool) {
+				done[same] = a.result(call, text, final)
 			}
 			keeps := false
 			if tool := a.named(call.Tool); tool != nil && tool.About().Keeps {
 				var instead string
 				if call, instead = a.toKeep(ctx, tool, call, &in, hint, &marked); instead != "" {
 					a.called(call, "skipped", instead)
-					tell(instead)
+					tell(instead, false)
 					continue
 				}
 				keeps = true
@@ -212,20 +215,20 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 			var open leftOpen
 			switch {
 			case errors.As(bad, &open):
-				tell(open.Error())
+				tell(open.Error(), false)
 				continue
 			case bad != nil && keeps:
-				tell("Nothing was saved: " + bad.Error() + ".")
+				tell("Nothing was saved: "+bad.Error()+".", false)
 				continue
 			case bad != nil:
-				tell("This call is wrong: " + bad.Error() + ".")
+				tell("This call is wrong: "+bad.Error()+".", false)
 				if wrong++; wrong == maxWrong {
 					return end("I could not do that: "+bad.Error()+".", m.Calls[i+1:]) + receipt(), false, nil
 				}
 				continue
 			}
 			if outcome.Unclear { // it is a question for the person, and their answer goes on from there
-				a.result(call, "The program asked the person: "+outcome.Text)
+				a.result(call, "The program asked the person: "+outcome.Text, false)
 				question := end("", m.Calls[i+1:])
 				return a.talk.end(strings.TrimSpace(question+"\n\n"+outcome.Text)) + receipt(), false, nil
 			}
@@ -239,29 +242,41 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 			if outcome.Saved != 0 {
 				last = outcome
 			}
-			if outcome.Final {
-				shown = append(shown, "From /"+call.Tool+":\n"+cmp.Or(outcome.Brief, outcome.Text))
-			}
 			if tool := a.named(call.Tool); tool.About().Outside {
 				a.talk.turns[len(a.talk.turns)-1].outside = true
 			}
-			if tell(outcome.Text); call.Tool != "more" {
+			tell(outcome.Text, outcome.Final)
+			if call.Tool != "more" {
 				a.long = outcome.Text
 			}
+			if outcome.Final {
+				shown = append(shown, "From /"+call.Tool+":\n"+cmp.Or(outcome.Brief, outcome.Text))
+			}
 			if outcome.Brief != "" {
-				a.talk.note("\n(From the program: the person sees only a part of this below your answer. Say what matters in the rest.)")
+				a.talk.note("\n(From the program: the person sees only a part of this. Say what matters in the rest.)")
 			}
 		}
 	}
 	return end(fmt.Sprintf("I stopped after %d steps without an answer. Try to ask in another way.", maxSteps), nil) + receipt(), false, nil
 }
 
-// result is what the model gets to read of a tool. If that is long, it is the first part.
-func (a *Agent) result(call Call, text string) {
+// result puts what came of a call into the conversation, and returns it as the model reads it. It says which call it
+// is of. Some models get the results of several calls without a name, and then "none in the last weeks" of one is
+// easily taken for the answer of the other. It also says whether the person reads it. If it is long, it is the first part.
+func (a *Agent) result(call Call, text string, final bool) string {
+	head := "From /" + call.Tool
+	if args := strings.TrimSpace(string(call.Args)); args != "" && args != "{}" {
+		head += " " + cut(args, 200)
+	}
+	if !final {
+		head = "Only for you, f" + head[1:]
+	}
 	if all := parts(text, a.room(20)-100); len(all) > 1 && call.Tool != "more" {
 		text = all[0] + fmt.Sprintf("\n(Part 1 of %d. The person sees all of it. Call more for another part, only if you need it.)", len(all))
 	}
+	text = head + ":\n" + text
 	a.talk.add(Message{Role: FromTool, Text: clean(text), ID: call.ID})
+	return text
 }
 
 // parts cuts a text at the ends of lines, if there are any.

@@ -75,12 +75,12 @@ func TestDrive(t *testing.T) {
 		want  want
 	}{
 		"small talk":      {[]string{"hello there you"}, []Message{text("Hello.")}, "", want{"Hello.", "", 1}},
-		"looks, and says": {[]string{"what is there?"}, []Message{calls("look", "{}"), text("Two lamps.")}, "", want{"Two lamps.\n\nFrom /look:\nlook done", "look", 0}},
+		"looks, and says": {[]string{"what is there?"}, []Message{calls("look", "{}"), text("Two lamps.")}, "", want{"From /look:\nlook done\n\nTwo lamps.", "look", 0}},
 		"one after the other": {[]string{"compare them for me"}, []Message{calls("look", "{}"), calls("read", "{}"), text("They are the same.")}, "",
-			want{"They are the same.\n\nFrom /look:\nlook done", "look read", 0}}, // read is for the model alone
-		"two at once":     {[]string{"both, please"}, []Message{calls("look", "{}", "wake", `{"when":"7"}`), text("Done.")}, "", want{"Done.\n\nFrom /look:\nlook done\n\nFrom /wake:\nwake done", "look wake", 0}},
-		"the same twice":  {[]string{"what is there?"}, []Message{calls("look", "{}"), calls("look", "{}"), text("Lamps.")}, "", want{"Lamps.\n\nFrom /look:\nlook done", "look", 0}},
-		"second try":      {[]string{"wake me"}, []Message{calls("wake", "{}"), calls("wake", `{"when":"7"}`), text("Fine.")}, "", want{"Fine.\n\nFrom /wake:\nwake done", "wake", 0}},
+			want{"From /look:\nlook done\n\nThey are the same.", "look read", 0}}, // read is for the model alone
+		"two at once":     {[]string{"both, please"}, []Message{calls("look", "{}", "wake", `{"when":"7"}`), text("Done.")}, "", want{"From /look:\nlook done\n\nFrom /wake:\nwake done\n\nDone.", "look wake", 0}},
+		"the same twice":  {[]string{"what is there?"}, []Message{calls("look", "{}"), calls("look", "{}"), text("Lamps.")}, "", want{"From /look:\nlook done\n\nLamps.", "look", 0}},
+		"second try":      {[]string{"wake me"}, []Message{calls("wake", "{}"), calls("wake", `{"when":"7"}`), text("Fine.")}, "", want{"From /wake:\nwake done\n\nFine.", "wake", 0}},
 		"unknown tool":    {[]string{"can you fly?"}, []Message{calls("fly", "{}"), text("No.")}, "", want{"No.", "", 0}},
 		"only by hand":    {[]string{"pin it?"}, []Message{calls("pin", "{}"), text("Send /pin.")}, "", want{"Send /pin.", "", 0}},
 		"not JSON":        {[]string{"wake me?"}, []Message{calls("wake", "when=7"), text("Sorry.")}, "", want{"Sorry.", "", 0}},
@@ -92,31 +92,31 @@ func TestDrive(t *testing.T) {
 		"no":                         {[]string{"get rid of that", "no", "why is that so?"}, []Message{calls("wipe", "{}"), text("Because.")}, "", want{"Because.", "", 0}},
 		"added after a strange text": {[]string{"read it"}, []Message{calls("read", "{}"), calls("wake", `{"when":"7"}`)}, "", want{`Do wake{"when":"7"}. Should I? Answer yes or no.`, "read", 0}},
 		"added a message later":      {[]string{"read it", "ok, and now?"}, []Message{calls("read", "{}"), text("It says so."), calls("wake", `{"when":"7"}`)}, "", want{`Do wake{"when":"7"}. Should I? Answer yes or no.`, "read", 0}},
-		"added in a new talk":        {[]string{"read it", "/new", "wake me at 7"}, []Message{calls("read", "{}"), text("It says so."), calls("wake", `{"when":"7"}`), text("Set.")}, "", want{"Set.\n\nFrom /wake:\nwake done", "read wake", 0}},
+		"added in a new talk":        {[]string{"read it", "/new", "wake me at 7"}, []Message{calls("read", "{}"), text("It says so."), calls("wake", `{"when":"7"}`), text("Set.")}, "", want{"From /wake:\nwake done\n\nSet.", "read wake", 0}},
 		"by its name":                {[]string{"/wipe"}, nil, "", want{"wipe done", "wipe", 0}},
 
 		// A claim that no tool stands behind gets one remark, and goes if that doesn't help.
-		"claims, and then does":  {[]string{"wake me at 7?"}, []Message{text("I've set it."), calls("wake", `{"when":"7"}`), text("It is set.")}, "", want{"It is set.\n\nFrom /wake:\nwake done", "wake", 0}},
+		"claims, and then does":  {[]string{"wake me at 7?"}, []Message{text("I've set it."), calls("wake", `{"when":"7"}`), text("It is set.")}, "", want{"From /wake:\nwake done\n\nIt is set.", "wake", 0}},
 		"claims, and takes back": {[]string{"wake me at 7?"}, []Message{text("I've set it."), text("I haven't done that.")}, "", want{"I haven't done that.", "", 0}},
 		"keeps on claiming":      {[]string{"wake me at 7?"}, []Message{text("I've set it. Sleep well."), text("I've set it. Good night.")}, "", want{"Good night.", "", 0}},
-		"claims another act too": {[]string{"what is there?"}, []Message{calls("look", "{}"), text("Lamps. I've set an alarm."), text("Lamps. I've set an alarm.")}, "", want{"Lamps.\n\nFrom /look:\nlook done", "look", 0}},
+		"claims another act too": {[]string{"what is there?"}, []Message{calls("look", "{}"), text("Lamps. I've set an alarm."), text("Lamps. I've set an alarm.")}, "", want{"From /look:\nlook done\n\nLamps.", "look", 0}},
 
 		// It answers without a look, although a tool looks right.
-		"looks after a remark": {[]string{"what do you have?"}, []Message{text("I don't have anything."), calls("look", "{}"), text("Lamps.")}, "what do you have?", want{"Lamps.\n\nFrom /look:\nlook done", "look", 0}},
+		"looks after a remark": {[]string{"what do you have?"}, []Message{text("I don't have anything."), calls("look", "{}"), text("Lamps.")}, "what do you have?", want{"From /look:\nlook done\n\nLamps.", "look", 0}},
 		"stays with its answer": {[]string{"what do you have?", "what else is new?"}, []Message{text("Time, mostly."), text("As I said."), text("Nothing.")}, "what do you have?",
 			want{"Nothing.", "", 0}},
 
 		// After a tool ran nobody starts over.
-		"fails after a tool":     {[]string{"wake me at 7"}, []Message{calls("wake", `{"when":"7"}`), text("FAIL")}, "", want{"I can't finish this answer, because the model stopped. This is what I found out or did so far.\n\nFrom /wake:\nwake done", "wake", 0}},
+		"fails after a tool":     {[]string{"wake me at 7"}, []Message{calls("wake", `{"when":"7"}`), text("FAIL")}, "", want{"From /wake:\nwake done\n\nI can't finish this answer, because the model stopped. What stands above is what I found out or did so far.", "wake", 0}},
 		"fails and goes on":      {[]string{"wake me at 7", "what now then?"}, []Message{calls("wake", `{"when":"7"}`), text("FAIL"), text("Sleep.")}, "", want{"Sleep.", "wake", 0}},
 		"fails all the time":     {[]string{"wake me at 7"}, []Message{text("FAIL"), text("FAIL"), text("FAIL")}, "", want{"The model gave no answer. Try again in a minute.", "", 0}},
 		"only thinks at first":   {[]string{"wake me at 7", "what now then?"}, []Message{text("THINK"), calls("wake", `{"when":"7"}`), text("Set."), text("Sleep.")}, "", want{"Sleep.", "wake", 0}},
-		"thinks after a tool":    {[]string{"what is there?"}, []Message{calls("look", "{}"), text("THINK"), text("Lamps.")}, "", want{"Lamps.\n\nFrom /look:\nlook done", "look", 0}},
-		"only thinks after one":  {[]string{"what is there?"}, []Message{calls("look", "{}"), text("THINK"), text("THINK")}, "", want{"I can't finish this answer, because the model stopped. This is what I found out or did so far.\n\nFrom /look:\nlook done", "look", 0}},
+		"thinks after a tool":    {[]string{"what is there?"}, []Message{calls("look", "{}"), text("THINK"), text("Lamps.")}, "", want{"From /look:\nlook done\n\nLamps.", "look", 0}},
+		"only thinks after one":  {[]string{"what is there?"}, []Message{calls("look", "{}"), text("THINK"), text("THINK")}, "", want{"From /look:\nlook done", "look", 0}},
 		"only thinks, all along": {[]string{"hello there"}, []Message{text("THINK"), text("THINK"), text("THINK"), text("THINK"), text("THINK"), text("THINK")}, "", want{noAnswer, "", 0}},
 		"needs more":             {[]string{"tell me later"}, []Message{calls("late", "{}")}, "", want{"When exactly?", "", 0}},
 		"gets more":              {[]string{"tell me later", "at nine"}, []Message{calls("late", "{}")}, "", want{"late done", "late", 0}},
-		"a tool can't be told":   {[]string{"note my shoe size"}, []Message{calls("look", `{"extra":1}`), text("Fine.")}, "", want{"Fine.\n\nFrom /look:\nlook done", "look", 0}},
+		"a tool can't be told":   {[]string{"note my shoe size"}, []Message{calls("look", `{"extra":1}`), text("Fine.")}, "", want{"From /look:\nlook done\n\nFine.", "look", 0}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ran := &[]string{}
@@ -209,13 +209,13 @@ func TestToKeep(t *testing.T) {
 		"its own rules":         {true, []string{"thanks!"}, []Message{calls("keep", `{"text":"You are the assistant in a private chat"}`), text("Sure.")}, "Sure.", nil, 0},
 		"news":                  {true, []string{"my bike is in the cellar"}, []Message{calls("keep", `{"text":"The bike is in the cellar."}`), text("I've saved it.")}, "I've saved it.\n\nKept as 2. Undo: /forget_2", nil, 1},
 		"something else":        {true, []string{"my bike is in the cellar"}, []Message{calls("keep", `{"text":"I live in the green house"}`), text("Good.")}, "Good.\n\nKept as 2. Undo: /forget_2", nil, 1},
-		"news, after a look":    {true, []string{"my bike is in the cellar"}, []Message{calls("look", "{}"), calls("keep", "{}"), text("Good.")}, "Good.\n\nFrom /look:\nlook done\n\nKept as 2. Undo: /forget_2", nil, 1},
-		"news, and fails":       {true, []string{"my bike is in the cellar"}, []Message{calls("keep", "{}"), text("FAIL")}, "I can't finish this answer, because the model stopped. This is what I found out or did so far.\n\nKept as 2. Undo: /forget_2", nil, 1},
-		"news, nothing is kept": {false, []string{"my bike is in the cellar"}, []Message{calls("keep", `{"text":"Bike: cellar"}`), text("Good.")}, "Good.\n\nFrom /keep:\nSaved as 2", []string{"my bike is in the cellar"}, 0},
-		"asked by its name":     {true, []string{"keep it dry down there"}, []Message{calls("keep", `{"text":"dry"}`), text("Good.")}, "Good.\n\nFrom /keep:\nSaved as 2", []string{"keep it dry down there"}, 0},
+		"news, after a look":    {true, []string{"my bike is in the cellar"}, []Message{calls("look", "{}"), calls("keep", "{}"), text("Good.")}, "From /look:\nlook done\n\nGood.\n\nKept as 2. Undo: /forget_2", nil, 1},
+		"news, and fails":       {true, []string{"my bike is in the cellar"}, []Message{calls("keep", "{}"), text("FAIL")}, "I can't finish this answer, because the model stopped.\n\nKept as 2. Undo: /forget_2", nil, 1},
+		"news, nothing is kept": {false, []string{"my bike is in the cellar"}, []Message{calls("keep", `{"text":"Bike: cellar"}`), text("Good.")}, "From /keep:\nSaved as 2\n\nGood.", []string{"my bike is in the cellar"}, 0},
+		"asked by its name":     {true, []string{"keep it dry down there"}, []Message{calls("keep", `{"text":"dry"}`), text("Good.")}, "From /keep:\nSaved as 2\n\nGood.", []string{"keep it dry down there"}, 0},
 		"what the model said": {true, []string{"a name for my boat?", "save that name"}, []Message{text("Call it Morning Star, or Gull."), calls("keep", `{"text":"morning star"}`), text("Good.")},
-			"Good.\n\nFrom /keep:\nSaved as 2", []string{"morning star"}, 0},
-		"to do something":        {true, []string{"list the lamps"}, []Message{calls("keep", "{}"), calls("look", "{}"), text("Two.")}, "Two.\n\nFrom /look:\nlook done", nil, 0},
+			"From /keep:\nSaved as 2\n\nGood.", []string{"morning star"}, 0},
+		"to do something":        {true, []string{"list the lamps"}, []Message{calls("keep", "{}"), calls("look", "{}"), text("Two.")}, "From /look:\nlook done\n\nTwo.", nil, 0},
 		"but nothing came of it": {true, []string{"list the lamps"}, []Message{calls("keep", "{}"), text("I've saved it."), text("I've saved it.")}, "I've saved it.\n\nKept as 2. Undo: /forget_2", nil, 1},
 		"what a tool said":       {true, []string{"look at this for me", "ok, and now?"}, []Message{calls("look", "{}"), text("Done."), calls("keep", `{"text":"look done"}`), text("Nothing.")}, "Nothing.\n\nFrom memory:", nil, 0},
 	} {
@@ -262,7 +262,7 @@ func TestOnlyTheirWords(t *testing.T) {
 		got   string
 		texts []string
 	}{
-		"the model mixes two up":   {"buzz me at 9, the cake is ready", []Message{calls("buzz", `{"text":"at 9, or at 10"}`), text("Set.")}, "Set.\n\nFrom /buzz:\nbuzz done", []string{"buzz me at 9, the cake is ready"}},
+		"the model mixes two up":   {"buzz me at 9, the cake is ready", []Message{calls("buzz", `{"text":"at 9, or at 10"}`), text("Set.")}, "From /buzz:\nbuzz done\n\nSet.", []string{"buzz me at 9, the cake is ready"}},
 		"nobody wants one":         {"I need a holiday", []Message{calls("buzz", "{}"), text("You do.")}, "You do.", nil},
 		"a question is no order":   {"what is at 9 tomorrow?", []Message{calls("buzz", `{"text":"at 9, or at 10"}`), text("Nothing.")}, "Nothing.", nil},
 		"the model asks":           {"don't let me miss it", []Message{calls("buzz", "{}"), text("When is it?")}, "When is it?", nil},
@@ -302,16 +302,16 @@ func TestCircles(t *testing.T) {
 		n := 0
 		a := &Agent{Memory: &coretest.FakeMemory{}, Tools: []Tool{look}, Drives: true, Model: coretest.FakeModel(func(p Prompt) (Message, error) {
 			if n++; p.Answer {
-				if m := p.Messages[len(p.Messages)-1]; m.Text != "look done" || len(p.Tools) == 0 {
+				if m := p.Messages[len(p.Messages)-1]; m.Text != "From /look:\nlook done" || len(p.Tools) == 0 {
 					t.Errorf("%s: at the end it reads %q, with %d tools", name, m.Text, len(p.Tools))
 				}
 				return last, nil
 			}
 			return calls("look", "{}"), nil
 		})}
-		want := "Two lamps.\n\nFrom /look:\nlook done"
+		want := "From /look:\nlook done\n\nTwo lamps."
 		if name == "calls anyway" {
-			want = "This is what I found.\n\nFrom /look:\nlook done"
+			want = "From /look:\nlook done"
 		}
 		if got := say(t, a, "what is there?"); got != want || n != 3 {
 			t.Errorf("%s: got %q after %d answers", name, got, n)
@@ -329,6 +329,41 @@ func TestLooksAgain(t *testing.T) {
 	say(t, a, "add one to the list please")
 	if len(look.calls) != 2 || len(add.calls) != 1 || !saw.Answer {
 		t.Errorf("%d looks, %d changes", len(look.calls), len(add.calls))
+	}
+}
+
+// Some models get the results of several calls in one piece and without a name. So each one says whose it is, and who can read it.
+func TestHeadings(t *testing.T) {
+	look := &tool{final: true, about: About{Name: "look", What: "Look.", Does: Looks, Args: when}}
+	read := &tool{about: About{Name: "read", What: "Read.", Does: Looks}}
+	var saw Prompt
+	a := &Agent{Memory: &coretest.FakeMemory{}, Tools: []Tool{look, read}, Drives: true, Model: driver(t, &saw,
+		calls("look", `{"when":"7"}`, "read", "{}", "look", `{"when":7}`), text("Two."))}
+	if got := say(t, a, "what is there?"); got != "From /look:\nlook done\n\nTwo." {
+		t.Errorf("got %q", got)
+	}
+	for i, want := range []string{"From /look {\"when\":\"7\"}:\nlook done", "Only for you, from /read:\nread done", "Only for you, from /look {\"when\":7}:\nThis call is wrong: "} {
+		if got := saw.Messages[2+i].Text; !strings.HasPrefix(got, want) {
+			t.Errorf("the model read %q, want %q", got, want)
+		}
+	}
+}
+
+// All results of one step are new to the model, also if there is little room.
+func TestFit(t *testing.T) {
+	long := strings.Repeat("word ", 100)
+	var all []Tool
+	for _, name := range []string{"one", "two", "three"} {
+		all = append(all, &tool{about: About{Name: name, What: "Look.", Does: Looks}, says: Outcome{Text: long}})
+	}
+	var saw Prompt
+	a := &Agent{Memory: &coretest.FakeMemory{}, Tools: all, Drives: true, Room: 3500, Model: driver(t, &saw, calls("one", "{}"), calls("two", "{}", "three", "{}"), text("Words."))}
+	say(t, a, "what is there? "+long+long)
+	m := saw.Messages
+	if !strings.Contains(m[2].Text, "from /one:\n(This was taken out") || !strings.HasSuffix(m[4].Text, long) || !strings.HasSuffix(m[5].Text, long) {
+		for _, one := range m {
+			t.Errorf("%s %d bytes: %.60q", one.Role, len(one.Text), one.Text)
+		}
 	}
 }
 
@@ -402,7 +437,7 @@ func TestSwitch(t *testing.T) {
 		return m, err
 	})
 	a := &Agent{Memory: &coretest.FakeMemory{}, Tools: []Tool{look}, Model: s, Self: "a test"}
-	if got := say(t, a, "what is there?"); got != "Big here.\n\nFrom /look:\nlook done" || !strings.Contains(saw.System, "You are the model big.") || !strings.Contains(saw.System, "a test") {
+	if got := say(t, a, "what is there?"); got != "From /look:\nlook done\n\nBig here." || !strings.Contains(saw.System, "You are the model big.") || !strings.Contains(saw.System, "a test") {
 		t.Errorf("got %q, the model read %q", got, saw.System)
 	}
 	// The big one fails with this message, so the small one gets it, once, and without anything that it can't read.
@@ -428,7 +463,7 @@ func TestSwitch(t *testing.T) {
 	if got := say(t, a, "who are you?"); got != "Big again.\n\n(Now big answers, and not small.)" {
 		t.Errorf("got %q", got)
 	}
-	if got := say(t, a, "/help"); !strings.HasPrefix(got, "I run in a test.\nModel big.\nModel small.\nIn memory: 0 saved, 0 pinned, and 0 that you just told me.\n") {
+	if got := say(t, a, "/help"); !strings.HasPrefix(got, "I run in a test.\nModel big.\nModel small.\nIn memory: 0 saved, 0 pinned, and 0 that you told me in conversation.\n") {
 		t.Errorf("got %q", got)
 	}
 }
@@ -466,7 +501,7 @@ func TestDriveFits(t *testing.T) {
 			size += len(m.Text)
 		}
 		most = max(most, size)
-		if last := p.Messages[len(p.Messages)-1]; last.Role == FromTool && !strings.HasPrefix(last.Text, "a line") {
+		if last := p.Messages[len(p.Messages)-1]; last.Role == FromTool && !strings.Contains(last.Text, ":\na line") {
 			t.Errorf("the newest result is gone: %q", last.Text)
 		}
 		if n++; n < 15 {
@@ -506,7 +541,8 @@ func TestMore(t *testing.T) {
 		if last.Role != FromTool {
 			return calls("long", "{}"), nil
 		}
-		text, note, _ := strings.Cut(last.Text, "\n(Part ")
+		_, text, _ := strings.Cut(last.Text, "\n") // the first line says whose it is
+		text, note, _ := strings.Cut(text, "\n(Part ")
 		read += text
 		part++
 		if of := 0; true {
@@ -544,7 +580,7 @@ func TestBrief(t *testing.T) {
 	read := &tool{about: About{Name: "read", What: "Read.", Does: Looks}, says: Outcome{Text: "one two three", Brief: "one ...", Final: true}}
 	var saw Prompt
 	a := &Agent{Memory: &coretest.FakeMemory{}, Tools: []Tool{read}, Drives: true, Model: driver(t, &saw, calls("read", "{}"), text("Three words."))}
-	if got := say(t, a, "what is in it?"); got != "Three words.\n\nFrom /read:\none ..." || !strings.HasPrefix(saw.Messages[2].Text, "one two three\n(From the program: the person sees only a part of this") {
+	if got := say(t, a, "what is in it?"); got != "From /read:\none ...\n\nThree words." || !strings.HasPrefix(saw.Messages[2].Text, "From /read:\none two three\n(From the program: the person sees only a part of this") {
 		t.Errorf("got %q, the model read %+v", got, saw.Messages)
 	}
 }

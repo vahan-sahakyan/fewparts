@@ -97,7 +97,7 @@ func TestRemindInConversation(t *testing.T) {
 	want("Remind me to call mom", "When should I remind you?", "")
 	want("never mind", "Fine.", "") // they talk about something else, and it is not asked again
 	want("at 9", "Fine.", "")
-	want("/reminders", "Still to come:\nTomorrow at 15:00: call mom. Undo: /cancel_2\n", "in the last weeks.")
+	want("/reminders", "Reminders still to come:\nTomorrow at 15:00: call mom. Undo: /cancel_2\n", "none in the last weeks.")
 
 	at = now.Add(-20 * time.Minute) // the message waited, and its time is over
 	want("Remind me after 2 minutes to drink a cup of water", at.Add(2*time.Minute).Format("15:04")+" is already over. When should I remind you?", "")
@@ -108,7 +108,7 @@ func TestRemindInConversation(t *testing.T) {
 	}
 
 	want("Remind me every weekday at 8:15 to pack lunch", "I'll remind you every weekday at 08:15, next ", ": pack lunch\nUndo: /cancel_4")
-	want("/reminders", "Still to come:", "in the last weeks.")
+	want("/reminders", "Reminders still to come:", "none in the last weeks.")
 
 	// It comes, and leaves a trace. The one that repeats is set again.
 	all, _ := s.Reminders(t.Context())
@@ -120,7 +120,7 @@ func TestRemindInConversation(t *testing.T) {
 	defer cancel()
 	remind.NewWorker(s, remind.NewTimer(), func(context.Context, string) error { return nil }).Run(ctx)
 	got := say("/reminders")
-	coming, came, _ := strings.Cut(got, "I reminded you:\n")
+	coming, came, _ := strings.Cut(got, "Reminders that came already:\n")
 	if !strings.Contains(coming, "pack lunch") || strings.Contains(coming, "cup of water") || !strings.Contains(came, "pack lunch") || !strings.Contains(came, "drink a cup of water") {
 		t.Errorf("got %q", got)
 	}
@@ -240,7 +240,7 @@ func TestRefused(t *testing.T) {
 		t.Errorf("said %q, tried %v, logged %q", p.texts, p.tried, logged.String())
 	}
 	list := coretest.Tool(t, remind.List{Store: s}, core.Call{}).Text
-	if coming, came, _ := strings.Cut(list, "I reminded you:"); !strings.Contains(coming, "but I couldn't reach you yet: refused") || strings.Contains(came, "refused") || !strings.Contains(came, "fine") {
+	if coming, came, _ := strings.Cut(list, "Reminders that came already:"); !strings.Contains(coming, "but I couldn't reach you yet: refused") || strings.Contains(came, "refused") || !strings.Contains(came, "fine") {
 		t.Errorf("while it is refused, the answer is %q", list)
 	}
 	p.refuse = nil // and after a restart it is tried at once

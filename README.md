@@ -9,7 +9,7 @@ So fewparts turns it around: **code does what code can do, and the model does on
 - **Every part swaps.** Model, memory, tools and the chat app sit behind small interfaces. A shared test for each one makes a swap safe.
 - **Real tool calls**, checked before they run. A bad call never runs, and the model gets one more try. What changes something waits for your yes.
 - **It reads little.** A conversation only grows at its end, so a model server that keeps what it read has to read only your new message.
-- **One binary, one file.** Under 3,000 lines, about 20 MB of memory, no containers. SQLite is built in.
+- **One binary, one file.** About 3,600 lines, about 20 MB of memory, no containers. SQLite is built in.
 
 ```
 you ──> way in ──────> loop ──────> model
@@ -75,6 +75,8 @@ func (Dice) Run(context.Context, core.Call) (core.Outcome, error) {
 Add it to the list in `main.go`, and test it with `coretest.Tool`. It works with `/dice` and with tool calls, and by its meaning if [a model for meanings](recipes/local-model.md) is connected.
 
 - `Args` is a JSON schema, for a tool that has to know more. See [`tools/remind.go`](tools/remind.go).
+- `Others` are messages that only sound like it. They make a wrong guess rarer. A tool can also have a method `Fits`, which rules a message out: without a time in it, nobody wants a reminder.
+- Return `core.Unclear` from `Check` to ask the person something. Their next message comes with the call in `More`.
 - `Asks: true` makes the harness ask the person first. Set it for everything that is hard to undo.
 - `Final: false` gives the text to the model, which then answers with it. Do that only if the model is good enough not to change your numbers.
 

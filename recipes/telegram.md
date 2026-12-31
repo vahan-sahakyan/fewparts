@@ -30,7 +30,8 @@ You just write to it:
 | `What could I cook tonight?` | talks to you, with the conversation so far and what fits from memory |
 | `Remember the lamp is on the top shelf` | keeps it in your own words, and offers an undo. `Հիշիր` and `Запомни` work too |
 | `Where is the lamp?` | answers with what is in memory, and shows it below the answer |
-| `Remind me tomorrow at 9 to call mom` | shows you what it understood, and sets it after your yes |
+| `Remind me tomorrow at 9 to call mom` | shows you what it understood, and sets it after your yes. If the time is missing or could mean two things, it asks |
+| `What can you do?` | needs a model for meanings too. `/help` always works. The list is made from the tools that are there |
 | `How is the server doing?` | needs a [model for meanings](local-model.md). `/status` always works |
 | `/find lamp`, `/forget 12`, `/pin TEXT`, `/reminders` | without the model |
 | `/new` | forgets the conversation, but not what is in memory |
@@ -82,7 +83,7 @@ Good to know:
 
 - If the program is off for more than 24 hours, Telegram drops what you sent before that.
 - Messages are handled one by one. What you send while the model works waits for the answer.
-- Reminders come once. There is no "every day" yet.
+- Reminders come once. There is no "every day" yet. Times are read by code, in English, Armenian and Russian.
 - Only text is read. Photos, voice messages and edits get a reply that says so.
 - The token got out? Get a new one from @BotFather, then repeat step 2.
 

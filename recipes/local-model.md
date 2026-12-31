@@ -81,14 +81,16 @@ EMBED_QUESTION="task: search result | query: "
 EMBED_TEXT="title: none | text: "
 ```
 
-Then let it show you how near is near enough, and set `EMBED_LEAST` and `EMBED_LEAST_TOOL`:
+Then let it show you how near is near enough, and set `EMBED_LEAST` for memory, and `EMBED_LEAST_TOOL` and `EMBED_MARGIN` for choosing a tool:
 
 ```sh
 EMBED_URL=http://127.0.0.1:8082/v1 EMBED_QUESTION="task: search result | query: " EMBED_TEXT="title: none | text: " \
   go test -v -count=1 -run 'Find|Pick' ./measure
 ```
 
-Words alone find 6 of the 18 notes in that test. **Not measured yet:** how many it finds with a model for meanings.
+On the Pentium, EmbeddingGemma 300M (Q8_0) needs 0.4 seconds for a message and 388 MiB at its peak. Words alone find 6 of the 18 notes in that test.
+With it and `EMBED_LEAST=0.40` it is 9, and it stays quiet for 18 of 22 messages that no note fits.
+When the program starts, it needs about half a minute more, for the examples of the tools.
 
 ## A model that thinks first
 

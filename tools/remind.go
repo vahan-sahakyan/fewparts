@@ -29,7 +29,9 @@ func (Remind) About() core.About {
 		Starts: []string{"remind me", "wake me", "set a reminder", "set me a reminder", "set an alarm", "set a timer",
 			"հիշեցրու ինձ", "հիշեցրու", "напомни мне", "напомни"},
 		Examples: []string{"I have to call the bank on Monday at ten, tell me then", "ping me in an hour", "wake me up at seven",
-			"don't let me miss the meeting at three", "alert me when it is 6 in the evening"},
+			"don't let me miss the meeting at three", "alert me when it is 6 in the evening",
+			"let me know at five that the shop closes"},
+		Others: []string{"the film starts at eight", "we met at noon yesterday", "I woke up at six", "tomorrow will be a long day", "how do alarms work?"},
 	}
 }
 
@@ -51,7 +53,9 @@ func (r Remind) Run(ctx context.Context, c core.Call) (core.Outcome, error) {
 }
 
 // Fits is about messages that nobody asked a tool for by name: one for a reminder names a time.
-func (Remind) Fits(text string) bool { return !core.IsQuestion(text) && Timed(text) }
+func (Remind) Fits(text string) bool {
+	return (!core.IsQuestion(text) || core.Polite(text)) && Timed(text)
+}
 
 // read counts from when the message was written.
 func read(c core.Call) (what string, at time.Time, err error) {

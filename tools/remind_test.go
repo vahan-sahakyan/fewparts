@@ -38,9 +38,20 @@ func TestRemind(t *testing.T) {
 	}
 }
 
+func TestRememberFits(t *testing.T) {
+	for text, want := range map[string]bool{
+		"put it in your notes: the code is 12": true, "are you able to forget things?": false, "could you keep this: the code is 12?": true,
+	} {
+		if got := (Remember{}).Fits(text); got != want {
+			t.Errorf("%q: got %v", text, got)
+		}
+	}
+}
+
 func TestRemindFits(t *testing.T) {
 	for text, want := range map[string]bool{
 		"ping me in an hour": true, "wake me up at seven": true, "time flies": false, "what happens at nine?": false, "I love long mornings": false,
+		"could you wake me at 7:30?": true, "can you set alarms?": false,
 	} {
 		if got := (Remind{}).Fits(text); got != want {
 			t.Errorf("%q: got %v", text, got)

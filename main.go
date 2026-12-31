@@ -42,6 +42,7 @@ settings, from the environment:
   EMBED_NAME, EMBED_QUESTION, EMBED_TEXT   its name, and what it wants in front of a question and of a text
   EMBED_LEAST     how near a meaning has to be, from 0 to 1 (0.5). go test ./measure shows a good number
   EMBED_LEAST_TOOL   the same for choosing a tool (EMBED_LEAST)
+  EMBED_MARGIN    how much nearer a tool has to be than small talk (0). A higher number means fewer wrong guesses
   TOOL_CALLS      on: the model chooses the tools. off, the default: the program does, and the model fills in the rest
   KEEP_SAID       on: keep what you say in a conversation, so that a later one can find it. off, the default
   TZ              your time zone, for example Europe/Paris, if the server runs on another
@@ -87,7 +88,7 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	var pick core.Picker
+	var pick *core.ByMeaning
 	if url := os.Getenv("EMBED_URL"); url != "" {
 		least, err := strconv.ParseFloat(env("EMBED_LEAST", "0.5"), 64)
 		if err != nil {
@@ -101,7 +102,11 @@ func run(ctx context.Context, args []string) error {
 			Client:   llm.Client{URL: url, Name: os.Getenv("EMBED_NAME"), Timeout: 20 * time.Second},
 			Question: os.Getenv("EMBED_QUESTION"), Text: os.Getenv("EMBED_TEXT"),
 		}
-		pick = &core.ByMeaning{Meaning: db.Meaning, Least: leastTool}
+		margin, err := strconv.ParseFloat(env("EMBED_MARGIN", "0"), 64)
+		if err != nil {
+			return fmt.Errorf("EMBED_MARGIN: %w", err)
+		}
+		pick = &core.ByMeaning{Meaning: db.Meaning, Least: leastTool, Margin: margin}
 	}
 	// Every way in gets an agent of its own, which is a conversation of its own.
 	newAgent := func() *core.Agent {
@@ -110,7 +115,6 @@ func run(ctx context.Context, args []string) error {
 			Model:  model,
 			Room:   room,
 			About:  os.Getenv("MODEL_ABOUT"),
-			Pick:   pick,
 			Keep:   os.Getenv("KEEP_SAID") == "on",
 			Calls:  os.Getenv("TOOL_CALLS") == "on",
 			Tools: []core.Tool{
@@ -120,6 +124,9 @@ func run(ctx context.Context, args []string) error {
 				tools.Forget{Memory: db},
 				tools.Status{},
 			},
+		}
+		if pick != nil { // a nil pointer in an interface is not nil
+			a.Pick = pick
 		}
 		if os.Getenv("TELEGRAM_TOKEN") != "" { // the only way in that can speak first
 			a.Tools = append(a.Tools, tools.Remind{Memory: db}, tools.Reminders{Memory: db})
@@ -146,6 +153,13 @@ func run(ctx context.Context, args []string) error {
 		token := os.Getenv("FEWPARTS_TOKEN")
 		if token == "" {
 			return errors.New("serve needs FEWPARTS_TOKEN")
+		}
+		if pick != nil {
+			go func() {
+				if err := pick.Warm(ctx, newAgent().Tools); err != nil && ctx.Err() == nil {
+					log.Print("examples for the tools: ", err)
+				}
+			}()
 		}
 		stopBot, err := startBot(ctx, newAgent())
 		if err != nil {

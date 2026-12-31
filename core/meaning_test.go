@@ -1,6 +1,7 @@
 package core_test
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -33,5 +34,75 @@ func TestPick(t *testing.T) {
 	fake.Err = errors.New("stopped")
 	if got := say(t, a, "machine full?"); got != "Hello." {
 		t.Errorf("without the model for meanings: got %q", got)
+	}
+}
+
+type picky struct{ *tool }
+
+func (picky) Fits(text string) bool { return !IsQuestion(text) }
+
+func TestPickIsCareful(t *testing.T) {
+	note := picky{&tool{about: About{Name: "note", What: "Keep.", Examples: []string{"write this down", "keep my words", "store all this"},
+		Others: []string{"you forget things"}}}}
+	status := &tool{about: About{Name: "status", What: "Look.", Examples: []string{"server up", "disk full", "machine hot"}}}
+	fake := &coretest.FakeMeaning{}
+	pick := &ByMeaning{Meaning: fake, Least: 0.5}
+	all := []Tool{note, status}
+	name := func(text string) string {
+		got, err := pick.Pick(t.Context(), text, all)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got == nil {
+			return ""
+		}
+		return got.About().Name
+	}
+	for text, want := range map[string]string{
+		"write this down":            "note",
+		"write this down?":           "", // a question is not for this tool
+		"disk full?":                 "status",
+		"you forget all things":      "",
+		"are you able to do things?": "",
+	} {
+		if got := name(text); got != want {
+			t.Errorf("%q: got %q, want %q", text, got, want)
+		}
+	}
+	if pick.Margin = 0.4; name("write this down") != "note" {
+		t.Error("nothing else is near, so it has to be picked")
+	}
+	if pick.Margin = 1; name("write this down") != "" {
+		t.Error("the margin does nothing")
+	}
+	if !Polite("Could you write this down?") || Polite("are you able to write?") || Polite("please") {
+		t.Error("polite")
+	}
+}
+
+// slow fails after a while, like a server that runs out of time.
+type slow struct {
+	coretest.FakeMeaning
+	left int
+}
+
+func (s *slow) Vectors(ctx context.Context, kind TextKind, texts ...string) ([][]float32, error) {
+	if s.left -= len(texts); s.left < 0 {
+		return nil, errors.New("too slow")
+	}
+	return s.FakeMeaning.Vectors(ctx, kind, texts...)
+}
+
+func TestWarmGoesOnWhereItStopped(t *testing.T) {
+	s := &slow{left: 10}
+	pick := &ByMeaning{Meaning: s}
+	tries := 1
+	for ; pick.Warm(t.Context(), nil) != nil; tries++ {
+		if s.left = 10; tries > 5 {
+			t.Fatal("it starts over every time")
+		}
+	}
+	if tries != 2 {
+		t.Errorf("%d tries, want 2", tries)
 	}
 }

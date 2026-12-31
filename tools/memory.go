@@ -22,9 +22,16 @@ func (Remember) About() core.About {
 		What:   "Keep something that the person wants to find again later.",
 		Starts: []string{"remember that", "remember to", "remember", "հիշիր, որ", "հիշիր որ", "հիշիր", "запомни, что", "запомни что", "запомни"},
 		Examples: []string{"don't let me forget that the lamp is in the attic", "note this down: the code is on the box",
-			"write down that I paid the plumber", "keep in mind that they close early", "save this for later", "add this to my notes"},
+			"write down that I paid the plumber", "keep in mind that they close early", "save this for later", "add this to my notes",
+			"please keep this: the wifi name is on the router", "here is something to look up later: the shop moved to the main street"},
+		Others: []string{"what do you do with my notes?", "is your memory any good?", "I can't remember his name", "I lost my notebook",
+			"can you delete things that you know?"},
 	}
 }
+
+// Fits is about messages that nobody asked a tool for by name: a question is nothing to keep,
+// unless it is a polite way to ask for it.
+func (Remember) Fits(text string) bool { return !core.IsQuestion(text) || core.Polite(text) }
 
 func (r Remember) Check(_ context.Context, c core.Call) (string, error) {
 	text := r.text(c)

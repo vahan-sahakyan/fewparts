@@ -372,29 +372,34 @@ func (a *Agent) starts(text string) Tool {
 
 var polite = []string{"please", "can you", "could you", "will you", "would you"}
 
-// After returns what follows one of these starts in a text. A question does not count,
-// unless it is a polite way to ask for something: "can you remind me ..."
+// Polite says whether a text begins with a polite way to ask for something: "can you remind me ..."
+func Polite(text string) bool {
+	_, ok := cutStart(text, polite)
+	return ok
+}
+
+// After returns what follows one of these starts in a text. A question does not count, unless it is Polite.
 func After(text string, starts []string) (rest string, ok bool) {
-	cut := func(starts []string) bool {
-		for _, start := range starts {
-			if len(text) > len(start) && strings.EqualFold(text[:len(start)], start) {
-				after := strings.TrimLeft(text[len(start):], " ,:\t\n")
-				if after != "" && after != text[len(start):] { // a whole word, and something behind it
-					text = after
-					return true
-				}
-			}
-		}
-		return false
-	}
 	asked := IsQuestion(text)
-	for cut(polite) {
-		asked = false
+	for rest, ok := cutStart(text, polite); ok; rest, ok = cutStart(text, polite) {
+		text, asked = rest, false
 	}
-	if asked || !cut(starts) {
+	if asked {
 		return "", false
 	}
-	return text, true
+	return cutStart(text, starts)
+}
+
+func cutStart(text string, starts []string) (rest string, ok bool) {
+	for _, start := range starts {
+		if len(text) > len(start) && strings.EqualFold(text[:len(start)], start) {
+			rest := strings.TrimLeft(text[len(start):], " ,:\t\n")
+			if rest != "" && rest != text[len(start):] { // a whole word, and something behind it
+				return rest, true
+			}
+		}
+	}
+	return "", false
 }
 
 // recall finds what may help with a message.

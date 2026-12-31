@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"slices"
 	"sync"
 )
 
@@ -36,58 +37,95 @@ type Picker interface {
 	Pick(ctx context.Context, text string, tools []Tool) (Tool, error)
 }
 
-// ByMeaning picks the tool with the example that is nearest to the message.
-// A guess can be wrong, so a tool that has examples has to be harmless, easy to undo, or ask first.
+// ByMeaning picks the tool with the example that is nearest to the message, unless something that is
+// for no tool is as near. A guess can be wrong, so a tool that has examples has to be harmless,
+// easy to undo, or ask first.
 type ByMeaning struct {
 	Meaning Meaning
 	Least   float64 // how near an example has to be
+	Margin  float64 // and how much nearer than all that is for no tool
 
 	mu       sync.Mutex
 	examples map[string][]float32
 }
 
-// This is what people say when they want to talk. If one of these is nearer, no tool is meant.
+// This is what people say when they want to talk. Every tool adds its own with About.Others.
 var smallTalk = []string{"hi, good morning", "great, thank you", "that's funny", "I slept badly", "how do airplanes fly?",
 	"how many people live in France?", "how do I cook rice?", "what do you think about that?", "my brother has a new job",
-	"where did I put my glasses?", "what did I say about the trip?"}
+	"where did I put my glasses?", "what did I say about the trip?", "what can you do?", "are you able to learn new things?", "who made you?"}
 
 func (b *ByMeaning) Pick(ctx context.Context, text string, tools []Tool) (Tool, error) {
+	tool, _, _, err := b.Nearest(ctx, text, tools)
+	return tool, err
+}
+
+// Warm gets the vectors of all examples, so that the first message need not wait for them.
+func (b *ByMeaning) Warm(ctx context.Context, tools []Tool) error {
+	_, err := b.Pick(ctx, "hello", tools)
+	return err
+}
+
+// Nearest is Pick, and also tells how near the nearest tool and the nearest other thing are.
+func (b *ByMeaning) Nearest(ctx context.Context, text string, tools []Tool) (picked Tool, near, other float64, err error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	texts := append([]string{}, smallTalk...)
+	others := smallTalk
+	var examples []string
 	for _, t := range tools {
-		texts = append(texts, t.About().Examples...)
-	}
-	var unknown []string
-	for _, t := range texts {
-		if b.examples[t] == nil {
-			unknown = append(unknown, t)
+		if about := t.About(); len(about.Examples) > 0 {
+			examples = append(examples, about.Examples...)
+			others = append(others[:len(others):len(others)], about.Others...)
 		}
 	}
+	if err := b.learn(ctx, append(examples, others...)); err != nil {
+		return nil, 0, 0, err
+	}
 	// The examples count as questions too, because they are compared with a message and not with a note.
-	vectors, err := b.Meaning.Vectors(ctx, Question, append([]string{text}, unknown...)...)
+	vectors, err := b.Meaning.Vectors(ctx, Question, text)
 	if err != nil {
-		return nil, err
+		return nil, 0, 0, err
 	}
-	if b.examples == nil {
-		b.examples = map[string][]float32{}
-	}
-	for i, t := range unknown {
-		b.examples[t] = vectors[i+1]
-	}
-
 	nearest := func(examples []string) (best float64) {
 		for _, e := range examples {
 			best = max(best, Near(vectors[0], b.examples[e]))
 		}
 		return best
 	}
-	var picked Tool
-	best := max(b.Least, nearest(smallTalk))
+	other = nearest(others)
 	for _, t := range tools {
-		if n := nearest(t.About().Examples); n > best {
-			picked, best = t, n
+		if f, ok := t.(Fitter); ok && !f.Fits(text) {
+			continue
+		}
+		if n := nearest(t.About().Examples); n > near {
+			picked, near = t, n
 		}
 	}
-	return picked, nil
+	if near < b.Least || near <= other+b.Margin {
+		picked = nil
+	}
+	return picked, near, other, nil
+}
+
+// learn gets the vectors that are missing, a few at a time, so that a slow machine
+// keeps what it has done when it runs out of time.
+func (b *ByMeaning) learn(ctx context.Context, texts []string) error {
+	if b.examples == nil {
+		b.examples = map[string][]float32{}
+	}
+	var missing []string
+	for _, t := range texts {
+		if b.examples[t] == nil {
+			missing = append(missing, t)
+		}
+	}
+	for some := range slices.Chunk(missing, 8) {
+		vectors, err := b.Meaning.Vectors(ctx, Question, some...)
+		if err != nil {
+			return err
+		}
+		for i, t := range some {
+			b.examples[t] = vectors[i]
+		}
+	}
+	return nil
 }

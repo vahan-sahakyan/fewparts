@@ -22,6 +22,84 @@ func When(now time.Time, text string, more ...string) (time.Time, error) {
 	return w.at(now)
 }
 
+// What is what a message with a time is about: the same words, without the time and the way to ask.
+func What(text string) string {
+	s := scan(text, false)
+	parts, start := s.found, 0
+	if _, ok := join(parts); !ok {
+		if n := s.lead(); n > 0 {
+			parts = parts[:n]
+		}
+	}
+	var left []string // what stands before, between and after the parts of the time
+	add := func(from, to int) {
+		if from < to {
+			left = append(left, text[s.at[from][0]:s.at[to-1][1]])
+		}
+	}
+	for _, f := range parts {
+		if f.part == "wake" && f.day == nil {
+			continue // it is how they ask, and no time
+		}
+		from, to := f.from, f.to
+		for from > start && small[s.tokens[from-1]] {
+			from--
+		}
+		if s.token(to) == "-" && (s.token(to+1) == "ին" || s.token(to+1) == "ից") {
+			to += 2
+		}
+		for s.token(to) == "օրը" || s.token(to) == "sharp" {
+			to++
+		}
+		add(start, max(from, start))
+		start = to
+	}
+	add(start, len(s.tokens))
+	starts := Remind{}.About().Starts
+	asked := func(text string) (string, bool) {
+		for _, s := range starts { // and nothing behind it
+			if strings.EqualFold(glue(text), s) {
+				return "", true
+			}
+		}
+		if rest, ok := core.After(text+" ", starts); ok {
+			return rest, true
+		}
+		return text, false
+	}
+	// "ping me in an hour about the cake": what stands after the time is what it is about.
+	whole := strings.ReplaceAll(strings.Join(left, " "), " ,", ",")
+	if rest, ok := asked(whole); ok {
+		whole = rest
+	} else if n := len(left); n > 1 && glued.FindString(left[n-1]) != "" && left[n-1][0] != ',' {
+		whole = left[n-1]
+		if rest, ok := asked(glue(whole)); ok {
+			whole = rest
+		}
+	}
+	if whole = glue(whole); whole == "" {
+		return "it's time"
+	}
+	return whole
+}
+
+// These stand in front of a time and belong to it.
+var small = words(map[string]bool{"at on in the for by around this next of from , в на к с": true})
+
+// These connect a time or the way to ask with what it is about.
+var glued = regexp.MustCompile(`^(?i:(?:to|about|that|so that|so|for|because|որ|что|чтобы|о|про|[,.:;-])(?:\s+|$)|[,.:;-]+)`)
+
+func glue(text string) string {
+	for {
+		text = strings.Trim(text, " \t\n,;:-")
+		rest := glued.ReplaceAllString(text, "")
+		if rest == text {
+			return strings.TrimRight(text, ".")
+		}
+		text = rest
+	}
+}
+
 // Timed says whether a text names any time at all.
 func Timed(text string) bool { return len(scan(text, false).found) > 0 }
 
@@ -55,6 +133,7 @@ type found struct {
 
 type scanned struct {
 	tokens []string
+	at     [][]int // where each one stands in the text
 	found  []found
 }
 
@@ -113,7 +192,10 @@ var (
 
 // scan finds everything in a text that belongs to a time. If the text is an answer to "when?", a bare number is a time too.
 func scan(text string, answer bool) scanned {
-	s := scanned{tokens: token.FindAllString(strings.ToLower(text), -1)}
+	s := scanned{at: token.FindAllStringIndex(text, -1)}
+	for _, at := range s.at {
+		s.tokens = append(s.tokens, strings.ToLower(text[at[0]:at[1]]))
+	}
 	for i := 0; i < len(s.tokens); {
 		m, n := s.read(i, answer)
 		if n == 0 {
@@ -515,6 +597,15 @@ func gather(s scanned) moment {
 	if ok {
 		return all
 	}
+	if n := s.lead(); n > 0 {
+		first, _ := join(s.found[:n])
+		return first
+	}
+	return moment{odd: "I see more than one time in that. When should I remind you?", oddly: true, day: all.day}
+}
+
+// lead is how many parts of a time stand at the beginning of a text, if they are enough for a time.
+func (s scanned) lead() int {
 	next, n := 0, 0
 	for _, f := range s.found {
 		for next < f.from && links[s.tokens[next]] {
@@ -526,9 +617,9 @@ func gather(s scanned) moment {
 		next, n = f.to, n+1
 	}
 	if first, ok := join(s.found[:n]); ok && (first.in != nil || first.clock != nil) {
-		return first
+		return n
 	}
-	return moment{odd: "I see more than one time in that. When should I remind you?", oddly: true, day: all.day}
+	return 0
 }
 
 func join(parts []found) (m moment, ok bool) {

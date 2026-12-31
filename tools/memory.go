@@ -23,9 +23,13 @@ func (Remember) About() core.About {
 		Starts: []string{"remember that", "remember to", "remember", "հիշիր, որ", "հիշիր որ", "հիշիր", "запомни, что", "запомни что", "запомни"},
 		Examples: []string{"don't let me forget that the lamp is in the attic", "note this down: the code is on the box",
 			"write down that I paid the plumber", "keep in mind that they close early", "save this for later", "add this to my notes",
-			"please keep this: the wifi name is on the router", "here is something to look up later: the shop moved to the main street"},
+			"please keep this: the wifi name is on the router", "here is something to look up later: the shop moved to the main street",
+			"for my records: the roof was repaired in May", "store this fact, my passport number ends with 44"},
 		Others: []string{"what do you do with my notes?", "is your memory any good?", "I can't remember his name", "I lost my notebook",
-			"can you delete things that you know?"},
+			"can you delete things that you know?", "can you store pictures?"},
+		Offer: "Should I save that?",
+		Verbs: []string{"note", "noted", "save", "saved", "store", "stored", "record", "recorded", "log", "logged", "remember", "keep that in mind",
+			"keep it in mind", "keep this in mind", "write it down", "write that down", "written it down", "added it", "added that", "added this", "make a note", "jotted"},
 	}
 }
 

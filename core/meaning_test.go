@@ -49,12 +49,15 @@ func TestPickIsCareful(t *testing.T) {
 	pick := &ByMeaning{Meaning: fake, Least: 0.5}
 	all := []Tool{note, status}
 	name := func(text string) string {
-		got, err := pick.Pick(t.Context(), text, all)
+		got, sure, err := pick.Pick(t.Context(), text, all)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if got == nil {
 			return ""
+		}
+		if !sure {
+			return got.About().Name + "?"
 		}
 		return got.About().Name
 	}
@@ -72,8 +75,11 @@ func TestPickIsCareful(t *testing.T) {
 	if pick.Margin = 0.4; name("write this down") != "note" {
 		t.Error("nothing else is near, so it has to be picked")
 	}
-	if pick.Margin = 1; name("write this down") != "" {
-		t.Error("the margin does nothing")
+	if pick.Margin = 1; name("write this down") != "note?" {
+		t.Error("not sure enough, so it has to be a question")
+	}
+	if pick.Unsure = -1; name("write this down") != "" {
+		t.Error("no questions wanted")
 	}
 	if !Polite("Could you write this down?") || Polite("are you able to write?") || Polite("please") {
 		t.Error("polite")

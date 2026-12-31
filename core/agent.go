@@ -43,10 +43,9 @@ type Agent struct {
 	// Busy shows that the model is working, until its ctx ends. The reply waits for it to return. It may be nil.
 	Busy func(ctx context.Context)
 
-	talk   talk
-	offer  *offer
-	offers int
-	asked  *asked
+	talk  talk
+	offer *offer
+	asked *asked
 }
 
 // asked is a call that waits for an answer to what was Unclear.
@@ -56,12 +55,15 @@ type asked struct {
 	question Unclear
 }
 
-// offer is a call that waits for a yes.
+// offer is a question that a yes answers: whether to run a call, or whether a message is for a tool.
 type offer struct {
 	tool Tool
-	call Call
-	last bool // nothing was said since, so a plain "yes" is enough
+	call Call   // for a tool that Asks
+	in   *Input // for a tool that was only guessed. After a no, the message gets an answer
+	last bool   // nothing was said since, so a plain "yes" is enough
 }
+
+const yesOrNo = " Answer yes or no."
 
 // Input is what the person wrote.
 type Input struct {
@@ -77,14 +79,15 @@ func (a *Agent) Reply(ctx context.Context, in Input) (string, error) {
 		return "I can only read plain text.", nil
 	}
 	if a.offer != nil && a.offer.last {
-		switch strings.ToLower(strings.TrimRight(in.Text, ".! ")) {
-		case "yes", "yes please", "ok", "այո", "да":
+		switch {
+		case isYes(in.Text):
 			return a.accept(ctx)
-		case "no", "no thanks", "ոչ", "нет":
-			a.offer = nil
-			return "All right, I left it.", nil
+		case isNo(in.Text):
+			return a.refuse(ctx)
 		}
 		a.offer.last = false
+	} else if isYes(in.Text) && len(a.talk.turns) == 0 && a.talk.before == "" && a.asked == nil {
+		return noQuestion, nil // after a restart, for example. The model would play along
 	}
 	if strings.HasPrefix(in.Text, "/") {
 		return a.command(ctx, in)
@@ -99,15 +102,43 @@ func (a *Agent) Reply(ctx context.Context, in Input) (string, error) {
 		}
 	}
 	if a.Pick != nil && !a.Calls {
-		tool, err := a.Pick.Pick(ctx, in.Text, a.Choices())
+		tool, sure, err := a.Pick.Pick(ctx, in.Text, a.Choices())
 		if err != nil {
 			log.Print("no tool picked: ", err)
 		}
-		if tool != nil {
+		if tool != nil && sure {
 			return a.start(ctx, tool, in)
 		}
+		if tool != nil && tool.About().Offer != "" {
+			question := a.guess(tool, in)
+			a.talk.meanwhile(in.Text, Outcome{Text: question})
+			return question, nil
+		}
 	}
-	return a.converse(ctx, in, nil)
+	return a.converse(ctx, in, nil, nil)
+}
+
+const noQuestion = "I'm not waiting for a yes any more. Write again what you want, and I'll do it."
+
+// These lists are of words, because a yes has to be certain.
+var (
+	yesWords = []string{"yes", "yeah", "yep", "yup", "sure", "ok", "okay", "please", "do", "այո", "հա", "да", "ага", "давай", "👍"}
+	noWords  = []string{"no", "nope", "nah", "ոչ", "չէ", "нет", "👎"}
+)
+
+func isYes(text string) bool { return short(text, yesWords, 4) }
+func isNo(text string) bool  { return short(text, noWords, 3) }
+
+// short says whether a text is no more than an answer that begins with one of these words.
+func short(text string, words []string, most int) bool {
+	f := strings.Fields(strings.ToLower(text))
+	return len(f) > 0 && len(f) <= most && !IsQuestion(text) && slices.Contains(words, strings.TrimRight(f[0], ".,!"))
+}
+
+// guess asks whether a message is for a tool.
+func (a *Agent) guess(tool Tool, in Input) string {
+	a.offer = &offer{tool: tool, in: &in, last: true}
+	return tool.About().Offer + yesOrNo
 }
 
 // answered tries a call again with what the person said now. It returns "" if that did not help,
@@ -115,11 +146,12 @@ func (a *Agent) Reply(ctx context.Context, in Input) (string, error) {
 func (a *Agent) answered(ctx context.Context, in Input) (string, error) {
 	was := *a.asked
 	a.asked = nil
-	was.call.More = append(slices.Clone(was.call.More), in.Text)
-	outcome, wrong, err := a.use(ctx, was.tool, was.call)
+	call := was.call
+	call.More = append(slices.Clone(call.More), in.Text)
+	call.At = in.At // "in 5 minutes" counts from now
+	outcome, wrong, err := a.use(ctx, was.tool, call)
 	if err != nil {
 		a.asked = &was // the message comes again
-		a.asked.call.More = was.call.More[:len(was.call.More)-1]
 		return "", err
 	}
 	if wrong != nil {
@@ -149,8 +181,8 @@ func (a *Agent) command(ctx context.Context, in Input) (string, error) {
 		a.talk, a.offer, a.asked = talk{}, nil, nil
 		return "A fresh start. What is in memory is still there.", nil
 	case "yes":
-		if a.offer == nil || rest != "" && rest != strconv.Itoa(a.offers) {
-			return "I no longer have that question. Ask me again.", nil
+		if a.offer == nil || rest != "" {
+			return noQuestion, nil
 		}
 		return a.accept(ctx)
 	}
@@ -195,7 +227,7 @@ func (a *Agent) start(ctx context.Context, tool Tool, in Input) (string, error) 
 		if in.Text == "" {
 			return "Say more after /" + tool.About().Name + ". " + tool.About().What, nil
 		}
-		return a.converse(ctx, in, tool)
+		return a.converse(ctx, in, tool, nil)
 	}
 	call := Call{Tool: tool.About().Name, Text: in.Text, At: in.At, Key: in.Key}
 	outcome, wrong, err := a.use(ctx, tool, call)
@@ -215,7 +247,8 @@ func (a *Agent) start(ctx context.Context, tool Tool, in Input) (string, error) 
 
 // converse is the loop: the model answers or asks for a tool, the tool's answer goes back to the model,
 // until there is something to tell the person. With a tool, the first answer is the filled-in form for it.
-func (a *Agent) converse(ctx context.Context, in Input, tool Tool) (_ string, err error) {
+// refused is a tool that the person did not want for this message.
+func (a *Agent) converse(ctx context.Context, in Input, tool, refused Tool) (_ string, err error) {
 	recalled, err := a.recall(ctx, in.Text)
 	if err != nil {
 		return "", err
@@ -227,8 +260,8 @@ func (a *Agent) converse(ctx context.Context, in Input, tool Tool) (_ string, er
 		return "I have no model to talk with, but this is in memory:\n" + list(recalled), nil
 	}
 
-	sent, along := a.compose(in.Text, recalled, tool)
 	before, saved := a.talk.before, a.talk.saved
+	sent, along := a.compose(in.Text, recalled, tool)
 	a.talk.begin(in.Text, sent, along)
 	defer func() {
 		if err != nil { // the message comes again, so it must not be in the conversation yet
@@ -236,7 +269,18 @@ func (a *Agent) converse(ctx context.Context, in Input, tool Tool) (_ string, er
 			a.talk.before, a.talk.saved = before, saved
 		}
 	}()
-	wrong := 0
+	form := tool != nil
+	// A model that has seen itself write a form writes one again, as an answer to anything.
+	// So a form leaves the conversation, and only what came of it stays.
+	done := func(o Outcome) string {
+		if form {
+			a.talk.turns = a.talk.turns[:len(a.talk.turns)-1]
+			a.talk.meanwhile(in.Text, o)
+			return o.Text
+		}
+		return a.talk.end(o.Text)
+	}
+	wrong, ran := 0, false
 	for range maxSteps {
 		p := Prompt{System: a.system(), Messages: a.talk.messages()}
 		if a.Calls {
@@ -267,14 +311,25 @@ func (a *Agent) converse(ctx context.Context, in Input, tool Tool) (_ string, er
 			a.talk.add(m)
 		}
 		if len(m.Calls) == 0 {
-			if !IsQuestion(in.Text) { // below a question they show where the answer is from
-				recalled = nil
-				a.keep(ctx, in)
+			kept := false
+			if !IsQuestion(in.Text) {
+				kept = a.keep(ctx, in)
 			}
-			return a.talk.end(m.Text) + under(recalled), nil
+			text := m.Text
+			if !ran {
+				text = a.honest(m.Text, in, kept, len(recalled) > 0, refused)
+			}
+			if form { // the answer stays, and the form goes
+				a.talk.turns[len(a.talk.turns)-1].messages = []Message{{Role: FromPerson, Text: clean(in.Text)}, {Role: FromModel, Text: text}}
+			}
+			if !IsQuestion(in.Text) {
+				recalled = nil // below a question they show where the answer is from
+			}
+			return a.talk.end(text) + under(recalled), nil
 		}
 
 		var final []string
+		var last Outcome
 		for _, call := range m.Calls {
 			call.Text, call.At, call.Key = in.Text, in.At, in.Key
 			if len(m.Calls) > 1 && call.Key != "" {
@@ -286,20 +341,20 @@ func (a *Agent) converse(ctx context.Context, in Input, tool Tool) (_ string, er
 			}
 			var unclear Unclear
 			if errors.As(bad, &unclear) {
-				return a.talk.end(string(unclear)), nil
+				return done(Outcome{Text: string(unclear)}), nil
 			}
 			if bad != nil {
 				outcome.Text = "This call is wrong: " + bad.Error() + ". Try once more."
 				if wrong++; wrong == maxWrong {
-					return a.talk.end("I could not do that: " + bad.Error() + "."), nil
+					return done(Outcome{Text: "I could not do that: " + bad.Error() + "."}), nil
 				}
+			} else {
+				ran = true
 			}
 			if outcome.Final {
-				final = append(final, outcome.Text)
+				final, last = append(final, outcome.Text), outcome
 			}
-			if outcome.Final && tool != nil { // there may be no two messages to the model in a row
-				a.talk.meanwhile(in.Text, outcome)
-			} else {
+			if !outcome.Final || !form {
 				a.talk.add(Message{Role: FromTool, Text: clean(outcome.Text), ID: call.ID})
 			}
 			if bad == nil {
@@ -307,16 +362,17 @@ func (a *Agent) converse(ctx context.Context, in Input, tool Tool) (_ string, er
 			}
 		}
 		if len(final) > 0 {
-			return a.talk.end(strings.Join(final, "\n\n")), nil
+			last.Text = strings.Join(final, "\n\n")
+			return done(last), nil
 		}
 	}
-	return a.talk.end("I stopped after " + strconv.Itoa(maxSteps) + " steps without an answer. Try to ask in another way."), nil
+	return done(Outcome{Text: "I stopped after " + strconv.Itoa(maxSteps) + " steps without an answer. Try to ask in another way."}), nil
 }
 
 // keep saves what the person said, if there is something in it.
-func (a *Agent) keep(ctx context.Context, in Input) {
+func (a *Agent) keep(ctx context.Context, in Input) bool {
 	if !a.Keep || len(Words(in.Text)) < 3 || utf8.RuneCountInString(in.Text) > MaxText {
-		return
+		return false
 	}
 	i := Item{Kind: Said, Text: in.Text, At: in.At}
 	if in.Key != "" {
@@ -325,9 +381,10 @@ func (a *Agent) keep(ctx context.Context, in Input) {
 	id, err := a.Memory.Save(ctx, i)
 	if err != nil {
 		log.Print("not kept: ", err) // no reason to lose the answer
-		return
+		return false
 	}
 	a.talk.turns[len(a.talk.turns)-1].own = id
+	return true
 }
 
 // IsQuestion says whether a text asks something.
@@ -360,22 +417,52 @@ func (a *Agent) use(ctx context.Context, tool Tool, call Call) (_ Outcome, wrong
 		return Outcome{}, wrong, nil
 	}
 	if tool.About().Asks {
-		a.offers++
 		a.offer = &offer{tool: tool, call: call, last: true}
-		return Outcome{Text: fmt.Sprintf("%s\nYes: /yes_%d", would, a.offers), Final: true}, nil, nil
+		return Outcome{Text: would + ". Should I?" + yesOrNo, Final: true}, nil, nil
 	}
-	outcome, err := tool.Run(ctx, call)
+	outcome, err := a.run(ctx, tool, call)
 	return outcome, nil, err
 }
 
+func (a *Agent) run(ctx context.Context, tool Tool, call Call) (Outcome, error) {
+	outcome, err := tool.Run(ctx, call)
+	if err == nil && outcome.Unclear {
+		a.asked = &asked{tool: tool, call: call, question: Unclear(outcome.Text)}
+	}
+	return outcome, err
+}
+
 func (a *Agent) accept(ctx context.Context) (string, error) {
-	outcome, err := a.offer.tool.Run(ctx, a.offer.call)
+	was := a.offer
+	a.offer = nil
+	if was.in != nil {
+		answer, err := a.start(ctx, was.tool, *was.in)
+		if err != nil {
+			a.offer = was
+		}
+		return answer, err
+	}
+	outcome, err := a.run(ctx, was.tool, was.call)
 	if err != nil {
+		a.offer = was
 		return "", err
 	}
-	a.offer = nil
 	a.talk.meanwhile("yes", outcome)
 	return outcome.Text, nil
+}
+
+func (a *Agent) refuse(ctx context.Context) (string, error) {
+	was := a.offer
+	a.offer = nil
+	if was.in == nil {
+		return "All right, I left it.", nil
+	}
+	a.talk.before, a.talk.saved = "", nil // it was only the question
+	answer, err := a.converse(ctx, *was.in, nil, was.tool)
+	if err != nil {
+		a.offer = was
+	}
+	return answer, err
 }
 
 // starts finds a tool by the first words of a message.

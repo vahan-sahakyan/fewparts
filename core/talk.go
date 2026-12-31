@@ -132,7 +132,7 @@ func (a *Agent) system() string {
 		}
 		text += "\nThe only tools here are " + strings.Join(names, ", ") + "."
 		if !a.Calls {
-			text += " The program runs them, so never say that you used one."
+			text += " Only the program runs them. You can't save, set or check anything yourself."
 		}
 	}
 	return strings.TrimSpace(text + "\n" + a.About)
@@ -155,6 +155,11 @@ var aboutTime = regexp.MustCompile(`(?i)\b(date|day|today|tonight|tomorrow|yeste
 // then how to fill in the form, if there is one. It returns the items that it had space for.
 func (a *Agent) compose(text string, recalled []Item, tool Tool) (string, []Item) {
 	a.talk.shorten(a.room(50)) // first, because after that some items are fresh again
+	// If something in memory fits, that is what the message is about. What a tool said just before
+	// would stand right next to it, and a small model mixes the two up.
+	if slices.ContainsFunc(recalled, func(i Item) bool { return i.Kind != Pinned }) {
+		a.talk.before, a.talk.saved = "", nil
+	}
 	sent := a.talk.before
 	along := a.talk.fresh(recalled)
 	if len(along) > 0 {

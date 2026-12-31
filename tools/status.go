@@ -26,8 +26,12 @@ func (Status) About() core.About {
 		Name: "status",
 		What: "Look at how this server is doing: disk, memory, temperature, services.",
 		Examples: []string{"how is the server doing?", "is the machine running low on space?", "what's the temperature of the computer?",
-			"did any service crash?", "how long has the server been on?", "how much memory is free?", "check the server"},
-		Others: []string{"it is really hot outside", "my phone is slow", "the fridge is full", "my car broke down", "how do servers work?"},
+			"did any service crash?", "how long has the server been on?", "how much memory is free?", "check the server",
+			"is everything all right with the computer at home?", "how busy is the processor?", "how full is the hard disk?", "is anything broken on the server?"},
+		Others: []string{"it is really hot outside", "my phone is slow", "the fridge is full", "my car broke down", "how do servers work?",
+			"what should I call my new computer?", "the phone line is dead"},
+		Offer: "Should I look at how the server is doing?",
+		Verbs: []string{"check the server", "checked the server", "checked on the server", "looked at the server"},
 	}
 }
 

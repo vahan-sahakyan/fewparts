@@ -42,7 +42,8 @@ settings, from the environment:
   EMBED_NAME, EMBED_QUESTION, EMBED_TEXT   its name, and what it wants in front of a question and of a text
   EMBED_LEAST     how near a meaning has to be, from 0 to 1 (0.5). go test ./measure shows a good number
   EMBED_LEAST_TOOL   the same for choosing a tool (EMBED_LEAST)
-  EMBED_MARGIN    how much nearer a tool has to be than small talk (0). A higher number means fewer wrong guesses
+  EMBED_MARGIN    how much nearer than small talk a tool has to be to run at once (0.1)
+  EMBED_UNSURE    how much farther it may be and still get a question like "Should I save that?" (0.05)
   TOOL_CALLS      on: the model chooses the tools. off, the default: the program does, and the model fills in the rest
   KEEP_SAID       on: keep what you say in a conversation, so that a later one can find it. off, the default
   TZ              your time zone, for example Europe/Paris, if the server runs on another
@@ -102,11 +103,15 @@ func run(ctx context.Context, args []string) error {
 			Client:   llm.Client{URL: url, Name: os.Getenv("EMBED_NAME"), Timeout: 20 * time.Second},
 			Question: os.Getenv("EMBED_QUESTION"), Text: os.Getenv("EMBED_TEXT"),
 		}
-		margin, err := strconv.ParseFloat(env("EMBED_MARGIN", "0"), 64)
+		margin, err := strconv.ParseFloat(env("EMBED_MARGIN", "0.1"), 64)
 		if err != nil {
 			return fmt.Errorf("EMBED_MARGIN: %w", err)
 		}
-		pick = &core.ByMeaning{Meaning: db.Meaning, Least: leastTool, Margin: margin}
+		unsure, err := strconv.ParseFloat(env("EMBED_UNSURE", "0.05"), 64)
+		if err != nil {
+			return fmt.Errorf("EMBED_UNSURE: %w", err)
+		}
+		pick = &core.ByMeaning{Meaning: db.Meaning, Least: leastTool, Margin: margin, Unsure: unsure}
 	}
 	// Every way in gets an agent of its own, which is a conversation of its own.
 	newAgent := func() *core.Agent {

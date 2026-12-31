@@ -2,7 +2,7 @@ package tools
 
 import (
 	"context"
-	"encoding/json"
+	_ "embed"
 	"errors"
 	"slices"
 	"strings"
@@ -13,29 +13,52 @@ import (
 	"github.com/vahan-sahakyan/fewparts/core/coretest"
 )
 
-func filled(what string) json.RawMessage {
-	raw, _ := json.Marshal(map[string]string{"what": what})
-	return raw
-}
-
 func TestRemind(t *testing.T) {
 	m := &coretest.FakeMemory{}
-	coretest.Tool(t, Remind{m}, core.Call{Args: filled("call mom"), Text: "remind me in 2 hours to call mom", At: time.Now(), Key: "a"})
+	got := coretest.Tool(t, Remind{m}, core.Call{Text: "remind me in 2 hours to call mom", At: time.Now(), Key: "a"}).Text
 	items, _ := m.List(t.Context(), Reminder)
 	if len(items) != 1 || items[0].Text != "call mom" || time.Until(items[0].At) < 119*time.Minute {
 		t.Fatalf("got %v", items)
 	}
-	if got := coretest.Tool(t, Reminders{m}, core.Call{}).Text; !strings.HasSuffix(got, ": call mom. Undo: /forget_1") {
+	if !strings.HasPrefix(got, "I'll remind you to") || !strings.HasSuffix(got, ": call mom\nUndo: /forget_1") { // today or tomorrow
 		t.Errorf("got %q", got)
 	}
-	late, _ := Remind{m}.Run(t.Context(), core.Call{Args: filled("call mom"), Text: "remind me in 2 minutes to call mom", At: time.Now().Add(-time.Hour)})
-	if !strings.Contains(late.Text, "over") {
-		t.Errorf("a yes that came too late: got %q", late.Text)
+	late, _ := Remind{m}.Run(t.Context(), core.Call{Text: "remind me in 2 minutes to call mom", At: time.Now().Add(-time.Hour)})
+	if !late.Unclear || !strings.Contains(late.Text, "is already over. When should I") {
+		t.Errorf("a message that came too late: got %q", late.Text)
 	}
-	made, _ := Remind{m}.Check(t.Context(), core.Call{Args: filled("water the plants"), Text: "remind me in 2 hours to call mom", At: time.Now()})
-	if !strings.HasSuffix(made, ": in 2 hours to call mom") {
-		t.Errorf("the model made something up: got %q, want the person's own words", made)
+}
+
+func TestDay(t *testing.T) {
+	now := time.Date(2026, 12, 30, 14, 30, 0, 0, time.Local)
+	for want, at := range map[string]time.Time{
+		"today at 23:59":                        time.Date(2026, 12, 30, 23, 59, 0, 0, time.Local),
+		"tomorrow at 00:00":                     time.Date(2026, 12, 31, 0, 0, 0, 0, time.Local),
+		"yesterday at 09:00":                    time.Date(2026, 12, 29, 9, 0, 0, 0, time.Local),
+		"on Friday, 1 January, at 09:00":        time.Date(2027, 1, 1, 9, 0, 0, 0, time.Local),
+		"on Saturday, 1 January 2028, at 12:00": time.Date(2028, 1, 1, 12, 0, 0, 0, time.Local),
+	} {
+		if got := day(at, now); got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
 	}
+}
+
+//go:embed testdata/whats.txt
+var whats string
+
+func TestWhat(t *testing.T) {
+	right, all := 0, 0
+	for line := range strings.Lines(whats) {
+		text, want, _ := strings.Cut(strings.TrimSpace(line), " | ")
+		all++
+		if got := What(text); got != want {
+			t.Errorf("%q: got %q, want %q", text, got, want)
+			continue
+		}
+		right++
+	}
+	t.Logf("%d of %d", right, all)
 }
 
 func TestRememberFits(t *testing.T) {
@@ -59,63 +82,67 @@ func TestRemindFits(t *testing.T) {
 	}
 }
 
-// From the message to the reminder: the model says what, the code says when and asks if it can't, and the person says yes.
+// From the message to the reminder, and to the question whether it came. No step needs a model.
 func TestRemindInConversation(t *testing.T) {
 	m := &coretest.FakeMemory{}
 	asked := 0
-	a := &core.Agent{Memory: m, Tools: []core.Tool{Remind{m}}, Model: coretest.FakeModel(func(p core.Prompt) (core.Message, error) {
+	a := &core.Agent{Memory: m, Tools: []core.Tool{Remind{m}, Reminders{m}}, Model: coretest.FakeModel(func(core.Prompt) (core.Message, error) {
 		asked++
-		if len(p.Form) == 0 {
-			return core.Message{Text: "Fine."}, nil
-		}
-		return core.Message{Text: string(filled("call mom"))}, nil
+		return core.Message{Text: "Fine."}, nil
 	})}
+	now := time.Now()
+	at := now
 	say := func(text string) string {
-		got, err := a.Reply(t.Context(), core.Input{Text: text, At: time.Date(2026, 12, 30, 14, 30, 0, 0, time.Local), Key: text})
+		got, err := a.Reply(t.Context(), core.Input{Text: text, At: at, Key: text})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return got
 	}
-	for _, step := range [][2]string{
-		{"Remind me in three days to call mom", "Remind you once, on Saturday, 2 January, 14:30: call mom\nYes: /yes_1"},
-		{"Remind me to call mom", when},
-		{"friday", "At what time on Friday, 1 January? For example 9:00 or 18:30."},
-		{"at 3", "Do you mean 03:00 or 15:00?"},
-		{"the afternoon", "Remind you once, on Friday, 1 January, 15:00: call mom\nYes: /yes_2"},
-		{"Remind me to call mom tomorrow", "At what time on Thursday, 31 December? For example 9:00 or 18:30."},
-		{"9", "Remind you once, on Thursday, 31 December, 09:00: call mom\nYes: /yes_3"},
-		{"Remind me to call mom", when},
-		{"never mind", "Fine."}, // they talk about something else, and it is not asked again
-		{"at 9", "Fine."},
-		{"Remind me to call mom", when},
-		{"/new", "A fresh start. What is in memory is still there."},
-		{"at 9", "Fine."},
-	} {
-		if got := say(step[0]); got != step[1] {
-			t.Errorf("%q: got %q, want %q", step[0], got, step[1])
+	want := func(text, start, end string) {
+		t.Helper()
+		if got := say(text); !strings.HasPrefix(got, start) || !strings.HasSuffix(got, end) {
+			t.Errorf("%q: got %q, want %q ... %q", text, got, start, end)
 		}
 	}
-	if items, _ := m.List(t.Context(), Reminder); len(items) != 0 {
-		t.Fatal("it was set before the yes")
+	third := now.AddDate(0, 0, 3)
+	want("Remind me in three days to drink water", third.Format("I'll remind you on Monday, 2 January"), third.Format(", at 15:04: ")+"drink water\nUndo: /forget_1")
+	want("Remind me to call mom", when, "")
+	want("tomorrow", "At what time on ", "For example 9:00 or 18:30.")
+	want("at 3", "Do you mean 03:00 or 15:00?", "")
+	want("the afternoon", "I'll remind you tomorrow at 15:00: call mom", "/forget_2")
+	want("Remind me to call mom", when, "")
+	want("never mind", "Fine.", "") // they talk about something else, and it is not asked again
+	want("at 9", "Fine.", "")
+	want("/reminders", "Still to come:\nTomorrow at 15:00: call mom. Undo: /forget_2\n", "in the last weeks.")
+
+	at = now.Add(-20 * time.Minute) // the message waited, and its time is over
+	want("Remind me after 2 minutes to drink a cup of water", at.Add(2*time.Minute).Format("15:04")+" is already over. When should I remind you?", "")
+	at = now
+	want("in 1 minute", "I'll remind you ", "drink a cup of water\nUndo: /forget_3")
+	if asked != 2 {
+		t.Errorf("the model was asked %d times, want 2", asked)
 	}
-	if asked != 8 {
-		t.Errorf("the model was asked %d times, want 8: an answer to a question needs no model", asked)
-	}
+
+	// It comes, and leaves a trace.
+	m.Delete(t.Context(), 3)
+	m.Save(t.Context(), core.Item{Kind: Reminder, Text: "drink a cup of water", At: time.Now(), Key: "due"})
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	Deliver(ctx, m, 5*time.Millisecond, func(context.Context, string) error { return nil })
+	want("/reminders", "Still to come:", "I reminded you:\n"+capital(day(time.Now(), time.Now()))+": drink a cup of water")
 }
 
-func TestRemindAfterYes(t *testing.T) {
+func TestOldTracesGo(t *testing.T) {
 	m := &coretest.FakeMemory{}
-	a := &core.Agent{Memory: m, Tools: []core.Tool{Remind{m}}, Model: coretest.FakeModel(func(core.Prompt) (core.Message, error) {
-		return core.Message{Text: string(filled("call mom"))}, nil
-	})}
-	a.Reply(t.Context(), core.Input{Text: "remind me to call mom", At: time.Now(), Key: "a"})
-	a.Reply(t.Context(), core.Input{Text: "in an hour", At: time.Now(), Key: "b"})
-	if got, _ := a.Reply(t.Context(), core.Input{Text: "yes", At: time.Now(), Key: "c"}); !strings.HasPrefix(got, "I'll remind you on ") {
-		t.Errorf("got %q", got)
+	m.Save(t.Context(), core.Item{Kind: Reminded, Text: "old", At: time.Now().Add(-31 * 24 * time.Hour)})
+	m.Save(t.Context(), core.Item{Kind: Reminded, Text: "young", At: time.Now().Add(-24 * time.Hour)})
+	id, _ := m.Save(t.Context(), core.Item{Kind: Reminder, Text: "now", At: time.Now()})
+	if err := remindedOf(t.Context(), m, core.Item{ID: id, Text: "now"}); err != nil {
+		t.Fatal(err)
 	}
-	if items, _ := m.List(t.Context(), Reminder); len(items) != 1 {
-		t.Errorf("got %v, want one", items)
+	if got, _ := m.List(t.Context(), Reminded); len(got) != 2 || got[0].Text != "young" || got[1].Text != "now" {
+		t.Errorf("got %v", got)
 	}
 }
 

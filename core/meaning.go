@@ -33,17 +33,19 @@ func Near(a, b []float32) float64 {
 }
 
 // Picker chooses the tool that a message is for. Nil means that it is for none.
+// If it is not sure, the person gets asked.
 type Picker interface {
-	Pick(ctx context.Context, text string, tools []Tool) (Tool, error)
+	Pick(ctx context.Context, text string, tools []Tool) (tool Tool, sure bool, err error)
 }
 
 // ByMeaning picks the tool with the example that is nearest to the message, unless something that is
-// for no tool is as near. A guess can be wrong, so a tool that has examples has to be harmless,
-// easy to undo, or ask first.
+// for no tool is as near. If the two are close, the person gets asked. A guess can still be wrong,
+// so a tool that has examples has to be harmless, easy to undo, or ask first.
 type ByMeaning struct {
 	Meaning Meaning
 	Least   float64 // how near an example has to be
-	Margin  float64 // and how much nearer than all that is for no tool
+	Margin  float64 // and how much nearer than all that is for no tool, to be sure
+	Unsure  float64 // how much farther it may be and still be worth a question
 
 	mu       sync.Mutex
 	examples map[string][]float32
@@ -54,18 +56,30 @@ var smallTalk = []string{"hi, good morning", "great, thank you", "that's funny",
 	"how many people live in France?", "how do I cook rice?", "what do you think about that?", "my brother has a new job",
 	"where did I put my glasses?", "what did I say about the trip?", "are you able to learn new things?", "who made you?"}
 
-func (b *ByMeaning) Pick(ctx context.Context, text string, tools []Tool) (Tool, error) {
-	tool, _, _, err := b.Nearest(ctx, text, tools)
-	return tool, err
+func (b *ByMeaning) Pick(ctx context.Context, text string, tools []Tool) (Tool, bool, error) {
+	tool, near, other, err := b.Nearest(ctx, text, tools)
+	if tool == nil || err != nil {
+		return nil, false, err
+	}
+	worth, sure := b.Judge(near, other)
+	if !worth {
+		return nil, false, nil
+	}
+	return tool, sure, nil
+}
+
+// Judge says whether a tool this near is worth a question, and whether it is even sure.
+func (b *ByMeaning) Judge(near, other float64) (worth, sure bool) {
+	return near >= b.Least && near-other > -b.Unsure, near >= b.Least && near-other > b.Margin
 }
 
 // Warm gets the vectors of all examples, so that the first message need not wait for them.
 func (b *ByMeaning) Warm(ctx context.Context, tools []Tool) error {
-	_, err := b.Pick(ctx, "hello", tools)
+	_, _, err := b.Pick(ctx, "hello", tools)
 	return err
 }
 
-// Nearest is Pick, and also tells how near the nearest tool and the nearest other thing are.
+// Nearest finds the nearest tool, and tells how near it and the nearest other thing are.
 func (b *ByMeaning) Nearest(ctx context.Context, text string, tools []Tool) (picked Tool, near, other float64, err error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -99,9 +113,6 @@ func (b *ByMeaning) Nearest(ctx context.Context, text string, tools []Tool) (pic
 		if n := nearest(t.About().Examples); n > near {
 			picked, near = t, n
 		}
-	}
-	if near < b.Least || near <= other+b.Margin {
-		picked = nil
 	}
 	return picked, near, other, nil
 }

@@ -120,13 +120,14 @@ func TestBadCalls(t *testing.T) {
 func TestForm(t *testing.T) {
 	wake := &tool{final: true, about: About{Name: "wake", What: "Wake.", Args: when, Hint: "Like 07:00.", Starts: []string{"wake me"}}}
 	var forms []string
+	seen := ""
 	answers := []string{`{"when":"past"}`, `{"when":"07:00"}`, "Good morning."}
 	model := &coretest.Grows{Model: coretest.FakeModel(func(p Prompt) (Message, error) {
 		coretest.Turns(t, p.Messages)
 		if len(p.Tools) != 0 {
 			t.Error("tools were offered to a model that may not call them")
 		}
-		forms = append(forms, string(p.Form))
+		forms, seen = append(forms, string(p.Form)), fmt.Sprint(p.Messages)
 		answer := answers[0]
 		answers = answers[1:]
 		return text(answer), nil
@@ -135,8 +136,9 @@ func TestForm(t *testing.T) {
 	if got := say(t, a, "Can you wake me at 7?"); got != "wake done" || len(wake.calls) != 1 || string(wake.calls[0].Args) != `{"when":"07:00"}` {
 		t.Errorf("got %q, calls %+v", got, wake.calls)
 	}
-	if got := say(t, a, "Hi"); got != "Good morning." || model.Changed != 0 {
-		t.Errorf("got %q, the prompt changed %d times", got, model.Changed)
+	// The form is gone from what the model sees next, and what came of it is there.
+	if got := say(t, a, "Hi"); got != "Good morning." || strings.Contains(seen, "JSON") || strings.Contains(seen, `"when"`) || !strings.Contains(seen, "wake done") {
+		t.Errorf("got %q, and the model saw %q", got, seen)
 	}
 	if fmt.Sprint(forms) != fmt.Sprint([]string{string(when), string(when), ""}) {
 		t.Errorf("forms: %q", forms)
@@ -151,20 +153,20 @@ func TestAsksFirst(t *testing.T) {
 		runs int
 	}{
 		{[]string{"yes"}, "wipe done", 1},
-		{[]string{"/yes_1"}, "wipe done", 1},
+		{[]string{"Yes, please do."}, "wipe done", 1},
 		{[]string{"/yes"}, "wipe done", 1},
 		{[]string{"Да!"}, "wipe done", 1},
 		{[]string{"no"}, "All right", 0},
-		{[]string{"/yes_2"}, "no longer", 0},
-		{[]string{"/yes_1", "/yes_1"}, "no longer", 1},
-		{[]string{"/new", "/yes_1"}, "no longer", 0},
+		{[]string{"/yes_1"}, "not waiting", 0}, // from an older version
+		{[]string{"/yes", "/yes"}, "not waiting", 1},
+		{[]string{"/new", "/yes"}, "not waiting", 0},
+		{[]string{"/new", "yes"}, "not waiting", 0},
 		{[]string{"/help", "yes"}, "no model", 0}, // a yes to something else
-		{[]string{"/help", "/yes_1"}, "wipe done", 1},
-		{[]string{"/wipe", "/yes_1"}, "no longer", 0}, // only the last question counts
+		{[]string{"/help", "/yes"}, "wipe done", 1},
 	} {
 		wipe := &tool{final: true, about: About{Name: "wipe", What: "Wipe.", Asks: true}}
 		a := &Agent{Memory: &coretest.FakeMemory{}, Tools: []Tool{wipe}}
-		if got := say(t, a, "/wipe"); got != "Do wipe\nYes: /yes_1" || len(wipe.calls) != 0 {
+		if got := say(t, a, "/wipe"); got != "Do wipe. Should I? Answer yes or no." || len(wipe.calls) != 0 {
 			t.Fatalf("got %q, %d runs", got, len(wipe.calls))
 		}
 		got := ""
@@ -428,4 +430,105 @@ func (c cancellable) Next(ctx context.Context, p Prompt) (Message, error) {
 		return Message{}, err
 	}
 	return c.Model.Next(ctx, p)
+}
+
+// Not sure means a question. A yes runs the tool with the first message, and after a no it gets an answer.
+func TestAsksWhenUnsure(t *testing.T) {
+	for _, tc := range []struct {
+		say  []string
+		want string
+		runs int
+	}{
+		{[]string{"yes"}, "note done", 1},
+		{[]string{"no"}, "Hello.", 0},
+		{[]string{"no", "yes"}, "Hello.", 0},
+		{[]string{"nice weather"}, "Hello.", 0},
+		{[]string{"nice weather", "yes"}, "Hello.", 0},
+	} {
+		note := &tool{final: true, about: About{Name: "note", What: "Note.", Offer: "Should I save that?"}}
+		var said string
+		a := &Agent{Memory: &coretest.FakeMemory{}, Tools: []Tool{note}, Pick: half{"the car was serviced"},
+			Model: coretest.FakeModel(func(p Prompt) (Message, error) {
+				coretest.Turns(t, p.Messages)
+				said = p.Messages[len(p.Messages)-1].Text
+				return text("Hello."), nil
+			})}
+		if got := say(t, a, "the car was serviced"); got != "Should I save that? Answer yes or no." || len(note.calls) != 0 {
+			t.Fatalf("got %q, %d runs", got, len(note.calls))
+		}
+		got := ""
+		for _, s := range tc.say {
+			got = say(t, a, s)
+		}
+		if got != tc.want || len(note.calls) != tc.runs {
+			t.Errorf("%q: got %q, %d runs, want %q, %d", tc.say, got, len(note.calls), tc.want, tc.runs)
+		}
+		if tc.runs == 1 && (note.calls[0].Text != "the car was serviced" || note.calls[0].Key != "k:the car was serviced") {
+			t.Errorf("ran with %+v", note.calls[0])
+		}
+		if len(tc.say) == 1 && tc.say[0] == "no" && said != "the car was serviced" {
+			t.Errorf("after a no the model got %q", said)
+		}
+	}
+}
+
+// half is never sure, and only about one text.
+type half struct{ text string }
+
+func (h half) Pick(_ context.Context, text string, tools []Tool) (Tool, bool, error) {
+	if text != h.text {
+		return nil, false, nil
+	}
+	return tools[0], false, nil
+}
+
+// What a tool finds out only when it runs can be a question too.
+func TestUnclearRun(t *testing.T) {
+	late := &lateTool{}
+	a := &Agent{Memory: &coretest.FakeMemory{}, Tools: []Tool{late}, Model: coretest.FakeModel(func(Prompt) (Message, error) { return text("Hello."), nil })}
+	if got := say(t, a, "/wipe"); got != "Do it. Should I? Answer yes or no." {
+		t.Fatalf("got %q", got)
+	}
+	if got := say(t, a, "yes"); got != "Too late. When then?" {
+		t.Fatalf("got %q", got)
+	}
+	if got := say(t, a, "at 9"); got != "Do it. Should I? Answer yes or no." {
+		t.Errorf("got %q", got)
+	}
+	if got := say(t, a, "yes"); got != "Done at 9." {
+		t.Errorf("got %q", got)
+	}
+}
+
+type lateTool struct{}
+
+func (*lateTool) About() About { return About{Name: "wipe", What: "Wipe.", Asks: true} }
+
+func (*lateTool) Check(context.Context, Call) (string, error) { return "Do it", nil }
+
+func (*lateTool) Run(_ context.Context, c Call) (Outcome, error) {
+	if len(c.More) == 0 {
+		return Outcome{Text: "Too late. When then?", Final: true, Unclear: true}, nil
+	}
+	return Outcome{Text: "Done " + c.More[0] + ".", Final: true}, nil
+}
+
+// What a tool said just before stays out of a message that something in memory fits.
+func TestMemoryStandsAlone(t *testing.T) {
+	memory := &coretest.FakeMemory{}
+	look := &tool{final: true, about: About{Name: "look", What: "Look."}}
+	seen := ""
+	a := &Agent{Memory: memory, Tools: []Tool{look}, Model: coretest.FakeModel(func(p Prompt) (Message, error) {
+		seen = p.Messages[len(p.Messages)-1].Text
+		return text("Two."), nil
+	})}
+	memory.Save(t.Context(), Item{Kind: Note, Text: "I have 3 apples"})
+	say(t, a, "/look")
+	if say(t, a, "how many apples are left?"); strings.Contains(seen, "look done") || !strings.Contains(seen, "3 apples") {
+		t.Errorf("the model saw %q", seen)
+	}
+	say(t, a, "/look")
+	if say(t, a, "is that good?"); !strings.Contains(seen, "look done") {
+		t.Errorf("the model saw %q", seen)
+	}
 }

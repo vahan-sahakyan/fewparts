@@ -2,54 +2,38 @@ package tools
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/vahan-sahakyan/fewparts/core"
 )
 
-// Reminder is the kind of an item that is due at its time.
-const Reminder = "reminder"
+const (
+	Reminder = "reminder" // the kind of an item that is due at its time
+	Reminded = "reminded" // and what it becomes when the person got it
+)
 
-// Remind sets a reminder. The code reads the time from the person's own words, the model writes down
-// only what it is about, and the person sees both and says yes.
+// Remind sets a reminder. No model is needed: the time and what it is about are in the person's own words.
 type Remind struct{ Memory core.Memory }
 
 func (Remind) About() core.About {
 	return core.About{
 		Name: "remind",
 		What: "Remind the person of something once, at a time they name.",
-		Args: json.RawMessage(`{"type":"object","properties":{"what":{"type":"string","maxLength":200}},"required":["what"]}`),
-		Hint: `"what" is the thing to do or to think of, in the words of the message. Leave out when.`,
-		Asks: true,
-		Starts: []string{"remind me", "wake me", "set a reminder", "set me a reminder", "set an alarm", "set a timer",
+		Starts: []string{"remind me", "wake me up", "wake me", "set a reminder", "set me a reminder", "set an alarm", "set a timer",
 			"հիշեցրու ինձ", "հիշեցրու", "напомни мне", "напомни"},
 		Examples: []string{"I have to call the bank on Monday at ten, tell me then", "ping me in an hour", "wake me up at seven",
 			"don't let me miss the meeting at three", "alert me when it is 6 in the evening",
-			"let me know at five that the shop closes"},
-		Others: []string{"the film starts at eight", "we met at noon yesterday", "I woke up at six", "tomorrow will be a long day", "how do alarms work?"},
+			"let me know at five that the shop closes", "get me up tomorrow at half past seven"},
+		Others: []string{"the film starts at eight", "we met at noon yesterday", "I woke up at six", "tomorrow will be a long day", "how do alarms work?",
+			"the party last night was boring", "I have to get up early tomorrow, I hate it"},
+		Offer: "Should I set a reminder for that?",
+		Verbs: []string{"remind", "reminding", "set", "schedule", "scheduled", "alert", "wake"},
 	}
-}
-
-func (r Remind) Check(_ context.Context, c core.Call) (string, error) {
-	what, at, err := read(c)
-	if err != nil {
-		return "", err
-	}
-	return fmt.Sprintf("Remind you once, on %s: %s", day(at), what), nil
-}
-
-func (r Remind) Run(ctx context.Context, c core.Call) (core.Outcome, error) {
-	what, at, err := read(c)
-	if err != nil || at.Before(time.Now()) { // the yes came too late
-		return core.Outcome{Text: "That time is over. Ask me again.", Final: true}, nil
-	}
-	id, err := r.Memory.Save(ctx, core.Item{Kind: Reminder, Text: what, At: at, Key: c.Key})
-	return core.Outcome{Text: fmt.Sprintf("I'll remind you on %s. All of them: /reminders. Undo: /forget_%d", day(at), id), Final: true}, err
 }
 
 // Fits is about messages that nobody asked a tool for by name: one for a reminder names a time.
@@ -57,69 +41,99 @@ func (Remind) Fits(text string) bool {
 	return (!core.IsQuestion(text) || core.Polite(text)) && Timed(text)
 }
 
+func (Remind) Check(_ context.Context, c core.Call) (string, error) {
+	what, at, err := read(c)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("Remind you %s: %s", day(at, c.At), what), nil
+}
+
+func (r Remind) Run(ctx context.Context, c core.Call) (core.Outcome, error) {
+	what, at, err := read(c)
+	if err != nil {
+		return core.Outcome{Text: err.Error(), Final: true, Unclear: true}, nil
+	}
+	if !at.After(time.Now()) { // the message or a yes came late
+		return core.Outcome{Text: at.Format("15:04") + " is already over. " + when, Final: true, Unclear: true}, nil
+	}
+	id, err := r.Memory.Save(ctx, core.Item{Kind: Reminder, Text: what, At: at, Key: c.Key})
+	return core.Outcome{Text: fmt.Sprintf("I'll remind you %s: %s\nUndo: /forget_%d", day(at, time.Now()), what, id), Final: true}, err
+}
+
 // read counts from when the message was written.
 func read(c core.Call) (what string, at time.Time, err error) {
-	var in struct{ What string }
-	if err := json.Unmarshal(c.Args, &in); err != nil {
-		return "", at, errors.New("the arguments are not JSON")
+	if strings.TrimSpace(c.Text) == "" {
+		return "", at, core.ErrEmpty
 	}
-	if what = strings.TrimSpace(in.What); what == "" {
-		return "", at, errors.New(`"what" is empty`)
-	}
-	text := strings.TrimSpace(c.Text)
-	if rest, ok := core.After(text, Remind{}.About().Starts); ok {
-		text = rest
-	}
-	if !shares(what, text) { // the model made it up, or copied it from somewhere
-		what = text
+	if what = What(c.Text); utf8.RuneCountInString(what) > core.MaxText {
+		return "", at, core.ErrTooLong
 	}
 	at, err = When(c.At, c.Text, c.More...)
 	return what, at, err
 }
 
-// shares says whether two texts have a word in common, or the beginning of one.
-func shares(a, b string) bool {
-	for _, x := range core.Words(a) {
-		for _, y := range core.Words(b) {
-			x, y := []rune(x), []rune(y)
-			if n := min(len(x), len(y), 4); string(x[:n]) == string(y[:n]) && (n >= 3 || len(x) == len(y)) {
-				return true
-			}
-		}
+// day says when something is, as short as is clear.
+func day(t, now time.Time) string {
+	t, now = t.In(time.Local), now.In(time.Local)
+	switch midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local); {
+	case t.Before(midnight.AddDate(0, 0, -1)), !t.Before(midnight.AddDate(0, 0, 300)):
+		return t.Format("on Monday, 2 January 2006, at 15:04")
+	case t.Before(midnight):
+		return t.Format("yesterday at 15:04")
+	case t.Before(midnight.AddDate(0, 0, 1)):
+		return t.Format("today at 15:04")
+	case t.Before(midnight.AddDate(0, 0, 2)):
+		return t.Format("tomorrow at 15:04")
 	}
-	return false
+	return t.Format("on Monday, 2 January, at 15:04")
 }
 
-func day(t time.Time) string {
-	if time.Until(t) > 300*24*time.Hour {
-		return t.Format("Monday, 2 January 2006, 15:04")
-	}
-	return t.Format("Monday, 2 January, 15:04")
-}
-
-// Reminders lists what is still to come.
+// Reminders lists what is still to come and what the person got. It knows, and a model would guess.
 type Reminders struct{ Memory core.Memory }
 
 func (Reminders) About() core.About {
-	return core.About{Name: "reminders", What: "List the reminders that are still to come."}
+	return core.About{Name: "reminders", What: "List the reminders: those still to come, and those that the person already got.",
+		Examples: []string{"which reminders do I have?", "have you reminded me already?", "is my reminder set?", "what did you want to remind me of?",
+			"when will you remind me?", "did my reminder go off?", "show me my reminders"},
+		Others: []string{"what is a reminder?", "you remind me of my brother", "do you remember me?"},
+		Offer:  "Should I look at your reminders?",
+		Verbs:  []string{"reminded"},
+	}
 }
 
 func (Reminders) Check(context.Context, core.Call) (string, error) { return "List the reminders", nil }
 
+const lastReminded = 5
+
 func (r Reminders) Run(ctx context.Context, _ core.Call) (core.Outcome, error) {
-	items, err := r.Memory.List(ctx, Reminder)
+	coming, err := r.Memory.List(ctx, Reminder)
 	if err != nil {
 		return core.Outcome{}, err
 	}
-	if len(items) == 0 {
-		return core.Outcome{Text: "No reminders.", Final: true}, nil
+	got, err := r.Memory.List(ctx, Reminded)
+	if err != nil {
+		return core.Outcome{}, err
 	}
-	var all []string
-	for _, i := range items {
-		all = append(all, fmt.Sprintf("%s: %s. Undo: /forget_%d", day(i.At), i.Text, i.ID))
+	now, text := time.Now(), "No reminders are set."
+	if len(coming) > 0 {
+		text = "Still to come:"
 	}
-	return core.Outcome{Text: strings.Join(all, "\n"), Final: true}, nil
+	for _, i := range coming {
+		text += fmt.Sprintf("\n%s: %s. Undo: /forget_%d", capital(day(i.At, now)), i.Text, i.ID)
+	}
+	if len(got) == 0 {
+		return core.Outcome{Text: text + "\n\nI haven't reminded you of anything in the last weeks.", Final: true}, nil
+	}
+	text += "\n\nI reminded you:"
+	for n := range min(len(got), lastReminded) { // the last one first
+		i := got[len(got)-1-n]
+		text += fmt.Sprintf("\n%s: %s", capital(day(i.At, now)), i.Text)
+	}
+	return core.Outcome{Text: text, Final: true}, nil
 }
+
+func capital(text string) string { return strings.ToUpper(text[:1]) + text[1:] }
 
 // Deliver says every reminder when it is due, until ctx ends. One that was due while the program
 // was off comes late. After a crash in the wrong moment one can come twice, but none gets lost.
@@ -135,12 +149,12 @@ func Deliver(ctx context.Context, m core.Memory, every time.Duration, say func(c
 			}
 			text := "Reminder: " + i.Text
 			if time.Since(i.At) > 5*time.Minute {
-				text += "\n(This was due on " + day(i.At) + ".)"
+				text += "\n(This was due " + day(i.At, time.Now()) + ".)"
 			}
 			if say(ctx, text) != nil {
 				return
 			}
-			if err := m.Delete(ctx, i.ID); err != nil && !errors.Is(err, core.ErrNotFound) && ctx.Err() == nil {
+			if err := remindedOf(ctx, m, i); err != nil && ctx.Err() == nil {
 				log.Print("reminders: ", err)
 			}
 		}
@@ -150,4 +164,24 @@ func Deliver(ctx context.Context, m core.Memory, every time.Duration, say func(c
 		case <-time.After(every):
 		}
 	}
+}
+
+const keepReminded = 30 * 24 * time.Hour
+
+// remindedOf keeps a trace of a reminder that the person got, so that the program can tell. Old traces go.
+func remindedOf(ctx context.Context, m core.Memory, i core.Item) error {
+	trace := core.Item{Kind: Reminded, Text: i.Text, At: time.Now(), Key: fmt.Sprintf("reminded:%d", i.ID)}
+	if _, err := m.Save(ctx, trace); err != nil {
+		return err // and it comes again, which is better than a wrong "no"
+	}
+	if err := m.Delete(ctx, i.ID); err != nil && !errors.Is(err, core.ErrNotFound) {
+		return err
+	}
+	old, err := m.List(ctx, Reminded)
+	for _, o := range old {
+		if time.Since(o.At) > keepReminded && err == nil {
+			err = m.Delete(ctx, o.ID)
+		}
+	}
+	return err
 }

@@ -96,6 +96,9 @@ type About struct {
 	Starts   []string // how a message for it can begin
 	Examples []string // messages for it. Others are recognised by their meaning
 	Others   []string // messages that sound like it and are not for it
+
+	Offer string   // a question like "Should I save that?", for when it is not clear that a message is for it. Empty: never ask
+	Verbs []string // what a model says that only pretends to have used it, like "saved". Then it gets offered
 }
 
 // Fitter is a Tool that can tell from the message alone that it is not meant, when nobody named it.
@@ -125,6 +128,8 @@ type Outcome struct {
 	Final bool
 	Saved int64 // the ID of an item that this put into memory, if any
 	Gone  int64 // the ID of an item that this took out of memory, if any
+
+	Unclear bool // nothing was done, and Text is a question. The answer goes to Check again, in Call.More
 }
 
 // Words splits a text into the words worth searching for.

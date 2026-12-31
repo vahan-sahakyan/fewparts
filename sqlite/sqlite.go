@@ -1,4 +1,4 @@
-// Package sqlite keeps notes in one SQLite file. It implements core.Memory.
+// Package sqlite keeps memory in one SQLite file. It implements core.Memory.
 package sqlite
 
 import (
@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"log"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -31,9 +32,36 @@ var migrations = []string{
 	CREATE TRIGGER notes_delete AFTER DELETE ON notes BEGIN
 		INSERT INTO notes_fts(notes_fts, rowid, text) VALUES ('delete', old.id, old.text);
 	END;`,
+	`ALTER TABLE notes ADD COLUMN key TEXT;
+	CREATE UNIQUE INDEX notes_key ON notes(key);`,
+	// Notes became one kind of item. The search index names the table that it is for, so it is made again.
+	`ALTER TABLE notes ADD COLUMN kind TEXT NOT NULL DEFAULT 'note';
+	UPDATE notes SET kind = 'pinned' WHERE pinned;
+	ALTER TABLE notes DROP COLUMN pinned;
+	ALTER TABLE notes RENAME TO items;
+	CREATE INDEX items_kind ON items(kind, at);
+	DROP TRIGGER notes_insert;
+	DROP TRIGGER notes_delete;
+	DROP TABLE notes_fts;
+	CREATE VIRTUAL TABLE items_fts USING fts5(text, content='items', content_rowid='id', tokenize='porter unicode61');
+	CREATE TRIGGER items_insert AFTER INSERT ON items BEGIN
+		INSERT INTO items_fts(rowid, text) VALUES (new.id, new.text);
+	END;
+	CREATE TRIGGER items_delete AFTER DELETE ON items BEGIN
+		INSERT INTO items_fts(items_fts, rowid, text) VALUES ('delete', old.id, old.text);
+	END;
+	INSERT INTO items_fts(items_fts) VALUES ('rebuild');`,
+	"CREATE TABLE vectors (id INTEGER PRIMARY KEY, made_by TEXT NOT NULL, vector BLOB NOT NULL);" +
+		"CREATE TRIGGER vectors_delete AFTER DELETE ON items BEGIN DELETE FROM vectors WHERE id = old.id; END;",
 }
 
-type DB struct{ db *sql.DB }
+type DB struct {
+	db *sql.DB
+
+	// Meaning lets Search find an item by what it means, next to its words. It may be nil.
+	Meaning core.Meaning
+	Least   float64 // how near an item has to be, see core.Near. A test on your own texts shows a good number
+}
 
 // Open opens or creates the file and brings its schema up to date.
 func Open(ctx context.Context, path string) (*DB, error) {
@@ -48,7 +76,7 @@ func Open(ctx context.Context, path string) (*DB, error) {
 		db.Close()
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}
-	return &DB{db}, nil
+	return &DB{db: db}, nil
 }
 
 func open(path string, pragmas ...string) (*sql.DB, error) {
@@ -84,50 +112,80 @@ func migrate(ctx context.Context, db *sql.DB) error {
 func (d *DB) Close() error                   { return d.db.Close() }
 func (d *DB) Ping(ctx context.Context) error { return d.db.PingContext(ctx) }
 
-func (d *DB) Save(ctx context.Context, n core.Note) (int64, error) {
-	res, err := d.db.ExecContext(ctx, "INSERT INTO notes (text, pinned, at) VALUES (?, ?, ?)", n.Text, n.Pinned, n.At.Unix())
+// Save stores an empty key as NULL. NULLs never conflict with each other.
+func (d *DB) Save(ctx context.Context, i core.Item) (int64, error) {
+	res, err := d.db.ExecContext(ctx, `INSERT INTO items (kind, text, at, key) VALUES (?, ?, ?, NULLIF(?, ''))
+		ON CONFLICT (key) DO NOTHING`, i.Kind, i.Text, i.At.Unix(), i.Key)
 	if err != nil {
 		return 0, err
 	}
-	return res.LastInsertId()
+	if added, err := res.RowsAffected(); err != nil {
+		return 0, err
+	} else if added == 1 {
+		return res.LastInsertId()
+	}
+	var id int64 // the key is known, so this item is already here
+	err = d.db.QueryRowContext(ctx, "SELECT id FROM items WHERE key = ?", i.Key).Scan(&id)
+	return id, err
 }
 
-func (d *DB) Search(ctx context.Context, question string, limit int) ([]core.Note, error) {
+const columns = "i.id, i.kind, i.text, i.at"
+
+func (d *DB) Search(ctx context.Context, question string, limit int, kinds ...string) ([]core.Item, error) {
 	words := core.Words(question)
-	if len(words) == 0 {
+	if len(words) == 0 || len(kinds) == 0 {
 		return nil, nil
 	}
+	if d.Meaning != nil {
+		found, err := d.near(ctx, question, words, limit, kinds)
+		if err == nil || ctx.Err() != nil {
+			return found, err
+		}
+		log.Print("search by words only: ", err)
+	}
+	return d.byWords(ctx, words, limit, kinds)
+}
+
+func (d *DB) byWords(ctx context.Context, words []string, limit int, kinds []string) ([]core.Item, error) {
+	in, args := oneOf(kinds)
 	// Words holds only letters and digits, so quoting each one is enough.
-	match := `"` + strings.Join(words, `" OR "`) + `"`
-	return d.query(ctx, `SELECT n.id, n.text, n.pinned, n.at FROM notes_fts f JOIN notes n ON n.id = f.rowid
-		WHERE notes_fts MATCH ? ORDER BY f.rank LIMIT ?`, match, limit)
+	args = append([]any{`"` + strings.Join(words, `" OR "`) + `"`}, args...)
+	return d.query(ctx, `SELECT `+columns+` FROM items_fts f JOIN items i ON i.id = f.rowid
+		WHERE items_fts MATCH ? AND i.kind IN `+in+` ORDER BY bm25(items_fts) LIMIT ?`, append(args, limit)...)
 }
 
-func (d *DB) Pinned(ctx context.Context) ([]core.Note, error) {
-	return d.query(ctx, "SELECT id, text, pinned, at FROM notes WHERE pinned ORDER BY id")
+func oneOf(kinds []string) (in string, args []any) {
+	for _, k := range kinds {
+		args = append(args, k)
+	}
+	return "(?" + strings.Repeat(", ?", len(kinds)-1) + ")", args
 }
 
-func (d *DB) query(ctx context.Context, q string, args ...any) ([]core.Note, error) {
+func (d *DB) List(ctx context.Context, kind string) ([]core.Item, error) {
+	return d.query(ctx, "SELECT "+columns+" FROM items i WHERE kind = ? ORDER BY at, id", kind)
+}
+
+func (d *DB) query(ctx context.Context, q string, args ...any) ([]core.Item, error) {
 	rows, err := d.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var notes []core.Note
+	var items []core.Item
 	for rows.Next() {
-		var n core.Note
+		var i core.Item
 		var at int64
-		if err := rows.Scan(&n.ID, &n.Text, &n.Pinned, &at); err != nil {
+		if err := rows.Scan(&i.ID, &i.Kind, &i.Text, &at); err != nil {
 			return nil, err
 		}
-		n.At = time.Unix(at, 0)
-		notes = append(notes, n)
+		i.At = time.Unix(at, 0)
+		items = append(items, i)
 	}
-	return notes, rows.Err()
+	return items, rows.Err()
 }
 
 func (d *DB) Delete(ctx context.Context, id int64) error {
-	res, err := d.db.ExecContext(ctx, "DELETE FROM notes WHERE id = ?", id)
+	res, err := d.db.ExecContext(ctx, "DELETE FROM items WHERE id = ?", id)
 	if err != nil {
 		return err
 	}

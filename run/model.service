@@ -4,7 +4,7 @@ Description=Local model
 
 [Service]
 ExecStart=%h/llama/llama-server -m %h/llama/model.gguf --host 127.0.0.1 --port 8081 \
-  -c 2048 -np 1 -n 200 --temp 0.1 --cache-ram 0 --sleep-idle-seconds 300
+  -c 2048 -ub 64 -np 1 -n 200 --temp 0.1 --cache-ram 0 --prompt-hints off --sleep-idle-seconds 300
 Restart=on-failure
 RestartSec=5
 MemoryMax=1300M

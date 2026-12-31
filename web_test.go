@@ -10,11 +10,14 @@ import (
 
 	"github.com/vahan-sahakyan/fewparts/core"
 	"github.com/vahan-sahakyan/fewparts/core/coretest"
+	"github.com/vahan-sahakyan/fewparts/tools"
 )
 
 func TestHTTP(t *testing.T) {
 	ok := func(context.Context) error { return nil }
-	srv := httptest.NewServer(handler(core.Core{Memory: &coretest.FakeMemory{}}, "secret", ok))
+	memory := &coretest.FakeMemory{}
+	agent := &core.Agent{Memory: memory, Tools: []core.Tool{tools.Remember{Memory: memory}, tools.Find{Memory: memory, Kinds: []string{core.Note}}}}
+	srv := httptest.NewServer(handler(agent, "secret", ok))
 	defer srv.Close()
 
 	for _, step := range []struct {
@@ -23,18 +26,15 @@ func TestHTTP(t *testing.T) {
 		want                      string
 	}{
 		{"", "GET", "/healthz", "", 200, `"ok":true`},
-		{"", "GET", "/notes?q=key", "", 401, "token"},
-		{"wrong", "POST", "/notes", `{"text":"x"}`, 401, "token"},
-		{"secret", "POST", "/notes", `{"text":"The spare key is under the flowerpot"}`, 200, `"id":1`},
-		{"secret", "POST", "/notes", `{"text":" "}`, 400, "empty"},
-		{"secret", "POST", "/notes", `{"text":`, 400, "bad JSON"},
-		{"secret", "POST", "/notes", `{"text":"` + strings.Repeat("a", 70<<10) + `"}`, 400, "too large"},
-		{"secret", "GET", "/notes?q=spare+keys", "", 200, "flowerpot"},
-		{"secret", "GET", "/notes?q=nothing", "", 200, "[]"},
-		{"secret", "POST", "/ask", `{"question":"Where is my key?"}`, 200, `"model_error":"no model is set up"`},
-		{"secret", "DELETE", "/notes/1", "", 200, `"deleted":1`},
-		{"secret", "DELETE", "/notes/1", "", 404, "no such note"},
-		{"secret", "DELETE", "/notes/x", "", 404, "no such note"},
+		{"", "POST", "/say", `{"text":"hi"}`, 401, "token"},
+		{"wrong", "POST", "/say", `{"text":"hi"}`, 401, "token"},
+		{"secret", "POST", "/say", `{"text":"Remember the spare key is under the flowerpot","key":"1"}`, 200, `{"reply":"Saved as 1.`},
+		{"secret", "POST", "/say", `{"text":"Remember the spare key is under the flowerpot","key":"1"}`, 200, `{"reply":"Saved as 1.`},
+		{"secret", "POST", "/say", `{"text":" "}`, 200, "plain text"},
+		{"secret", "POST", "/say", `{"text":`, 400, "bad JSON"},
+		{"secret", "POST", "/say", `{"text":"` + strings.Repeat("a", 70<<10) + `"}`, 400, "too large"},
+		{"secret", "POST", "/say", `{"text":"/find spare keys"}`, 200, "flowerpot"},
+		{"secret", "GET", "/say", "", 405, ""},
 	} {
 		req, _ := http.NewRequest(step.method, srv.URL+step.path, strings.NewReader(step.body))
 		if step.token != "" {
@@ -49,5 +49,17 @@ func TestHTTP(t *testing.T) {
 		if res.StatusCode != step.status || !strings.Contains(string(body), step.want) {
 			t.Errorf("%s %s: got %d %q, want %d with %q", step.method, step.path, res.StatusCode, body, step.status, step.want)
 		}
+	}
+}
+
+func TestChat(t *testing.T) {
+	memory := &coretest.FakeMemory{}
+	var out strings.Builder
+	in := strings.NewReader("Remember the lamp is new\n/find lamp\n")
+	if err := chat(t.Context(), &core.Agent{Memory: memory, Tools: []core.Tool{tools.Remember{Memory: memory}, tools.Find{Memory: memory, Kinds: []string{core.Note}}}}, in, &out); err != nil {
+		t.Fatal(err)
+	}
+	if got := out.String(); !strings.Contains(got, "> Saved as 1. Undo: /forget_1\n\n> [1] ") {
+		t.Errorf("got %q", got)
 	}
 }

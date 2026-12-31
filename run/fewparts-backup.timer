@@ -1,5 +1,5 @@
 [Unit]
-Description=Back up the inbox every night
+Description=Back up the memory of fewparts every night
 
 [Timer]
 OnCalendar=*-*-* 03:30

@@ -1,0 +1,15 @@
+# Optional: a small model that compares meanings. See recipes/local-model.md before you copy this one.
+[Unit]
+Description=Local model for meanings
+
+[Service]
+ExecStart=%h/llama/llama-server -m %h/llama/embed.gguf --embeddings --host 127.0.0.1 --port 8082 \
+  -c 2048 -ub 2048 -np 1 --cache-ram 0
+Restart=on-failure
+RestartSec=5
+MemoryMax=700M
+MemorySwapMax=0
+OOMScoreAdjust=500
+
+[Install]
+WantedBy=default.target

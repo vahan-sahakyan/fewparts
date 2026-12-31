@@ -1,9 +1,10 @@
-// Package core holds the rules of the program.
-// It does not know about SQLite, HTTP or any particular model.
+// Package core is the harness: one loop around a model, and the interfaces of the parts it needs.
+// It knows no model, database, tool or messenger by name.
 package core
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -11,120 +12,132 @@ import (
 	"unicode"
 )
 
-// MaxText is the longest note, in characters, that Save accepts.
+// MaxText is the longest text, in characters, that goes into memory.
 const MaxText = 2000
 
 var (
 	ErrEmpty    = errors.New("the text is empty")
 	ErrTooLong  = fmt.Errorf("the text is longer than %d characters", MaxText)
-	ErrNotFound = errors.New("no such note")
-	ErrNoModel  = errors.New("no model is set up")
+	ErrNotFound = errors.New("it is not in memory")
 )
 
-type Note struct {
-	ID     int64     `json:"id"`
-	Text   string    `json:"text"`
-	Pinned bool      `json:"pinned"`
-	At     time.Time `json:"at"`
+// Item is one thing in memory.
+type Item struct {
+	ID   int64
+	Kind string // what it is for: a Note, or a kind that a tool of yours made up
+	Text string
+	At   time.Time
+	Key  string // optional. The same Key again saves nothing new, so a caller may repeat itself after a crash
 }
 
-// Memory is where notes live. Every implementation must pass coretest.Memory.
+const (
+	Note   = "note"
+	Pinned = "pinned" // goes along with every message
+	Said   = "said"   // what the person said in a conversation, see Agent.Keep
+)
+
+// Memory is where items live. Every implementation must pass coretest.Memory.
 type Memory interface {
-	Save(ctx context.Context, n Note) (int64, error)
-	Search(ctx context.Context, question string, limit int) ([]Note, error)
-	Pinned(ctx context.Context) ([]Note, error)
-	Delete(ctx context.Context, id int64) error // ErrNotFound if it is not there
+	Save(ctx context.Context, i Item) (int64, error) // a known Key: the ID it already has
+	Search(ctx context.Context, question string, limit int, kinds ...string) ([]Item, error)
+	List(ctx context.Context, kind string) ([]Item, error) // oldest first
+	Delete(ctx context.Context, id int64) error            // ErrNotFound if it is not there
 }
 
-// Model turns a prompt into text. Every implementation must pass coretest.Model.
+// Message is one step of a conversation.
+type Message struct {
+	Role  Role
+	Text  string
+	Calls []Call // FromModel: the tools it wants to run
+	ID    string // FromTool: the Call.ID that this is the result of
+}
+
+type Role string
+
+const (
+	FromPerson Role = "person"
+	FromModel  Role = "model"
+	FromTool   Role = "tool"
+)
+
+// Prompt is all that a model gets to see.
+type Prompt struct {
+	System   string
+	Messages []Message
+	Tools    []About         // the model may call these
+	Form     json.RawMessage // if set, a JSON schema that the reply has to fit
+}
+
+// Model writes the next message. Every implementation must pass coretest.Model.
 type Model interface {
-	Complete(ctx context.Context, system, user string) (string, error)
+	Next(ctx context.Context, p Prompt) (Message, error)
 }
 
-type Core struct {
-	Memory Memory
-	Model  Model // nil means no model: Save and Find still work
+// Tool is something the harness can do. Every implementation must pass coretest.Tool.
+type Tool interface {
+	About() About
+	// Check looks at a call before it runs, and changes nothing. It says what would happen, in words
+	// for the person. Its error is what is wrong with the call, in words that also help the model.
+	Check(ctx context.Context, c Call) (string, error)
+	// Run does it. The same Call.Key again must not do it twice.
+	// An error means that it has to be tried again later, not that the call was wrong.
+	Run(ctx context.Context, c Call) (Outcome, error)
 }
 
-func (c Core) Save(ctx context.Context, text string, pinned bool) (int64, error) {
-	text = strings.TrimSpace(text)
-	if text == "" {
-		return 0, ErrEmpty
-	}
-	if len([]rune(text)) > MaxText {
-		return 0, ErrTooLong
-	}
-	return c.Memory.Save(ctx, Note{Text: text, Pinned: pinned, At: time.Now()})
+// About is what the person and the model get to know about a tool.
+type About struct {
+	Name string          // one word. The person can always run it with a slash in front
+	What string          // one short sentence. The model reads it with every tool call, so every word costs
+	Args json.RawMessage // a JSON schema for what the model has to fill in. Empty: the person's own words are enough
+	Hint string          // how to fill it in, for a small model
+	Asks bool            // it changes something, so the person has to say yes first
+
+	// For choosing the tool without the model. A tool that has neither only runs with its slash.
+	Starts   []string // how a message for it can begin
+	Examples []string // messages for it. Others are recognised by their meaning
+	Others   []string // messages that sound like it and are not for it
+
+	Offer string   // a question like "Should I save that?", for when it is not clear that a message is for it. Empty: never ask
+	Keeps bool     // it keeps the person's own words. If they are kept already, there is nothing to offer, see Agent.Keep
+	Verbs []string // what a model says that only pretends to have used it, like "saved". Then it gets offered
 }
 
-func (c Core) Find(ctx context.Context, question string) ([]Note, error) {
-	return c.Memory.Search(ctx, question, 20)
+// Fitter is a Tool that can tell from the message alone that it is not meant, when nobody named it.
+type Fitter interface{ Fits(text string) bool }
+
+// Call is one use of a tool.
+type Call struct {
+	ID   string // from the model, if it asked for the call
+	Tool string
+	Args json.RawMessage
+	Text string   // what the person wrote
+	More []string // what they answered when Check found it Unclear
+	At   time.Time
+	Key  string
 }
 
-func (c Core) Delete(ctx context.Context, id int64) error {
-	return c.Memory.Delete(ctx, id)
+// Unclear is an error from Check that only the person can clear up. It is a question for them.
+// Their next message goes to Check again, in Call.More.
+type Unclear string
+
+func (u Unclear) Error() string { return string(u) }
+
+// Outcome is what a tool has to say. If it is Final, the person gets it as it is.
+// Otherwise the model gets it, and answers with it.
+type Outcome struct {
+	Text  string
+	Final bool
+	Saved int64 // the ID of an item that this put into memory, if any
+	Gone  int64 // the ID of an item that this took out of memory, if any
+
+	Unclear bool // nothing was done, and Text is a question. The answer goes to Check again, in Call.More
 }
 
-// Answer always carries the notes it is based on.
-// If the model failed, Text is empty, ModelErr says why, and Notes is still filled.
-type Answer struct {
-	Text     string
-	Notes    []Note
-	ModelErr error
-}
-
-const NothingSaved = "Nothing saved about that."
-
-const system = `Answer the question using only the notes below it.
-Keep it short and put the number of the note you used in brackets, like [3].
-If the notes do not answer the question, reply exactly: ` + NothingSaved
-
-// Ask answers from the notes. With no matching note it does not call the model,
-// so the model gets no chance to make something up.
-func (c Core) Ask(ctx context.Context, question string) (Answer, error) {
-	notes, err := c.Memory.Search(ctx, question, 5)
-	if err != nil {
-		return Answer{}, err
-	}
-	if len(notes) == 0 {
-		return Answer{Text: NothingSaved}, nil
-	}
-	pinned, err := c.Memory.Pinned(ctx)
-	if err != nil {
-		return Answer{}, err
-	}
-	notes = merge(notes, pinned)
-	if c.Model == nil {
-		return Answer{Notes: notes, ModelErr: ErrNoModel}, nil
-	}
-
-	var b strings.Builder
-	b.WriteString("Question: " + question + "\n\nNotes:\n")
-	for _, n := range notes {
-		fmt.Fprintf(&b, "[%d] %s  %s\n", n.ID, n.At.Format(time.DateOnly), n.Text)
-	}
-	text, err := c.Model.Complete(ctx, system, b.String())
-	return Answer{Text: text, Notes: notes, ModelErr: err}, nil
-}
-
-func merge(notes, more []Note) []Note {
-	seen := map[int64]bool{}
-	for _, n := range notes {
-		seen[n.ID] = true
-	}
-	for _, n := range more {
-		if !seen[n.ID] {
-			notes = append(notes, n)
-		}
-	}
-	return notes
-}
-
-// Words splits a question into the words worth searching for.
-func Words(question string) []string {
+// Words splits a text into the words worth searching for.
+func Words(text string) []string {
 	split := func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }
 	var words []string
-	for _, w := range strings.FieldsFunc(strings.ToLower(question), split) {
+	for _, w := range strings.FieldsFunc(strings.ToLower(text), split) {
 		if !small[w] {
 			words = append(words, w)
 		}
@@ -133,7 +146,7 @@ func Words(question string) []string {
 }
 
 // Words that appear in most English sentences. Without this list,
-// "what is my ..." would match nearly every note.
+// "what is my ..." would match nearly everything.
 var small = map[string]bool{}
 
 func init() {

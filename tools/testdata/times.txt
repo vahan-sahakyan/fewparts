@@ -1,0 +1,103 @@
+# Now is Wednesday, 30 December 2026, 14:30. "ask" means that nobody can know the time from this.
+# Written before the code that reads them.
+remind me in 45 min to turn off the heater | 2026-12-30 15:15
+remind me half an hour from now to stretch | 2026-12-30 15:00
+in two and a half hours remind me to leave | 2026-12-30 17:00
+remind me in a couple of hours to eat | 2026-12-30 16:30
+remind me in 3 days to water the cactus | 2027-01-02 14:30
+remind me in a week to call the bank | 2027-01-06 14:30
+remind me at 16:05 to join the call | 2026-12-30 16:05
+remind me at 9 to take the pills | 2026-12-30 21:00
+remind me at 9 am to take the pills | 2026-12-31 09:00
+remind me tonight at 8 to put the bins out | 2026-12-30 20:00
+remind me this evening at half past seven to call dad | 2026-12-30 19:30
+remind me tomorrow evening at 6 to buy bread | 2026-12-31 18:00
+remind me tomorrow at 3 to call the school | ask
+remind me tomorrow at 3pm to call the school | 2026-12-31 15:00
+remind me to call the school tomorrow at 15:00 | 2026-12-31 15:00
+remind me tomorrow to call the school at 11:20 | 2026-12-31 11:20
+remind me on Friday to pay the rent | ask
+remind me tomorrow morning to pay the rent | ask
+remind me saturday 10:00 market | 2027-01-02 10:00
+remind me on the 5th of January at 9:30 about the visa | 2027-01-05 09:30
+remind me on January 12 at noon about the visa | 2027-01-12 12:00
+remind me on 14.02 at 10:00 to buy flowers | 2027-02-14 10:00
+remind me on 2027-03-01 at 08:00 to renew the domain | 2027-03-01 08:00
+remind me the day after tomorrow at 12:30 to send the form | 2027-01-01 12:30
+remind me at midnight to say happy new day | 2026-12-31 00:00
+remind me at ten past eight in the evening to check the cake | 2026-12-30 20:10
+remind me at five to nine tomorrow to join | 2026-12-31 08:55
+remind me at 8 about the meeting at 10 | 2026-12-30 20:00
+remind me about the meeting at 10 and the lunch at 12 tomorrow | ask
+remind me tomorrow at 9 to buy 2 lamps and 3 bulbs | 2026-12-31 09:00
+remind me tomorrow to buy 2 lamps | ask
+remind me today at 10:00 to call mom | ask
+remind me on 31 February at 10:00 to call mom | ask
+remind me every day at 9 to take the pills | ask
+remind me to read the book 1984 | ask
+remind me soon to call mom | ask
+remind me at 25:00 to call mom | ask
+remind me next Tuesday at 10:00 to get a haircut | 2027-01-05 10:00
+set a timer for 10 minutes | 2026-12-30 14:40
+wake me up at 6:30 | 2026-12-31 06:30
+wake me up at 6:30 am | 2026-12-31 06:30
+remind me an hour later to check the soup | 2026-12-30 15:30
+հիշեցրու ինձ վաղը ժամը 9-ին զանգել մայրիկին | 2026-12-31 09:00
+հիշեցրու ինձ 20 րոպեից անջատել գազը | 2026-12-30 14:50
+հիշեցրու երեկոյան ժամը 8-ին զանգել | 2026-12-30 20:00
+հիշեցրու ինձ ուրբաթ օրը 18:30 վճարել վարձը | 2027-01-01 18:30
+հիշեցրու ինձ 2 ժամից դուրս գալ | 2026-12-30 16:30
+напомни мне завтра в 9 позвонить маме | 2026-12-31 09:00
+напомни через 20 минут выключить газ | 2026-12-30 14:50
+напомни сегодня в 8 вечера вынести мусор | 2026-12-30 20:00
+напомни мне в пятницу в 18:30 заплатить за квартиру | 2027-01-01 18:30
+напомни 14 марта в 10:00 к врачу | 2027-03-14 10:00
+напомни мне через полчаса | 2026-12-30 15:00
+напомни купить молоко | ask
+remind me at 9:30 tonight to lock the door | 2026-12-30 21:30
+remind me at 9:30 to call the clinic | 2026-12-31 09:30
+remind me tomorrow at 3:15 to call the clinic | ask
+remind me in 90 minutes about the oven | 2026-12-30 16:00
+remind me in 1 hour and 20 minutes about the oven | 2026-12-30 15:50
+remind me in twenty five minutes about the oven | 2026-12-30 14:55
+remind me to walk for 20 minutes tomorrow at 9 | 2026-12-31 09:00
+remind me tomorrow at 9 that the flight is at 18:40 | 2026-12-31 09:00
+remind me that dinner is at 7 | 2026-12-30 19:00
+remind me on Monday at 10 to send the report due Friday | 2027-01-04 10:00
+remind me on the 14th at 10:00 to pay | ask
+remind me on the 5th floor at 16:00 to check the lights | 2026-12-30 16:00
+remind me at 16:00 to read the daily report | 2026-12-30 16:00
+remind me at 16:00 to buy a second pillow | 2026-12-30 16:00
+remind me this afternoon to call Ani | ask
+remind me at 5 to call Ani | 2026-12-30 17:00
+remind me at 11 pm to sleep | 2026-12-30 23:00
+remind me at 1 am to check the backup | 2026-12-31 01:00
+remind me tonight at 1 to check the backup | 2026-12-31 01:00
+remind me at twelve to eat | ask
+remind me at seven thirty to eat | 2026-12-30 19:30
+remind me wednesday at 10:00 to call | 2027-01-06 10:00
+remind me on 1 January 2028 at 12:00 to celebrate | 2028-01-01 12:00
+remind me on dec 31 at 23:00 to call everyone | 2026-12-31 23:00
+remind me in 5 | ask
+remind me after lunch to call Ani | ask
+remind me before 9 to call Ani | ask
+remind me in a few minutes to call Ani | ask
+remind me every 2 hours to drink water | ask
+remind me next month to renew the passport | ask
+remind me to call Ani at home | ask
+remind me to send version 2.3 tomorrow at 9:00 | 2026-12-31 09:00
+remind me to buy 12 eggs at 18:00 | 2026-12-30 18:00
+remind me an hour before the match at 20:00 | ask
+remind me ten minutes before 18:00 to leave | ask
+remind me on Friday or Saturday at 10:00 to clean | ask
+don't let me miss the bus at 17:20 | 2026-12-30 17:20
+I need a nudge at half past four about the cake | 2026-12-30 16:30
+remind me tomorrow night at 10 to charge the car | 2026-12-31 22:00
+remind me tomorrow, 9 o'clock, call mom | 2026-12-31 09:00
+remind me at 9am sharp on jan 3rd to run | 2027-01-03 09:00
+remind me in 2.5 hours to run | 2026-12-30 17:00
+հիշեցրու ինձ վաղը երեկոյան 7-ին զանգել | 2026-12-31 19:00
+հիշեցրու ինձ կես ժամից | 2026-12-30 15:00
+напомни через час позвонить | 2026-12-30 15:30
+напомни завтра утром в 8 позвонить | 2026-12-31 08:00
+напомни в среду в 10:00 позвонить | 2027-01-06 10:00

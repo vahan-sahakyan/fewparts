@@ -104,7 +104,7 @@ type Input struct {
 	Key  string // the same when a messenger delivers a message again
 
 	typed string // if Text is only a part of it, or an earlier message
-	kind  Kind
+	like  Weight
 	kept  int64 // the item that it became, see Agent.Keep
 }
 
@@ -149,10 +149,8 @@ func (a *Agent) Reply(ctx context.Context, in Input) (string, error) {
 		if tool != nil && sure {
 			return a.start(ctx, tool, in)
 		}
-		if !IsQuestion(in.Text) {
-			if in.kind, err = a.Pick.Kind(ctx, in.Text); err != nil {
-				log.Print("it counts as told: ", err)
-			}
+		if in.like, err = a.Pick.Weigh(ctx, in.Text, a.Choices()); err != nil {
+			log.Print("not weighed: ", err)
 		}
 		if tool != nil && tool.About().Offer != "" && !(a.Keep && tool.About().Keeps && in.tells()) {
 			question := a.guess(tool, in)
@@ -418,9 +416,10 @@ func (a *Agent) converse(ctx context.Context, in Input, tool, refused Tool) (_ s
 }
 
 // tells says whether there is something in a message that may be worth finding again. A question isn't:
-// it would be found in place of the answer.
+// it would be found in place of the answer. Everything else counts, also "recommend me a book": what is
+// a fact and what is a request can't be told apart well enough, and a lost fact is worse than a useless one.
 func (in Input) tells() bool {
-	return in.kind == Telling && !IsQuestion(in.Text) && len(Words(in.Text)) > 1
+	return !in.like.Small && !IsQuestion(in.Text) && len(Words(in.Text)) > 1
 }
 
 // keep saves what the person told, and says whether it did that just now.
@@ -595,11 +594,11 @@ func cutStart(text string, starts []string) (rest string, ok bool) {
 	return "", false
 }
 
-// recall finds what may help with a message. What was said some time ago helps only with an answer:
+// recall finds what may help with a message. What was said some time ago helps only with a question:
 // next to "we had lunch at two", a small model asks about last week's traffic.
 func (a *Agent) recall(ctx context.Context, in Input) ([]Item, error) {
 	from := []string{Note}
-	if IsQuestion(in.Text) || in.kind == Asking {
+	if IsQuestion(in.Text) {
 		from = append(from, Said)
 	}
 	found, err := a.Memory.Search(ctx, in.Text, maxRecall, from...)

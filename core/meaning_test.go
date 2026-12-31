@@ -3,7 +3,6 @@ package core_test
 import (
 	"context"
 	"errors"
-	"strings"
 	"testing"
 
 	. "github.com/vahan-sahakyan/fewparts/core"
@@ -109,52 +108,37 @@ func TestWarmGoesOnWhereItStopped(t *testing.T) {
 			t.Fatal("it starts over every time")
 		}
 	}
-	if tries != 6 {
-		t.Errorf("%d tries, want 6", tries)
+	if tries != 3 {
+		t.Errorf("%d tries, want 3", tries)
 	}
 }
 
-// What the person tells is kept, unless it is clearly a request or small talk. In doubt it is a fact.
-func TestKind(t *testing.T) {
+// What the person tells is kept, unless it is a question, or nearly the same as "thank you".
+func TestWeigh(t *testing.T) {
 	fake := &coretest.FakeMeaning{}
-	pick := &ByMeaning{Meaning: fake, Least: 0.5, Doubt: 0.05}
-	for text, want := range map[string]Kind{
-		"my sister has a new job":     Telling,
-		"the key is under the bed":    Telling,
-		"suggest a film for tomorrow": Asking,
-		"tell me a long joke":         Asking,
-		"great, thank you both":       Chatting,
-		"zebra crossing painted":      Telling, // near nothing
+	status := &tool{about: About{Name: "status", What: "Look.", Examples: []string{"server too warm", "disk full"}, Others: []string{"we met at noon yesterday"}}}
+	pick := &ByMeaning{Meaning: fake, Least: 1.1} // never
+	for text, want := range map[string]bool{
+		"great, thanks": true, "Thank you very much!": true, "good morning Ani": true,
+		"I love Ani": false, "great, thanks for the drill, it is in the garage": false, "recommend a long novel": false,
 	} {
-		if got, err := pick.Kind(t.Context(), text); err != nil || got != want {
-			t.Errorf("%q: got %v, %v, want %v", text, got, err, want)
+		if got, err := pick.Weigh(t.Context(), text, nil); err != nil || got.Small != want {
+			t.Errorf("%q: got %+v, %v", text, got, err)
 		}
-	}
-	if pick.Sort([3]float64{0.5, 0.54, 0.2}) != Telling || pick.Sort([3]float64{0.5, 0.56, 0.6}) != Chatting {
-		t.Error("the doubt")
 	}
 
 	memory := &coretest.FakeMemory{}
-	saw := ""
-	a := &Agent{Memory: memory, Keep: true, Pick: pick, Kept: func(context.Context) error { return nil },
-		Model: coretest.FakeModel(func(p Prompt) (Message, error) { saw = p.Messages[len(p.Messages)-1].Text; return text("Fine."), nil })}
-	for _, s := range []string{"my brother has a new film job", "suggest a film for tomorrow", "great, thank you both"} {
+	a := &Agent{Memory: memory, Keep: true, Pick: pick, Kept: func(context.Context) error { return nil }, Tools: []Tool{status},
+		Model: coretest.FakeModel(func(Prompt) (Message, error) { return text("Fine."), nil })}
+	for _, s := range []string{"the bus was too warm", "my cat is called Miso", "thank you very much", "recommend a long novel"} {
 		say(t, a, s)
 	}
-	if kept, _ := memory.List(t.Context(), Said); len(kept) != 1 || kept[0].Text != "my brother has a new film job" {
+	if kept, _ := memory.List(t.Context(), Said); len(kept) != 3 {
 		t.Errorf("kept %v", kept)
 	}
-	// What was said before helps with an answer. Next to another fact it only confuses.
-	say(t, a, "/new")
-	if say(t, a, "the film has a sad end"); strings.Contains(saw, "brother") {
-		t.Errorf("a fact came with %q", saw)
-	}
-	if say(t, a, "suggest a film for tomorrow"); !strings.Contains(saw, "brother") {
-		t.Errorf("a request came without what helps: %q", saw)
-	}
 	fake.Err = errors.New("stopped") // then all of it is kept
-	say(t, a, "suggest a film for my mother")
-	if kept, _ := memory.List(t.Context(), Said); len(kept) != 3 {
+	say(t, a, "thank you very much")
+	if kept, _ := memory.List(t.Context(), Said); len(kept) != 4 {
 		t.Errorf("kept %v", kept)
 	}
 }

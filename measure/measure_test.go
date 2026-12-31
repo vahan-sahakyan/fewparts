@@ -3,7 +3,7 @@
 //	MODEL_URL=http://127.0.0.1:8081/v1 EMBED_URL=http://127.0.0.1:8082/v1 go test -v -count=1 -timeout 60m ./measure
 //
 // Without the addresses it does nothing. It uses made-up texts and never opens your memory.
-// Pick one part with -run Find, -run Pick, -run Kinds, -run ToolsByProgram, -run ToolsByModel, -run Asked, -run Real or -run Talk.
+// Pick one part with -run Find, -run Pick, -run Short, -run ToolsByProgram, -run ToolsByModel, -run Asked, -run Real or -run Talk.
 package measure
 
 import (
@@ -132,7 +132,7 @@ func picker(m core.Meaning) *core.ByMeaning {
 		}
 		return fallback
 	}
-	return &core.ByMeaning{Meaning: m, Least: least("EMBED_LEAST_TOOL", "EMBED_LEAST"), Margin: set("EMBED_MARGIN", 0.1), Unsure: set("EMBED_UNSURE", 0), Doubt: set("EMBED_DOUBT", 0.05)}
+	return &core.ByMeaning{Meaning: m, Least: least("EMBED_LEAST_TOOL", "EMBED_LEAST"), Margin: set("EMBED_MARGIN", 0.1), Unsure: set("EMBED_UNSURE", 0)}
 }
 
 func memory(t *testing.T) *sqlite.DB {
@@ -409,61 +409,41 @@ func TestPickApart(t *testing.T) {
 	}
 }
 
-// What is a fact, a request or small talk? No example was written for these messages.
-var said = map[core.Kind][]string{
-	core.Telling: {"the train leaves at 7 tomorrow, I hate early trains", "I keep losing my keys", "it was so hot in the bus today", "we had lunch at two, it was great",
-		"tomorrow is a holiday, finally", "my laptop feels slow lately", "I finally fixed the kitchen shelf", "this song reminds me of my childhood", "the disk in my back hurts",
-		"my cousin saved a lot of money this year", "I wrote a poem yesterday", "my phone is almost full, so annoying", "I prefer trains to planes", "the wifi in the cabin is slow after nine",
-		"Ani is allergic to nuts", "I gave the drill back to Aram", "our garage door sticks when it rains", "I park on level 2", "the dentist moved to another street", "thank you cards are in the drawer",
-		"I told Lilit a joke and she cried", "I'm reading a book about ships", "good news, we got the flat", "funny, the lamp works again", "I have three ideas for the garden", "my mother writes short letters"},
-	core.Asking: {"recommend me a book", "give me two ideas for a rainy evening", "give me a synonym for quick", "make the first one shorter", "name a river in Africa", "sum it up in one line",
-		"compare tea and coffee", "say that in Spanish", "help me choose a gift for a colleague", "write a short thank you letter", "tell me more about it", "explain how a lock works"},
-	core.Chatting: {"good evening", "that's great, thanks", "ok, let's talk about something else", "time flies", "haha, good one", "thanks a lot, really", "good night then", "never mind, it's fine", "nice to hear that", "hello again my friend"},
-}
+// None of these messages was there when the rules were written.
+var (
+	thanks = []string{"thanks a lot", "good evening", "ok, thank you", "hello again", "perfect, thanks", "see you tomorrow", "haha, nice one", "good night", "no problem", "hey, morning", "never mind then", "many thanks"}
+	short  = []string{"I love Ani", "Aram is ill", "the fridge broke", "we got married", "my tea is cold", "it rained again", "Lilit hates onions", "the cat is back", "I sold the car",
+		"we moved in", "I hate Mondays", "the exam went well", "nice shoes cost 90", "good butcher: Hakob"}
+)
 
-// TestKinds shows for each doubt how many facts would get lost, and how much else would be kept.
-func TestKinds(t *testing.T) {
-	m := meaning()
-	if m == nil {
+// Is a short fact kept, and a thank-you not? One line for each way to draw the line. The program uses 0.60.
+func TestShort(t *testing.T) {
+	if meaning() == nil {
 		t.Skip("EMBED_URL is not set")
 	}
-	pick := picker(m)
-	near := map[string][3]float64{}
-	for _, texts := range said {
+	pick := picker(meaning())
+	near := func(texts []string) (all []float64) {
 		for _, text := range texts {
-			var err error
-			if near[text], err = pick.Kinds(t.Context(), text); err != nil {
+			n, err := pick.Courtesy(t.Context(), text)
+			if err != nil {
 				t.Fatal(err)
 			}
+			fmt.Printf("  %.3f %s\n", n, text)
+			all = append(all, n)
 		}
+		return all
 	}
-	set := pick.Doubt
-	var i int
-	for i, pick.Doubt = range []float64{0, 0.02, 0.05, 0.08, 0.12, 0.16, 0.2, set} { // the one that is set comes last, with details
-		lost, asked, chatted := 0, 0, 0
-		details := ""
-		for want, texts := range said {
-			for _, text := range texts {
-				got := pick.Sort(near[text])
-				if (got == core.Telling) == (want == core.Telling) {
-					continue
-				}
-				switch want {
-				case core.Telling:
-					lost++
-				case core.Asking:
-					asked++
-				case core.Chatting:
-					chatted++
-				}
-				if i == 7 {
-					n := near[text]
-					details += fmt.Sprintf("    %s  telling %.3f, asking %.3f, chatting %.3f | %s\n", map[bool]string{true: "LOST", false: "kept"}[want == core.Telling], n[0], n[1], n[2], text)
+	small, facts := near(thanks), near(short)
+	for _, line := range []float64{0.5, 0.55, 0.6, 0.65, 0.7} {
+		over := func(all []float64) (n int) {
+			for _, a := range all {
+				if a >= line {
+					n++
 				}
 			}
+			return n
 		}
-		fmt.Printf("doubt %.2f: %d of %d facts lost. Kept without need: %d of %d requests, %d of %d small talk\n%s", pick.Doubt,
-			lost, len(said[core.Telling]), asked, len(said[core.Asking]), chatted, len(said[core.Chatting]), details)
+		fmt.Printf("== line %.2f: %d of %d facts lost, %d of %d courtesies kept\n", line, over(facts), len(facts), len(small)-over(small), len(small))
 	}
 }
 
@@ -760,7 +740,7 @@ func TestReal(t *testing.T) {
 		reply := say(text, time.Now())
 		check("a fact is in memory, and earlier talk stays out of the answer", inMemory(text) && marks > before && !strings.Contains(reply, "traffic"))
 	}
-	for _, text := range []string{"recommend me a book", "give me two ideas for a rainy evening", "good evening"} {
+	for _, text := range []string{"thanks a lot", "good evening"} {
 		before := marks
 		say(text, time.Now())
 		check("nothing to keep", !inMemory(text) && marks == before)

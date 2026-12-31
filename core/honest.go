@@ -101,7 +101,7 @@ func bringsUp(sentence, tool, message string) bool {
 // there it offers nothing, and if something was done just before, the claim is about that. "Did you do it?" gets
 // what was really done last, in place of a claim. A claim about saving is true if the message was kept, and else the receipt offers it.
 func (a *Agent) honest(answer string, in Input, recalled bool, refused Tool) string {
-	few := in.kind == Chatting || len(Words(in.Text)) < 2
+	few := in.like.Small || len(Words(in.Text)) < 2
 	bare := few && !IsQuestion(in.Text)
 	latest, ago := a.talk.last()
 	done := bare && ago == 1
@@ -165,7 +165,7 @@ func (a *Agent) honest(answer string, in Input, recalled bool, refused Tool) str
 		text = "All right, I left it."
 	case text == "" && in.tells():
 		text = "I see."
-	case text == "" && in.kind == Chatting:
+	case text == "" && in.like.Small:
 		text = "All right."
 	case text == "":
 		text = "I can't do that. /help shows what I can do."

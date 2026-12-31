@@ -47,7 +47,7 @@ TZ=Europe/Paris
 ```
 
 What you tell the bot goes into memory by itself, on your own machine, so that it still knows it next week. The message gets a ✍ from the program.
-**Go by that mark and not by the model's words**, because a small model says "noted" whenever it likes. Questions, requests like "tell me a joke", and greetings aren't kept, and get no mark. In doubt, it is kept.
+**Go by that mark and not by the model's words**, because a small model says "noted" whenever it likes. Everything you write is kept, except questions and short courtesies like "thank you". Those get no mark.
 `/find` shows what is there, and `/forget` deletes it. With `KEEP_SAID=off`, only what you save is kept, and below everything else the program says that it isn't saved.
 
 A small model makes things up. What stands below an answer, after "From memory", is what you really told it.

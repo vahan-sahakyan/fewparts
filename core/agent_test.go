@@ -571,7 +571,7 @@ func (h half) Pick(_ context.Context, text string, tools []Tool) (Tool, bool, er
 	return tools[0], false, nil
 }
 
-func (half) Kind(context.Context, string) (Kind, error) { return Telling, nil }
+func (half) Weigh(context.Context, string, []Tool) (Weight, error) { return Weight{}, nil }
 
 // What a tool finds out only when it runs can be a question too.
 func TestUnclearRun(t *testing.T) {

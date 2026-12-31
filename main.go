@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/vahan-sahakyan/fewparts/core"
+	"github.com/vahan-sahakyan/fewparts/hands"
 	"github.com/vahan-sahakyan/fewparts/jsonl"
 	"github.com/vahan-sahakyan/fewparts/llm"
 	"github.com/vahan-sahakyan/fewparts/remind"
@@ -59,6 +60,9 @@ settings, from the environment:
   LOG_DAYS        keep whole conversations for so many days, to look up why an answer was bad, see recipes/conversations.md. Empty: keep none
   REMIND_ALARM    systemd: the system wakes the program for the next reminder. Empty: the program does it itself
   FEWPARTS_CHECKS the looks at this machine that it may take, see recipes/checks.md (~/.config/fewparts-checks.json, if there is one)
+  COMMANDS        on: it may run any command there, after your yes to each, see recipes/commands.md. Empty: none. It needs HANDS
+  HANDS           who runs them. lab@127.0.0.1: another user, over SSH
+  HANDS_KEY       the private key for that SSH (~/.config/fewparts-hands)
   TZ              your time zone, for example Europe/Paris, if the server runs on another
   TELEGRAM_TOKEN, TELEGRAM_OWNER   written by "fewparts telegram"
 `
@@ -98,7 +102,11 @@ func run(ctx context.Context, args []string) error {
 	}
 
 	var checks []tools.Check
-	if command != "backup" { // which has to work with a mistake in the list, too
+	var commands *tools.Run
+	if command != "backup" { // which has to work with a mistake in the settings, too
+		if commands, err = pickCommands(filepath.Join(home, ".config/fewparts-hands")); err != nil {
+			return err
+		}
 		if checks, err = loadChecks(filepath.Join(home, ".config/fewparts-checks.json")); err != nil {
 			return err
 		}
@@ -160,6 +168,10 @@ func run(ctx context.Context, args []string) error {
 		}
 		if len(models.Servers) > 0 {
 			a.Model, a.Tools = models, allTools(db, conversations, checks, models.Lines)
+		}
+		if commands != nil {
+			commands.Memory = db
+			a.Tools = append(a.Tools, *commands, tools.Disallow{Memory: db})
 		}
 		if pick != nil { // a nil pointer in an interface is not nil
 			a.Pick = pick
@@ -254,6 +266,18 @@ func keepConversations(dir string) (core.Log, error) {
 	return &jsonl.Files{Dir: dir, Days: days}, nil
 }
 
+// pickCommands returns the tool for commands, or nil if nobody switched it on.
+func pickCommands(key string) (*tools.Run, error) {
+	switch to := os.Getenv("HANDS"); {
+	case os.Getenv("COMMANDS") != "on":
+		return nil, nil
+	case strings.Contains(to, "@") && !strings.HasPrefix(to, "-"):
+		return &tools.Run{As: to, Hands: hands.SSH{To: to, Key: env("HANDS_KEY", key), Time: time.Minute, Whole: true}}, nil
+	}
+	// As the user of this program, a command could read its token and its memory. So there is no way to ask for that.
+	return nil, errors.New("COMMANDS needs HANDS, another user, like lab@127.0.0.1, see recipes/commands.md")
+}
+
 // loadChecks reads the list for this machine. Without a setting, there may be none.
 func loadChecks(usual string) ([]tools.Check, error) {
 	if path := os.Getenv("FEWPARTS_CHECKS"); path != "" {
@@ -268,7 +292,7 @@ func loadChecks(usual string) ([]tools.Check, error) {
 
 // clash looks at all tools that there can be, also if the reminders are off.
 func clash(checks []tools.Check) error {
-	return (&core.Agent{Tools: append(allTools(nil, nil, checks, nil), reminders(nil, nil)...)}).Clash()
+	return (&core.Agent{Tools: append(allTools(nil, nil, checks, nil), append(reminders(nil, nil), tools.Run{}, tools.Disallow{})...)}).Clash()
 }
 
 // tryChecks runs each check once, for the person who wrote the list.

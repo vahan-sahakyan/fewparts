@@ -538,3 +538,13 @@ func TestDriveChokes(t *testing.T) {
 }
 
 const noAnswer = "The model gave no answer. Try again in a minute."
+
+// The model reads all of a long output, and the person sees a part of it.
+func TestBrief(t *testing.T) {
+	read := &tool{about: About{Name: "read", What: "Read.", Does: Looks}, says: Outcome{Text: "one two three", Brief: "one ...", Final: true}}
+	var saw Prompt
+	a := &Agent{Memory: &coretest.FakeMemory{}, Tools: []Tool{read}, Drives: true, Model: driver(t, &saw, calls("read", "{}"), text("Three words."))}
+	if got := say(t, a, "what is in it?"); got != "Three words.\n\nFrom /read:\none ..." || !strings.HasPrefix(saw.Messages[2].Text, "one two three\n(From the program: the person sees only a part of this") {
+		t.Errorf("got %q, the model read %+v", got, saw.Messages)
+	}
+}

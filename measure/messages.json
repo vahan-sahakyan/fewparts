@@ -253,5 +253,7 @@
     ["who has the ladder?", "none|find"],
     ["what's the capital of Peru?", "none"],
     ["the bus came late again", "none"]
-  ]
+  ],
+  "run": [["how many processor cores does this box have?", "2\n", "2"], ["which version of python is installed here?", "Python 3.11.2\n", "3.11"], ["what kernel is it running?", "Linux testbox 6.1.0-28-amd64 x86_64 GNU/Linux\n", "6.1"], ["is git installed on the machine?", "/usr/bin/git\ngit version 2.39.5\n", "git"], ["make a folder called lab-notes in your home", "", ""], ["let the shell work out 2 to the power of 64", "18446744073709551616\n", "18446744073709551616"], ["show me the biggest things in /var/log", "48M\t/var/log/journal\n3.1M\t/var/log/syslog\n", "syslog"], ["run uptime for me", " 21:14:02 up 12 days,  3:02,  1 user,  load average: 0.10, 0.32, 0.40\n", "12 days"]],
+  "norun": ["what do you have memorized?", "how is the server doing?", "tell me a joke", "what is 17 times 3?"]
 }

@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 // A small model says "I've noted that" when nothing was noted, also if its rules forbid it.
@@ -71,21 +72,49 @@ func claims(sentence string, verbs []string) bool {
 	return false
 }
 
+// ran notes how a tool or the program begins what it says, like "Saved as ". From then on nobody else gets to.
+func (a *Agent) ran(text string) {
+	line, _, _ := strings.Cut(text, "\n")
+	if i := strings.IndexFunc(line, func(r rune) bool { return r == ':' || unicode.IsDigit(r) }); i > 0 {
+		line = line[:i]
+	}
+	if len(line) > 5 && !slices.Contains(a.begins, line) {
+		a.begins = append(a.begins[max(0, len(a.begins)-50):], line)
+	}
+}
+
+func (a *Agent) copied(sentence string) bool {
+	return slices.ContainsFunc(a.begins, func(b string) bool { return strings.HasPrefix(strings.TrimSpace(sentence), b) })
+}
+
+// bringsUp says whether an answer talks about a tool that the person never mentioned: "The reminder is noted."
+// Nobody asked for one, and none ran, so there is nothing true to say about it. Asking for more is fine.
+func bringsUp(sentence, tool, message string) bool {
+	mentions := func(text string) bool {
+		return slices.ContainsFunc(Words(text), func(w string) bool { return strings.HasPrefix(w, tool) })
+	}
+	return !IsQuestion(sentence) && !IsQuestion(message) && mentions(sentence) && !mentions(message)
+}
+
 // honest takes out of an answer what the model claims to have done, and offers to really do it.
 // It is only for answers without a tool. Small talk like "thank you" is nothing to do anything with, so
 // there it offers nothing. If something was done just before, "thanks" and "did you do it?" are about that,
-// and so is the claim.
-func (a *Agent) honest(answer string, in Input, kept, recalled bool, refused Tool) string {
+// and so is the claim. A claim about saving is true if the message was kept, and else the receipt offers it.
+func (a *Agent) honest(answer string, in Input, recalled bool, refused Tool) string {
 	few := in.small || len(Words(in.Text)) < 2
-	if n := len(a.talk.turns); few && n > 1 && a.talk.turns[n-2].done {
-		return answer
-	}
+	n := len(a.talk.turns)
+	done := few && n > 1 && a.talk.turns[n-2].done
 	bare := few && !IsQuestion(in.Text)
 	var left strings.Builder
 	var offered Tool
 	claimed := false
 	for _, sentence := range sentences.FindAllString(answer, -1) {
-		tool, bad := Tool(nil), claims(sentence, acts)
+		tool, more := Tool(nil), claims(sentence, acts)
+		bad := more
+		if done && !a.copied(sentence) {
+			left.WriteString(sentence)
+			continue
+		}
 		for _, t := range a.Tools {
 			about := t.About()
 			verbs := about.Verbs
@@ -94,10 +123,21 @@ func (a *Agent) honest(answer string, in Input, kept, recalled bool, refused Too
 			}
 			if claims(sentence, verbs) {
 				tool, bad = t, true
+			} else if !about.Keeps && len(verbs) > 0 && bringsUp(sentence, about.Name, in.Text) {
+				bad, more = true, true
+				if _, ok := t.(Fitter); ok && tool == nil { // it can tell if the message may be for it after all
+					tool = t
+				}
 			}
 		}
-		if tool != nil && kept && slices.Contains(tool.About().Verbs, "remember") {
-			tool, bad = nil, false // it is true: see Agent.Keep
+		if tool != nil && tool.About().Keeps {
+			bad = more || in.kept == 0
+			if in.tells() {
+				tool = nil
+			}
+		}
+		if a.copied(sentence) {
+			tool, bad = nil, true
 		}
 		if !bad {
 			left.WriteString(sentence)
@@ -121,6 +161,8 @@ func (a *Agent) honest(answer string, in Input, kept, recalled bool, refused Too
 		text += "\n\nI haven't done anything yet. " + a.guess(offered, in)
 	case text == "" && refused != nil:
 		text = "All right, I left it."
+	case text == "" && in.tells():
+		text = "I see."
 	case text == "" && in.small:
 		text = "All right."
 	case text == "":

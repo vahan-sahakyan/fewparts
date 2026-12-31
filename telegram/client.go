@@ -127,6 +127,7 @@ type account struct {
 }
 
 type message struct {
+	ID   int64   `json:"message_id"`
 	From account `json:"from"`
 	Chat struct {
 		ID int64 `json:"id"` // in a private chat, the same as From.ID
@@ -152,6 +153,12 @@ func (c Client) next(ctx context.Context, offset int64) ([]update, error) {
 	var updates []update
 	err := c.call(ctx, 65*time.Second, "getUpdates", in, &updates)
 	return updates, err
+}
+
+// mark puts a writing hand on a message. Only bots and people can do that, and no text of a model.
+func (c Client) mark(ctx context.Context, chat, id int64) error {
+	hand := []map[string]string{{"type": "emoji", "emoji": "✍"}} // one of the few that Telegram takes
+	return c.once(ctx, 5*time.Second, "setMessageReaction", map[string]any{"chat_id": chat, "message_id": id, "reaction": hand}, nil)
 }
 
 // send cuts a long text into several messages. Telegram asks for at most one a second in a chat.

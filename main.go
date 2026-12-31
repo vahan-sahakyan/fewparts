@@ -45,7 +45,7 @@ settings, from the environment:
   EMBED_MARGIN    how much nearer than small talk a tool has to be to run at once (0.1)
   EMBED_UNSURE    how much farther it may be and still get a question like "Should I save that?" (0.05)
   TOOL_CALLS      on: the model chooses the tools. off, the default: the program does, and the model fills in the rest
-  KEEP_SAID       on: keep what you say in a conversation, so that a later one can find it. off, the default
+  KEEP_SAID       off: keep only what you save, and say so. Otherwise what you tell the bot is kept, and a later conversation can find it
   TZ              your time zone, for example Europe/Paris, if the server runs on another
   TELEGRAM_TOKEN, TELEGRAM_OWNER   written by "fewparts telegram"
 `
@@ -120,7 +120,7 @@ func run(ctx context.Context, args []string) error {
 			Model:  model,
 			Room:   room,
 			About:  os.Getenv("MODEL_ABOUT"),
-			Keep:   os.Getenv("KEEP_SAID") == "on",
+			Keep:   os.Getenv("KEEP_SAID") != "off",
 			Calls:  os.Getenv("TOOL_CALLS") == "on",
 			Tools: []core.Tool{
 				tools.Remember{Memory: db},

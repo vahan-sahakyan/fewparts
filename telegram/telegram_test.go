@@ -73,6 +73,7 @@ type fakeTelegram struct {
 	next    int64
 	sent    []sent
 	actions int
+	marked  []int64 // the messages with a hand on them
 	// trouble may answer a request itself. lost makes it lose the answer after the work is done.
 	trouble func(w http.ResponseWriter, method string) (handled, lost bool)
 }
@@ -124,6 +125,20 @@ func (f *fakeTelegram) work(w http.ResponseWriter, r *http.Request, method strin
 		defer f.mu.Unlock()
 		f.actions++
 		return true
+	case "setMessageReaction":
+		var in struct {
+			Chat     int64 `json:"chat_id"`
+			ID       int64 `json:"message_id"`
+			Reaction []struct{ Type, Emoji string }
+		}
+		json.NewDecoder(r.Body).Decode(&in)
+		if in.Chat != owner || len(in.Reaction) != 1 || in.Reaction[0].Type != "emoji" || in.Reaction[0].Emoji != "✍" {
+			f.t.Errorf("a wrong mark: %+v", in)
+		}
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.marked = append(f.marked, in.ID)
+		return true
 	case "sendMessage":
 		var in sent
 		json.NewDecoder(r.Body).Decode(&in)
@@ -165,7 +180,7 @@ func (f *fakeTelegram) work(w http.ResponseWriter, r *http.Request, method strin
 func (f *fakeTelegram) add(from, chat int64, text string, edited bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	m := &message{From: account{ID: from, Name: "Ani"}, Date: 1767225600, Text: text}
+	m := &message{ID: 40 + f.next, From: account{ID: from, Name: "Ani"}, Date: 1767225600, Text: text}
 	m.Chat.ID = chat
 	u := update{ID: f.next, Message: m}
 	if edited {
@@ -423,6 +438,33 @@ func TestReminderRefused(t *testing.T) {
 	}
 	if got, _ := m.List(t.Context(), tools.Reminded); len(got) != 1 {
 		t.Errorf("the trace is %v", got)
+	}
+}
+
+// A message that was kept gets a mark from the program. If Telegram refuses that, it stands below the answer.
+func TestMark(t *testing.T) {
+	f := newFake(t)
+	m := &coretest.FakeMemory{}
+	a := &core.Agent{Memory: m, Keep: true, Tools: []core.Tool{tools.Remember{Memory: m}},
+		Model: coretest.FakeModel(func(core.Prompt) (core.Message, error) { return core.Message{Text: "Noted."}, nil })}
+	defer f.start(a)()
+	f.write("log this: the tyres were changed", "how are you?", "/status")
+	f.settled()
+	if !slices.Equal(f.marked, []int64{740}) {
+		t.Errorf("marked %v", f.marked)
+	}
+	f.setTrouble(func(w http.ResponseWriter, method string) (handled, lost bool) {
+		if method == "setMessageReaction" {
+			w.WriteHeader(400)
+			w.Write([]byte(`{"ok":false,"error_code":400,"description":"Bad Request: REACTION_INVALID"}`))
+			return true, false
+		}
+		return false, false
+	})
+	f.write("the brakes were changed too")
+	f.settled()
+	if got := f.replies(); len(got) != 4 || got[0] != "Noted." || got[3] != "Noted.\n\nKept as 2. Undo: /forget_2" {
+		t.Errorf("got %q", got)
 	}
 }
 

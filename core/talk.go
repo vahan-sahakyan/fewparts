@@ -178,7 +178,12 @@ func (a *Agent) system() string {
 		}
 		text += "\nThe only tools here are " + strings.Join(names, ", ") + "."
 		if !a.Calls {
-			text += " Only the program runs them, and says here what came of it. You can't save, set or check anything yourself."
+			text += " Only the program runs them, and says here what came of it. You can't set or check anything yourself."
+			if a.Keep {
+				text += " What the person tells you is kept."
+			} else {
+				text += " You can't save anything either."
+			}
 		}
 	}
 	return strings.TrimSpace(text + "\n" + a.About)
@@ -194,7 +199,9 @@ func (a *Agent) room(percent int) int {
 	return room * percent / 100
 }
 
-// A small model repeats whatever is in its prompt, so it gets the date only when a message is about time.
+// A small model repeats whatever is in its prompt, so it gets the date only when it is asked about time.
+// Otherwise "it was hot today" gets the time of day as an answer.
+var asksTime = regexp.MustCompile(`(?i)^(what|when|which|how|is|are)\b|[?՞]`)
 var aboutTime = regexp.MustCompile(`(?i)\b(date|day|today|tonight|tomorrow|yesterday|week|weekend|month|year|time|clock|now)\b`)
 
 // compose writes the text that the model gets for a message: what may help, then the message,
@@ -215,7 +222,7 @@ func (a *Agent) compose(text string, recalled []Item, tool Tool) (string, []Item
 		along = along[:n]
 	}
 	sent += cut(text, a.room(22))
-	if tool != nil || aboutTime.MatchString(text) {
+	if tool != nil || asksTime.MatchString(text) && aboutTime.MatchString(text) {
 		sent += "\n(It is " + time.Now().Format("Monday, 2 January 2006, 15:04") + ".)"
 	}
 	if tool != nil {

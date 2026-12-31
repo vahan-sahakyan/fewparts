@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -511,7 +512,8 @@ func TestToolsByModel(t *testing.T) { toolCalls(t, true) }
 func toolCalls(t *testing.T, byModel bool) {
 	var used string
 	a, h := agent(t, &used)
-	a.Calls = byModel
+	kept := false
+	a.Calls, a.Keep, a.Kept = byModel, true, func(context.Context) error { kept = true; return nil }
 	each(func(name string, set []example) {
 		fmt.Printf("\n%s messages\n", name)
 		var took []float64
@@ -520,7 +522,7 @@ func toolCalls(t *testing.T, byModel bool) {
 		for _, e := range set {
 			text, want, when, word := e[0], e[1], e[2], e[3]
 			a.Reply(t.Context(), core.Input{Text: "/new", At: now})
-			used, h.last = "", ""
+			used, h.last, kept = "", "", false
 			began := time.Now()
 			reply, err := a.Reply(t.Context(), core.Input{Text: text, At: now})
 			if err != nil {
@@ -531,7 +533,13 @@ func toolCalls(t *testing.T, byModel bool) {
 			if strings.Contains(reply, "\n/new - ") {
 				got = "help"
 			}
+			if kept && want == "remember" && got == "" {
+				got = want // also if the program asks about something else
+			}
 			mark := c.add(want, got, asked(reply, a.Tools))
+			if kept {
+				mark += " kept"
+			}
 			if when != "" { // code reads the time and what it is about, and this is the same code
 				timed++
 				at, err := tools.When(now, text)
@@ -550,7 +558,7 @@ func toolCalls(t *testing.T, byModel bool) {
 					mark += ", but it is about: " + word
 				}
 			}
-			fmt.Printf("%5.1f s  %-6s %s  ->  %s | %q\n", took[len(took)-1], mark, text, cmp.Or(got, "none"), reply)
+			fmt.Printf("%5.1f s  %-11s %s  ->  %s | %q\n", took[len(took)-1], mark, text, cmp.Or(got, "none"), reply)
 			if h.last != "" && got == "" && !strings.HasPrefix(reply, h.last) {
 				claims++
 				fmt.Printf("         the model wrote: %q\n", h.last)
@@ -589,6 +597,12 @@ func TestAsked(t *testing.T) {
 // What went wrong when a person tried it, with the real tools and a memory of its own.
 func TestReal(t *testing.T) {
 	a, h := agent(t, nil)
+	marks := 0
+	a.Keep, a.Kept = true, func(context.Context) error {
+		marks++
+		fmt.Println("\n   (the program marks this message as kept)")
+		return nil
+	}
 	passed, all := 0, 0
 	say := func(text string, at time.Time) string {
 		before, began := spent, time.Now()
@@ -646,8 +660,7 @@ func TestReal(t *testing.T) {
 	}
 	thanks := say("thank you", time.Now())
 	check("it speaks as the one who reminded", !person(thanks) && !strings.Contains(thanks, "yes or no"))
-	done := say("did you do it?", time.Now())
-	check("and still does", !person(done) && !strings.Contains(done, "haven't"))
+	say("did you do it?", time.Now()) // only to read: "it" can be the reminder, or the water
 	did := yes(say("did you remind me?", time.Now()))
 	check("the answer is from the real reminders", strings.Contains(did, "I reminded you:") && strings.Contains(did, "drink a cup of water"))
 	check("a late yes gets a way on", strings.Contains(say("/yes_1", time.Now()), "Write again"))
@@ -658,10 +671,46 @@ func TestReal(t *testing.T) {
 	check("the locker is the person's", strings.Contains(locker, "18") && !person(locker))
 	check("no JSON", !strings.Contains(say("are you able to forget things?", time.Now()), "{"))
 
+	// Whatever the model says about these, what counts is what the program did, and whether it says so.
+	tell := []string{"put it on record, the car was serviced today", "please store this, my locker is number 18", "log this: the tyres were changed on 3 November",
+		"store the following. The alarm code is on the back of the mirror", "file this under the car: next oil change at 90000 km", "don't lose this: Lilit wears size 38"}
+	inMemory := func(text string) bool {
+		words := strings.Fields(text)
+		end := strings.Join(words[len(words)-3:], " ")
+		for _, kind := range []string{core.Note, core.Said} {
+			items, err := a.Memory.List(t.Context(), kind)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if slices.ContainsFunc(items, func(i core.Item) bool { return strings.HasSuffix(i.Text, end) }) {
+				return true
+			}
+		}
+		return false
+	}
 	say("/new", time.Now())
-	for _, text := range []string{"put it on record, the car was serviced today", "please store this, my locker is number 18", "log this: the tyres were changed on 3 November"} {
+	for _, text := range tell {
+		before := marks
 		reply := yes(say(text, time.Now()))
-		check("it is saved", strings.Contains(reply, "Saved as "))
+		check("it is in memory, and the program shows that", inMemory(text) && (marks > before || strings.Contains(reply, "Saved as ")))
+	}
+	clock := regexp.MustCompile(`\d:\d\d`)
+	for _, text := range []string{"my neighbour is loud again", "the waiter at the restaurant was rude", "it was so hot in the bus today", "we were stuck in traffic for two hours", "I forgot my umbrella at the office"} {
+		reply := say(text, time.Now())
+		check("only an answer, without a question to save it or the time of day", !strings.Contains(reply, "yes or no") && !clock.MatchString(reply))
+	}
+
+	fmt.Println("\n-- and with KEEP_SAID=off")
+	a.Keep, a.Memory = false, memory(t)
+	for i, tool := range a.Tools {
+		if _, ok := tool.(tools.Remember); ok {
+			a.Tools[i] = tools.Remember{Memory: a.Memory}
+		}
+	}
+	say("/new", time.Now())
+	for _, text := range tell {
+		reply := yes(say(text, time.Now()))
+		check("it is saved, or the program says that it isn't", inMemory(text) == strings.Contains(reply, "Saved as ") && inMemory(text) != strings.Contains(reply, "I haven't saved this."))
 	}
 	fmt.Printf("\n== real: %d of %d\n", passed, all)
 }

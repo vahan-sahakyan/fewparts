@@ -28,6 +28,7 @@ func (Remember) About() core.About {
 		Others: []string{"what do you do with my notes?", "is your memory any good?", "I can't remember his name", "I lost my notebook",
 			"can you delete things that you know?", "can you store pictures?"},
 		Offer: "Should I save that?",
+		Keeps: true,
 		Verbs: []string{"note", "noted", "save", "saved", "store", "stored", "record", "recorded", "log", "logged", "remember", "keep that in mind",
 			"keep it in mind", "keep this in mind", "write it down", "write that down", "written it down", "added it", "added that", "added this", "make a note", "jotted"},
 	}

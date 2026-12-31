@@ -68,6 +68,7 @@ func (b Bot) handle(ctx context.Context, u update) error {
 	if u.Edited != nil {
 		return b.say(ctx, "I don't follow edits. Send it again as a new message.")
 	}
+	b.Agent.Kept = func(ctx context.Context) error { return b.Client.mark(ctx, m.Chat.ID, m.ID) }
 	reply, err := b.Agent.Reply(ctx, core.Input{
 		Text: m.Text, At: time.Unix(m.Date, 0),
 		Key: fmt.Sprintf("telegram:%s:%d:%d", b.Client.bot, u.ID, m.Date),

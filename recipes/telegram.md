@@ -45,8 +45,9 @@ MODEL_ABOUT="Your name is Ada. You run on a small server at home."
 TZ=Europe/Paris
 ```
 
-With `KEEP_SAID=on`, what you say in a conversation goes into memory by itself, so that the bot still knows it next week.
-Questions and short remarks do not. `/find` shows it, and `/forget` deletes it.
+What you tell the bot goes into memory by itself, on your own machine, so that it still knows it next week. The message gets a ✍ from the program.
+**Go by that mark and not by the model's words**, because a small model says "noted" whenever it likes. Questions and very short remarks aren't kept.
+`/find` shows what is there, and `/forget` deletes it. With `KEEP_SAID=off`, only what you save is kept, and below everything else the program says that it isn't saved.
 
 A small model makes things up. What stands below an answer, after "From memory", is what you really told it.
 

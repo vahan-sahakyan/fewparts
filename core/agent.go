@@ -35,9 +35,13 @@ type Agent struct {
 	// Without it, the program chooses the tool and the model only fills in what the tool needs to know.
 	Calls bool
 
-	// Keep puts what the person says into memory, so that a later conversation can find it.
-	// Questions are not kept: they would be found in place of the answers.
+	// Keep puts what the person tells into memory, so that a later conversation can find it. Then a model that
+	// says "noted" is right, whatever words it takes. Without it, the program says that nothing was saved.
 	Keep bool
+
+	// Kept shows the person that their message was kept, in a way that the model can't write. If it is nil
+	// or fails, that stands below the answer.
+	Kept func(context.Context) error
 
 	// Pick chooses a tool for a message that names none, if Calls is off. It may be nil.
 	Pick Picker
@@ -48,6 +52,8 @@ type Agent struct {
 	talk  talk
 	offer *offer
 	asked *asked
+
+	begins []string // see ran
 
 	mu   sync.Mutex
 	told []string // see Told
@@ -67,6 +73,7 @@ func (a *Agent) listen() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	for _, text := range a.told {
+		a.ran(text)
 		a.talk.meanwhile("", Outcome{Text: text})
 	}
 	a.told = nil
@@ -98,6 +105,7 @@ type Input struct {
 
 	typed string // if Text is only a part of it, or an earlier message
 	small bool   // it is certainly small talk
+	kept  int64  // the item that it became, see Agent.Keep
 }
 
 // said is what the person wrote just now.
@@ -142,10 +150,11 @@ func (a *Agent) Reply(ctx context.Context, in Input) (string, error) {
 			return a.start(ctx, tool, in)
 		}
 		in.small = tool == nil && sure
-		if tool != nil && tool.About().Offer != "" {
+		if tool != nil && tool.About().Offer != "" && !(a.Keep && tool.About().Keeps && in.tells()) {
 			question := a.guess(tool, in)
 			a.talk.meanwhile(in.Text, Outcome{Text: question, Unclear: true})
-			return question, nil
+			// The guess can be wrong, and then the words would be lost.
+			return question + a.receipt(ctx, a.offer.in, a.keep(ctx, a.offer.in), nil), nil
 		}
 	}
 	return a.converse(ctx, in, nil, nil)
@@ -252,7 +261,11 @@ func (a *Agent) help() string {
 	for _, tool := range a.Tools {
 		text += "\n/" + tool.About().Name + " - " + tool.About().What
 	}
-	return text + "\n/new - Forget this conversation, but not what is in memory."
+	text += "\n/new - Forget this conversation, but not what is in memory."
+	if a.Keep {
+		text += "\n\nWhat you tell me is kept, and gets a mark. /find shows it."
+	}
+	return text
 }
 
 // start runs a tool that the person or the program chose. Only a tool with Args needs the model for it.
@@ -343,13 +356,12 @@ func (a *Agent) converse(ctx context.Context, in Input, tool, refused Tool) (_ s
 			a.talk.add(m)
 		}
 		if len(m.Calls) == 0 {
-			kept := false
-			if !IsQuestion(in.Text) {
-				kept = a.keep(ctx, in)
-			}
-			text := m.Text
+			kept, receipt, text := a.keep(ctx, &in), "", m.Text
 			if !ran {
-				text = a.honest(m.Text, in, kept, len(recalled) > 0, refused)
+				text = a.honest(m.Text, in, len(recalled) > 0, refused)
+			}
+			if !ran || kept {
+				receipt = a.receipt(ctx, &in, kept, refused)
 			}
 			if form { // the answer stays, and the form goes
 				a.talk.turns[len(a.talk.turns)-1].messages = []Message{{Role: FromPerson, Text: clean(in.Text)}, {Role: FromModel, Text: text}}
@@ -357,7 +369,7 @@ func (a *Agent) converse(ctx context.Context, in Input, tool, refused Tool) (_ s
 			if !IsQuestion(in.Text) {
 				recalled = nil // below a question they show where the answer is from
 			}
-			return a.talk.end(text) + under(recalled), nil
+			return a.talk.end(text) + receipt + under(recalled), nil
 		}
 
 		var final []string
@@ -401,22 +413,50 @@ func (a *Agent) converse(ctx context.Context, in Input, tool, refused Tool) (_ s
 	return done(Outcome{Text: "I stopped after " + strconv.Itoa(maxSteps) + " steps without an answer. Try to ask in another way."}), nil
 }
 
-// keep saves what the person said, if there is something in it.
-func (a *Agent) keep(ctx context.Context, in Input) bool {
-	if !a.Keep || len(Words(in.Text)) < 3 || utf8.RuneCountInString(in.Text) > MaxText {
+// tells says whether there is something in a message that may be worth finding again. Questions aren't:
+// they would be found in place of the answers.
+func (in Input) tells() bool {
+	return !in.small && !IsQuestion(in.Text) && len(Words(in.Text)) > 1
+}
+
+// keep saves what the person told, and says whether it did that just now.
+func (a *Agent) keep(ctx context.Context, in *Input) bool {
+	if !a.Keep || !in.tells() || utf8.RuneCountInString(in.Text) > MaxText {
 		return false
 	}
-	i := Item{Kind: Said, Text: in.Text, At: in.At}
-	if in.Key != "" {
-		i.Key = "said:" + in.Key
+	saved := in.kept == 0
+	if saved {
+		i := Item{Kind: Said, Text: in.Text, At: in.At}
+		if in.Key != "" {
+			i.Key = "said:" + in.Key
+		}
+		id, err := a.Memory.Save(ctx, i)
+		if err != nil {
+			log.Print("not kept: ", err) // no reason to lose the answer
+			return false
+		}
+		in.kept = id
 	}
-	id, err := a.Memory.Save(ctx, i)
-	if err != nil {
-		log.Print("not kept: ", err) // no reason to lose the answer
-		return false
+	a.talk.turns[len(a.talk.turns)-1].own = in.kept
+	return saved
+}
+
+// receipt says what became of a message that tells something. It goes by what the program did, and never by
+// what the model wrote. The model doesn't get to see receipts, or it would write some too.
+func (a *Agent) receipt(ctx context.Context, in *Input, saved bool, refused Tool) string {
+	if saved {
+		if a.Kept != nil && a.Kept(ctx) == nil {
+			return ""
+		}
+		return fmt.Sprintf("\n\nKept as %d. Undo: /forget_%d", in.kept, in.kept)
 	}
-	a.talk.turns[len(a.talk.turns)-1].own = id
-	return true
+	i := slices.IndexFunc(a.Tools, func(t Tool) bool { return t.About().Keeps })
+	asked := a.offer != nil && a.offer.last // one offer is enough
+	if in.kept != 0 || !in.tells() || i < 0 || asked || refused != nil && refused.About().Keeps {
+		return ""
+	}
+	a.offer = &offer{tool: a.Tools[i], in: in, done: true}
+	return "\n\nI haven't saved this. /yes saves it."
 }
 
 // IsQuestion says whether a text asks something.
@@ -460,6 +500,8 @@ func (a *Agent) run(ctx context.Context, tool Tool, call Call) (Outcome, error) 
 	outcome, err := tool.Run(ctx, call)
 	if err == nil && outcome.Unclear {
 		a.asked = &asked{tool: tool, call: call, question: Unclear(outcome.Text)}
+	} else if err == nil && outcome.Final {
+		a.ran(outcome.Text)
 	}
 	return outcome, err
 }

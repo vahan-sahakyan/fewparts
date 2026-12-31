@@ -8,7 +8,7 @@ So fewparts turns it around: **code does what code can do, and the model does on
 - **One loop.** It builds a prompt that fits, asks the model, checks and runs a tool, and gives the result back. You can read all of it in `core/`.
 - **Every part swaps.** Model, memory, tools and the chat app sit behind small interfaces. A shared test for each one makes a swap safe.
 - **Real tool calls**, checked before they run. A bad call never runs, and the model gets one more try. If it isn't sure which tool you mean, it asks.
-- **No false claims.** A small model says "I've saved that" when nothing was saved. The harness knows what really ran, takes such a sentence out, and offers to do it.
+- **No false claims.** A small model says "I've saved that" when nothing was saved. So the program keeps what you tell it, marks the message, and says so itself when it didn't. It also knows which tools ran, and takes out what claims more.
 - **It reads little.** A conversation only grows at its end, so a model server that keeps what it read has to read only your new message.
 - **One binary, one file.** About 4,000 lines, about 20 MB of memory, no containers. SQLite is built in.
 
@@ -76,6 +76,7 @@ func (Dice) Run(context.Context, core.Call) (core.Outcome, error) {
 Add it to the list in `main.go`, and test it with `coretest.Tool`. It works with `/dice` and with tool calls, and by its meaning if [a model for meanings](recipes/local-model.md) is connected.
 
 - `Args` is a JSON schema, for a tool that needs a model to fill something in. First try to do without: [`tools/remind.go`](tools/remind.go) finds the time and the rest in the person's own words.
+- `Keeps: true` is for a tool that saves the person's own words. The harness offers it when a message wasn't kept.
 - `Offer` is a question like "Should I save that?", for when a message is only close to the examples. `Verbs` are what a model says when it only pretends to have used the tool, like "saved".
 - `Others` are messages that only sound like it. They make a wrong guess rarer. A tool can also have a method `Fits`, which rules a message out: without a time in it, nobody wants a reminder.
 - Return `core.Unclear` from `Check` to ask the person something. Their next message comes with the call in `More`. If a tool finds out only while it runs, `Unclear: true` in the outcome does the same.

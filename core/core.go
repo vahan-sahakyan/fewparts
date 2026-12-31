@@ -98,6 +98,7 @@ type About struct {
 	Others   []string // messages that sound like it and are not for it
 
 	Offer string   // a question like "Should I save that?", for when it is not clear that a message is for it. Empty: never ask
+	Keeps bool     // it keeps the person's own words. If they are kept already, there is nothing to offer, see Agent.Keep
 	Verbs []string // what a model says that only pretends to have used it, like "saved". Then it gets offered
 }
 

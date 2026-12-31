@@ -248,8 +248,17 @@ func TestKeepsWhatWasSaid(t *testing.T) {
 	if kept, _ := memory.List(t.Context(), Said); len(kept) != 2 {
 		t.Fatalf("kept %v, want 2: no questions, nothing short, nothing twice", kept)
 	}
+	// A small model looks for the answer next to the question, and not a few lines higher up.
+	a = newAgent()
+	say(t, a, "I have a cat called Miso")
+	if say(t, a, "Tell me about my cat"); last != "Tell me about my cat" {
+		t.Errorf("no question, and still the model saw %q", last)
+	}
+	if say(t, a, "What is my cat called?"); !strings.Contains(last, "  I have a cat called Miso\n") {
+		t.Errorf("a question: the model saw %q", last)
+	}
 	if say(t, a, "What is my cat called?"); last != "What is my cat called?" {
-		t.Errorf("the conversation already has it, and still the model saw %q", last)
+		t.Errorf("once is enough, and the model saw %q", last)
 	}
 	a = newAgent() // a restart
 	got := say(t, a, "What is my cat called?")

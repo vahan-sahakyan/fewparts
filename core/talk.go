@@ -55,13 +55,15 @@ func (t *talk) drop() {
 	t.read = min(t.read, len(t.turns))
 }
 
-// fresh leaves out the items that the conversation already has.
-func (t *talk) fresh(items []Item) []Item {
+// fresh leaves out the items that already went along with a message. For a question, one that the person only
+// said themselves doesn't count: the rules say that what they told before comes with the message, so without
+// anything there, a small model answers that it doesn't know, although it stands a few lines higher up.
+func (t *talk) fresh(items []Item, question bool) []Item {
 	var fresh []Item
 	for _, i := range items {
 		has := false
 		for _, turn := range t.turns {
-			has = has || turn.own == i.ID || slices.Contains(turn.items, i.ID)
+			has = has || !question && turn.own == i.ID || slices.Contains(turn.items, i.ID)
 		}
 		if !has {
 			fresh = append(fresh, i)
@@ -183,7 +185,7 @@ func (t *talk) meanwhile(said string, o Outcome) {
 	}
 	one.messages = append(one.messages, Message{Role: FromModel, Text: clean(one.answer)})
 	if o.Saved != 0 && len(said) <= maxDone {
-		one.items = []int64{o.Saved}
+		one.own = o.Saved
 	}
 	t.turns = append(t.turns, one)
 	// The model reads all of it with the next message, and that has to stay quick.
@@ -340,7 +342,7 @@ func (a *Agent) compose(text string, recalled []Item) (string, []Item) {
 		new := slices.DeleteFunc(slices.Clone(a.talk.turns[a.talk.read:]), func(t turn) bool { return t.said != "" })
 		a.talk.turns = append(a.talk.turns[:a.talk.read], new...)
 	}
-	along := a.talk.fresh(recalled)
+	along := a.talk.fresh(recalled, IsQuestion(text))
 	list, n := lines(along, a.room(20))
 	along, text = along[:n], cut(text, a.room(22))
 	sent, now := text, "it is "+time.Now().Format("Monday, 2 January 2006, 15:04")+"."

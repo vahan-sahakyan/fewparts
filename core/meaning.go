@@ -52,7 +52,7 @@ type ByMeaning struct {
 // This is what people say when they want to talk. Every tool adds its own with About.Others.
 var smallTalk = []string{"hi, good morning", "great, thank you", "that's funny", "I slept badly", "how do airplanes fly?",
 	"how many people live in France?", "how do I cook rice?", "what do you think about that?", "my brother has a new job",
-	"where did I put my glasses?", "what did I say about the trip?", "what can you do?", "are you able to learn new things?", "who made you?"}
+	"where did I put my glasses?", "what did I say about the trip?", "are you able to learn new things?", "who made you?"}
 
 func (b *ByMeaning) Pick(ctx context.Context, text string, tools []Tool) (Tool, error) {
 	tool, _, _, err := b.Nearest(ctx, text, tools)

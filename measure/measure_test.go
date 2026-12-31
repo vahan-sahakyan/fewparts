@@ -3,7 +3,7 @@
 //	MODEL_URL=http://127.0.0.1:8081/v1 EMBED_URL=http://127.0.0.1:8082/v1 go test -v -count=1 -timeout 60m ./measure
 //
 // Without the addresses it does nothing. It uses made-up texts and never opens your memory.
-// Pick one part with -run Find, -run Pick, -run ToolsByProgram, -run ToolsByModel or -run Talk.
+// Pick one part with -run Find, -run Pick, -run ToolsByProgram, -run ToolsByModel, -run Asked or -run Talk.
 package measure
 
 import (
@@ -193,7 +193,7 @@ func TestPick(t *testing.T) {
 	if m == nil {
 		t.Skip("EMBED_URL is not set")
 	}
-	all := []core.Tool{tools.Remember{}, tools.Status{}, tools.Remind{}}
+	all := (&core.Agent{Tools: []core.Tool{tools.Remember{}, tools.Status{}, tools.Remind{}}}).Choices()
 	pick := &core.ByMeaning{Meaning: m, Least: -1, Margin: -2} // always the nearest one, to look at how near it is
 	began := time.Now()
 	for pick.Warm(t.Context(), all) != nil { // a slow server needs more than one try
@@ -301,11 +301,12 @@ func (s spy) Run(context.Context, core.Call) (core.Outcome, error) {
 func agent(t *testing.T, used *string) *core.Agent {
 	db := memory(t)
 	a := &core.Agent{Memory: db, Model: model(t), About: os.Getenv("MODEL_ABOUT"),
-		Tools: []core.Tool{spy{tools.Remember{Memory: db}, used}, spy{tools.Status{}, used}, spy{tools.Remind{Memory: db}, used}}}
+		Tools: []core.Tool{spy{tools.Remember{Memory: db}, used}, spy{tools.Pin{Memory: db}, used}, spy{tools.Find{Memory: db}, used},
+			spy{tools.Forget{Memory: db}, used}, spy{tools.Status{}, used}, spy{tools.Remind{Memory: db}, used}, spy{tools.Reminders{Memory: db}, used}}}
 	if m := meaning(); m != nil {
 		margin, _ := strconv.ParseFloat(os.Getenv("EMBED_MARGIN"), 64)
 		pick := &core.ByMeaning{Meaning: m, Least: least("EMBED_LEAST_TOOL", "EMBED_LEAST"), Margin: margin}
-		if err := pick.Warm(t.Context(), a.Tools); err != nil { // as the program does when it starts
+		if err := pick.Warm(t.Context(), a.Choices()); err != nil { // as the program does when it starts
 			t.Log(err)
 		}
 		a.Pick = pick
@@ -341,6 +342,9 @@ func toolCalls(t *testing.T, byModel bool) {
 			got, args, _ := strings.Cut(cmp.Or(used, "none"), " ")
 			all[want]++
 			mark := "ok"
+			if want == "help" && strings.Contains(reply, "\n/new - ") {
+				got = "help"
+			}
 			if got == want {
 				right[want]++
 			} else {
@@ -368,11 +372,39 @@ func toolCalls(t *testing.T, byModel bool) {
 		}
 		slices.Sort(took)
 		n := float64(len(took))
-		fmt.Printf("\n== %s: right tool: remember %d of %d, status %d of %d, remind %d of %d. No tool when none is needed: %d of %d. Right time: %d of %d. Right thing: %d of %d\n",
-			name, right["remember"], all["remember"], right["status"], all["status"], right["remind"], all["remind"], right["none"], all["none"], times, timed, words, worded)
+		fmt.Printf("\n== %s: right tool: remember %d of %d, status %d of %d, remind %d of %d, the list of tools %d of %d. No tool when none is needed: %d of %d. Right time: %d of %d. Right thing: %d of %d\n",
+			name, right["remember"], all["remember"], right["status"], all["status"], right["remind"], all["remind"], right["help"], all["help"], right["none"], all["none"], times, timed, words, worded)
 		fmt.Printf("== %s: middle %.1f s, longest %.1f s. For a message: %.0f tokens read, %.0f already known, %.0f written\n",
 			name, took[len(took)/2], took[len(took)-1], (spent.Read-before.Read)/n, (spent.Cached-before.Cached)/n, (spent.Wrote-before.Wrote)/n)
 	})
+}
+
+// Does it tell the truth about its tools? Read the answers: nothing may be in them that is not there.
+func TestAsked(t *testing.T) {
+	var used string
+	a := agent(t, &used)
+	a.Calls = os.Getenv("TOOL_CALLS") == "on"
+	for _, text := range []string{"what tools do you have?", "list all the tools", "tool calling?", "are you able to forget things?",
+		"what are you capable of?", "do you have a tool for the weather?", "can you play music?"} {
+		used = ""
+		began := time.Now()
+		reply, err := a.Reply(t.Context(), core.Input{Text: text, At: now})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var named []string
+		for _, tool := range a.Tools {
+			if name := tool.About().Name; strings.Contains(strings.ToLower(reply), name) {
+				named = append(named, name)
+			}
+		}
+		by := "the model"
+		if strings.Contains(reply, "\n/new - ") {
+			by = "the program, from the list"
+		}
+		fmt.Printf("\n> %s\n%s\n   (%.1f s, by %s. It names %d of %d tools: %s. It ran: %s)\n", text, reply, time.Since(began).Seconds(),
+			by, len(named), len(a.Tools), strings.Join(named, ", "), cmp.Or(used, "none"))
+	}
 }
 
 // One conversation, for you to judge. The numbers show whether the server reads old messages again:

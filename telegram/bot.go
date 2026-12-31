@@ -80,7 +80,7 @@ func (b Bot) handle(ctx context.Context, u update) error {
 
 // busy shows "typing" until the answer is there, and says something if that takes long.
 func (b Bot) busy(ctx context.Context) {
-	slow := time.After(20 * second)
+	slow := time.After(30 * second)
 	b.typing(ctx)
 	typing := time.NewTicker(4 * second) // Telegram shows it for 5 seconds
 	defer typing.Stop()
@@ -89,7 +89,7 @@ func (b Bot) busy(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-slow:
-			b.say(ctx, "Still working on it. This can take a minute or two.")
+			b.say(ctx, "Still working on it.")
 			b.typing(ctx)
 		case <-typing.C:
 			b.typing(ctx)

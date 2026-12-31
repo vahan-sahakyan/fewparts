@@ -99,7 +99,7 @@ func (a *Agent) Reply(ctx context.Context, in Input) (string, error) {
 		}
 	}
 	if a.Pick != nil && !a.Calls {
-		tool, err := a.Pick.Pick(ctx, in.Text, a.Tools)
+		tool, err := a.Pick.Pick(ctx, in.Text, a.Choices())
 		if err != nil {
 			log.Print("no tool picked: ", err)
 		}
@@ -143,8 +143,8 @@ func (a *Agent) command(ctx context.Context, in Input) (string, error) {
 		name, rest = n, arg
 	}
 	switch name = strings.ToLower(name); name {
-	case "start", "help":
-		return a.help(), nil
+	case "start":
+		name = "help"
 	case "new":
 		a.talk, a.offer, a.asked = talk{}, nil, nil
 		return "A fresh start. What is in memory is still there.", nil
@@ -154,13 +154,31 @@ func (a *Agent) command(ctx context.Context, in Input) (string, error) {
 		}
 		return a.accept(ctx)
 	}
-	for _, tool := range a.Tools {
+	for _, tool := range a.Choices() {
 		if tool.About().Name == name {
 			in.Text = rest
 			return a.start(ctx, tool, in)
 		}
 	}
 	return "I don't know /" + name + ".\n\n" + a.help(), nil
+}
+
+// Choices is everything that a message can be for: the tools, and the list of them.
+func (a *Agent) Choices() []Tool { return append(slices.Clone(a.Tools), help{a}) }
+
+// help answers what the assistant can do. The list comes from the tools that are there, so it is always true.
+type help struct{ a *Agent }
+
+func (help) About() About {
+	return About{Name: "help", What: "Show what I can do.",
+		Examples: []string{"what can you do?", "which tools can you use?", "show me your commands", "what are your features?", "how can you help me?"},
+		Others:   []string{"I need tools to fix the sink", "what can I do about a cold?", "can you help me write a letter?"}}
+}
+
+func (help) Check(context.Context, Call) (string, error) { return "Show what I can do", nil }
+
+func (h help) Run(context.Context, Call) (Outcome, error) {
+	return Outcome{Text: h.a.help(), Final: true}, nil
 }
 
 func (a *Agent) help() string {

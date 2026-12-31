@@ -156,7 +156,7 @@ func run(ctx context.Context, args []string) error {
 		}
 		if pick != nil {
 			go func() {
-				if err := pick.Warm(ctx, newAgent().Tools); err != nil && ctx.Err() == nil {
+				if err := pick.Warm(ctx, newAgent().Choices()); err != nil && ctx.Err() == nil {
 					log.Print("examples for the tools: ", err)
 				}
 			}()

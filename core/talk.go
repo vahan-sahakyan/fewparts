@@ -121,8 +121,21 @@ const rules = `You are a friendly assistant in a private chat. Answer what the p
 Some messages come with things from memory. Use them only if they fit the message.
 If you do not know something, say that you do not know.`
 
+// system is the same for a whole conversation, so the server reads it once. It names the tools
+// that are there, because a model that is asked and doesn't know makes some up.
 func (a *Agent) system() string {
-	return strings.TrimSpace(rules + "\n" + a.About)
+	text := rules
+	if len(a.Tools) > 0 {
+		var names []string
+		for _, tool := range a.Tools {
+			names = append(names, "/"+tool.About().Name)
+		}
+		text += "\nThe only tools here are " + strings.Join(names, ", ") + "."
+		if !a.Calls {
+			text += " The program runs them, so never say that you used one."
+		}
+	}
+	return strings.TrimSpace(text + "\n" + a.About)
 }
 
 // room is how many bytes of one part fit into a prompt. Bytes, because text in other

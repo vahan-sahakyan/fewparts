@@ -409,16 +409,29 @@ func TestSlowAndStoppedModel(t *testing.T) {
 	memory := &coretest.FakeMemory{}
 	save(t, memory, "The lamp is on the top shelf")
 
+	t.Run("not that slow", func(t *testing.T) {
+		f := newFake(t)
+		defer f.start(agent(memory, func(context.Context, string) (string, error) {
+			time.Sleep(15 * second)
+			return "On the top shelf.", nil
+		}))()
+		f.write("Where is the lamp?")
+		f.settled()
+		if got := f.replies(); len(got) != 1 || !strings.HasPrefix(got[0], "On the top shelf") {
+			t.Errorf("got %q, want only the answer", got)
+		}
+	})
+
 	t.Run("slow", func(t *testing.T) {
 		f := newFake(t)
 		defer f.start(agent(memory, func(context.Context, string) (string, error) {
-			time.Sleep(30 * second)
+			time.Sleep(45 * second)
 			return "On the top shelf.", nil
 		}))()
 		f.write("Where is the lamp?", "Remember to buy oil")
 		f.settled()
 		got := f.replies()
-		if len(got) != 3 || !strings.Contains(got[0], "can take a minute") || !strings.HasPrefix(got[1], "On the top shelf") || !strings.HasPrefix(got[2], "Saved") {
+		if len(got) != 3 || !strings.Contains(got[0], "Still working") || !strings.HasPrefix(got[1], "On the top shelf") || !strings.HasPrefix(got[2], "Saved") {
 			t.Errorf("got %q", got)
 		}
 		if f.actions < 2 {

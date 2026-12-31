@@ -105,7 +105,11 @@
     ["recommend me a book", "", "", ""],
     ["do you remember my birthday?", "", "", ""],
     ["time flies", "", "", ""],
-    ["the waiter at the restaurant was rude", "", "", ""]
+    ["the waiter at the restaurant was rude", "", "", ""],
+    ["are you able to forget things?", "", "", ""],
+    ["what tools do you have?", "help", "", ""],
+    ["list all the tools", "help", "", ""],
+    ["tool calling?", "help", "", ""]
   ],
   "fresh": [
     ["for the record, the electrician charged 12000", "remember", "", ""],
@@ -143,6 +147,10 @@
     ["how long should pasta boil?", "", "", ""],
     ["the meeting at three was a waste of time", "", "", ""],
     ["I wrote a poem yesterday", "", "", ""],
-    ["is Yerevan older than Rome?", "", "", ""]
+    ["is Yerevan older than Rome?", "", "", ""],
+    ["what are you capable of?", "help", "", ""],
+    ["got any commands I should know?", "help", "", ""],
+    ["what else can you do for me?", "help", "", ""],
+    ["can you play music?", "", "", ""]
   ]
 }

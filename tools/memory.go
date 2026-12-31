@@ -3,10 +3,14 @@ package tools
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -19,7 +23,9 @@ type Remember struct{ Memory core.Memory }
 func (Remember) About() core.About {
 	return core.About{
 		Name:   "remember",
+		Does:   core.Adds,
 		What:   "Keep something that the person wants to find again later.",
+		Args:   json.RawMessage(`{"type":"object","properties":{"text":{"type":"string","description":"What to keep, in the person's own words. Leave it out to keep their whole message"}}}`),
 		Starts: []string{"remember that", "remember to", "remember", "հիշիր, որ", "հիշիր որ", "հիշիր", "запомни, что", "запомни что", "запомни"},
 		Examples: []string{"don't let me forget that the lamp is in the attic", "note this down: the code is on the box",
 			"write down that I paid the plumber", "keep in mind that they close early", "save this for later", "add this to my notes",
@@ -50,7 +56,12 @@ func (r Remember) Check(_ context.Context, c core.Call) (string, error) {
 }
 
 func (r Remember) Run(ctx context.Context, c core.Call) (core.Outcome, error) {
-	return keep(ctx, r.Memory, core.Item{Kind: core.Note, Text: r.text(c), At: c.At, Key: c.Key})
+	text := r.text(c)
+	o, err := keep(ctx, r.Memory, core.Item{Kind: core.Note, Text: text, At: c.At, Key: c.Key})
+	if c.By == core.ByModel { // which may have changed the words
+		o.Text = "\"" + text + "\"\n" + o.Text
+	}
+	return o, err
 }
 
 func (r Remember) text(c core.Call) string {
@@ -71,7 +82,7 @@ func keep(ctx context.Context, m core.Memory, i core.Item) (core.Outcome, error)
 type Pin struct{ Memory core.Memory }
 
 func (Pin) About() core.About {
-	return core.About{Name: "pin", What: "Keep something, and let the model read it with every message."}
+	return core.About{Name: "pin", What: "Keep something, and let the model read it with every message.", ByHand: true, Does: core.Adds}
 }
 
 func (p Pin) Check(ctx context.Context, c core.Call) (string, error) {
@@ -82,47 +93,165 @@ func (p Pin) Run(ctx context.Context, c core.Call) (core.Outcome, error) {
 	return keep(ctx, p.Memory, core.Item{Kind: core.Pinned, Text: strings.TrimSpace(c.Text), At: c.At, Key: c.Key})
 }
 
-// Find lists what is in memory, without the model.
+// Find looks into memory, and never changes it: all of it, or what fits some words, a kind or a time.
+// The person gets the entries as they are, because the program writes them and not the model.
+//
+// It has no examples. klab tried some, and then "what is my shoe size?" listed the memory in place of an answer:
+// by meaning, a question about the memory and one for the memory are too close. A model that drives needs none.
 type Find struct {
 	Memory core.Memory
 	Kinds  []string
 }
 
 func (Find) About() core.About {
-	return core.About{Name: "find", What: "List what is in memory about a word, like /find lamp."}
+	return core.About{
+		Name: "find",
+		Does: core.Looks,
+		What: "Look into memory: count and list everything, or search, like /find lamp.",
+		Args: json.RawMessage(`{"type":"object","properties":{
+			"words":{"type":"string","description":"What to search for. Leave it out to list everything"},
+			"kind":{"type":"string","enum":["saved","pinned","told"],"description":"saved: on purpose. told: just said in a conversation"},
+			"since":{"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}$","description":"First day, like 2026-12-31"},
+			"until":{"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}$","description":"Last day"},
+			"page":{"type":"integer","description":"2 for the next entries, and so on"}}}`),
+	}
 }
 
-func (Find) Check(_ context.Context, c core.Call) (string, error) {
-	if len(core.Words(c.Text)) == 0 {
-		return "", errors.New("put a word after it, like this: /find lamp")
+const page = 15 // entries at once, which still fit on a phone
+
+type query struct {
+	Words, Kind, Since, Until string
+	Page                      int
+}
+
+var kinds = map[string]string{"saved": core.Note, "pinned": core.Pinned, "told": core.Said}
+
+var nextPage = regexp.MustCompile(`(?:^| )p(\d{1,4})$`)
+
+func (f Find) query(c core.Call) (q query, err error) {
+	switch c.By {
+	case core.ByModel:
+		if len(c.Args) > 0 {
+			err = json.Unmarshal(c.Args, &q)
+		}
+	case core.ByName: // somebody whose message only sounded like it wants to see everything
+		q.Words = strings.TrimSpace(c.Text)
+		if m := nextPage.FindStringSubmatch(q.Words); m != nil {
+			q.Page, _ = strconv.Atoi(m[1])
+			q.Words = strings.TrimSpace(strings.TrimSuffix(q.Words, m[0]))
+		}
 	}
-	return "Look for " + c.Text, nil
+	for _, day := range []string{q.Since, q.Until} {
+		if _, wrong := time.Parse(time.DateOnly, day); day != "" && wrong != nil {
+			err = fmt.Errorf("there is no day %s", day)
+		}
+	}
+	if q.Words != "" && len(core.Words(q.Words)) == 0 {
+		err = errors.New("these words are in nearly every sentence. Take others, like this: /find lamp")
+	}
+	q.Page = max(1, q.Page)
+	return q, err
+}
+
+func (f Find) Check(_ context.Context, c core.Call) (string, error) {
+	_, err := f.query(c)
+	return "Look into memory", err
 }
 
 func (f Find) Run(ctx context.Context, c core.Call) (core.Outcome, error) {
-	found, err := f.Memory.Search(ctx, c.Text, 20, f.Kinds...)
-	if err != nil {
-		return core.Outcome{}, err
+	q, _ := f.query(c)
+	look := f.Kinds
+	if q.Kind != "" {
+		look = []string{kinds[q.Kind]}
 	}
-	return core.Outcome{Text: lines(found, "Nothing in memory about that."), Final: true}, nil
+	var found []core.Item
+	if q.Words != "" {
+		var err error
+		if found, err = f.Memory.Search(ctx, q.Words, 200, look...); err != nil {
+			return core.Outcome{}, err
+		}
+	} else {
+		for _, kind := range look {
+			some, err := f.Memory.List(ctx, kind)
+			if err != nil {
+				return core.Outcome{}, err
+			}
+			found = append(found, some...)
+		}
+		slices.SortStableFunc(found, func(a, b core.Item) int { return b.At.Compare(a.At) }) // newest first
+	}
+	found = slices.DeleteFunc(found, func(i core.Item) bool {
+		day := i.At.Local().Format(time.DateOnly)
+		return q.Since != "" && day < q.Since || q.Until != "" && day > q.Until
+	})
+	if len(found) == 0 {
+		return core.Outcome{Text: "Nothing in memory about that.", Final: true}, nil
+	}
+	from, to := min(len(found), (q.Page-1)*page), min(len(found), q.Page*page)
+	text := ""
+	if q == (query{Page: q.Page}) {
+		text = core.Count(ctx, f.Memory) + "\n"
+	} else if len(found) > page {
+		text = fmt.Sprintf("%d entries fit.\n", len(found))
+	}
+	text += lines(found[from:to], "There is no page "+strconv.Itoa(q.Page)+".")
+	if to < len(found) {
+		text += fmt.Sprintf("\n%d of %d. ", to, len(found))
+		switch {
+		case q == (query{Page: q.Page}):
+			text += fmt.Sprintf("More: /find_p%d", q.Page+1)
+		case q == (query{Page: q.Page, Words: q.Words}):
+			text += fmt.Sprintf("More: /find %s p%d", q.Words, q.Page+1)
+		default:
+			text += "Ask for more."
+		}
+	}
+	return core.Outcome{Text: strings.TrimSpace(text), Final: true}, nil
 }
 
-// Forget deletes one item. The person has to name it by its number.
+// Forget deletes one item. The person has to name it by its number, or say yes.
 type Forget struct{ Memory core.Memory }
 
 func (Forget) About() core.About {
-	return core.About{Name: "forget", What: "Delete something from memory by its number, like /forget 12."}
+	return core.About{Name: "forget", What: "Delete something from memory by its number, like /forget 12.",
+		Args:  json.RawMessage(`{"type":"object","properties":{"number":{"type":"integer","description":"The number of the entry, from find"}},"required":["number"]}`),
+		Verbs: []string{"deleted", "forgotten", "removed"}}
 }
 
-func (Forget) Check(_ context.Context, c core.Call) (string, error) {
-	if _, err := strconv.ParseInt(c.Text, 10, 64); err != nil {
+func (f Forget) Check(ctx context.Context, c core.Call) (string, error) {
+	id, err := number(c)
+	if err != nil {
 		return "", errors.New("put the number after it, like this: /forget 12")
 	}
-	return "Forget " + c.Text, nil
+	if c.By == core.ByName {
+		return fmt.Sprintf("Forget %d", id), nil
+	}
+	for _, kind := range kinds {
+		all, err := f.Memory.List(ctx, kind)
+		if err != nil {
+			return "", err
+		}
+		for _, i := range all {
+			if i.ID == id {
+				return "This would be deleted from memory:\n" + i.String(), nil
+			}
+		}
+	}
+	return "", fmt.Errorf("there is no %d in memory. Look with find", id)
+}
+
+// number reads which entry is meant, from the model or from behind the slash.
+func number(c core.Call) (int64, error) {
+	if c.By == core.ByModel {
+		var args struct{ Number int64 }
+		err := json.Unmarshal(c.Args, &args)
+		return args.Number, err
+	}
+	return strconv.ParseInt(c.Text, 10, 64)
 }
 
 func (f Forget) Run(ctx context.Context, c core.Call) (core.Outcome, error) {
-	id, _ := strconv.ParseInt(c.Text, 10, 64)
+	id, _ := number(c)
 	err := f.Memory.Delete(ctx, id)
 	if errors.Is(err, core.ErrNotFound) {
 		return core.Outcome{Text: fmt.Sprintf("There is no %d in memory.", id), Final: true}, nil

@@ -10,8 +10,8 @@ import (
 
 // What the assistant says about its tools follows the tools that are there.
 func TestKnowsItsTools(t *testing.T) {
-	lamp := &tool{final: true, about: About{Name: "lamp", What: "Switch the lamp."}}
-	kettle := &tool{final: true, about: About{Name: "kettle", What: "Boil water."}}
+	lamp := &tool{final: true, about: About{Name: "lamp", What: "Switch the lamp.", Does: Looks}}
+	kettle := &tool{final: true, about: About{Name: "kettle", What: "Boil water.", Does: Looks}}
 	system := ""
 	a := &Agent{Memory: &coretest.FakeMemory{}, Pick: &ByMeaning{Meaning: &coretest.FakeMeaning{}, Least: 0.6},
 		Model: coretest.FakeModel(func(p Prompt) (Message, error) { system = p.System; return text("Hello."), nil })}

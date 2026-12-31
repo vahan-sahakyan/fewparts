@@ -66,13 +66,26 @@ const (
 type Prompt struct {
 	System   string
 	Messages []Message
-	Tools    []About         // the model may call these
-	Form     json.RawMessage // if set, a JSON schema that the reply has to fit
+	Tools    []About // the model may call these
 }
 
 // Model writes the next message. Every implementation must pass coretest.Model.
 type Model interface {
 	Next(ctx context.Context, p Prompt) (Message, error)
+}
+
+// Traits is what the harness has to know about a model.
+type Traits struct {
+	Name   string // for the person, who wants to know which one answers
+	Drives bool   // it is good at tool calls, so it gets the tools and decides. Otherwise the program picks one
+	Room   int    // see Agent.Room
+}
+
+// Switch is a Model that stands for several, of which some can be out of reach. Every message asks for one.
+type Switch interface {
+	Model
+	Now(ctx context.Context) (Model, Traits) // the best one that is there
+	Lines(ctx context.Context) []string      // all of them, one line each, for the person
 }
 
 // Tool is something the harness can do. Every implementation must pass coretest.Tool.
@@ -88,11 +101,12 @@ type Tool interface {
 
 // About is what the person and the model get to know about a tool.
 type About struct {
-	Name string          // one word. The person can always run it with a slash in front
-	What string          // one short sentence. The model reads it with every tool call, so every word costs
-	Args json.RawMessage // a JSON schema for what the model has to fill in. Empty: the person's own words are enough
-	Hint string          // how to fill it in, for a small model
-	Asks bool            // it changes something, so the person has to say yes first
+	Name    string          // one word. The person can always run it with a slash in front
+	What    string          // one short sentence. The model reads it with every tool call, so every word costs
+	Args    json.RawMessage // a JSON schema for what a model that calls it may fill in. "text" takes the place of the person's words
+	Does    Effect          // what it does to the world. The program asks the person by this, and never by what a model thinks
+	Outside bool            // what it says was written by others, or by who knows whom: a file, a page, the output of a command
+	ByHand  bool            // only the person can call it
 
 	// For choosing the tool without the model. A tool that has neither only runs with its slash.
 	Starts   []string // how a message for it can begin
@@ -104,6 +118,15 @@ type About struct {
 	Verbs []string // what a model says that only pretends to have used it, like "saved". Then it gets offered
 }
 
+// Effect is what a tool does to the world. A tool that says nothing about it counts as one that Changes.
+type Effect int
+
+const (
+	Changes Effect = iota // it takes something away or changes it. The person has to say yes, unless they named the tool themselves
+	Adds                  // it adds something that is easy to undo. If a model calls it after it read text from Outside, the person has to say yes
+	Looks                 // it only looks, so nobody has to ask
+)
+
 // Fitter is a Tool that can tell from the message alone that it is not meant, when nobody named it.
 type Fitter interface{ Fits(text string) bool }
 
@@ -111,12 +134,22 @@ type Fitter interface{ Fits(text string) bool }
 type Call struct {
 	ID   string // from the model, if it asked for the call
 	Tool string
-	Args json.RawMessage
-	Text string   // what the person wrote
-	More []string // what they answered when Check found it Unclear
+	By   By
+	Args json.RawMessage // only from a model. They fit About.Args
+	Text string          // what the person wrote, after the slash if there was one
+	More []string        // what they answered when Check found it Unclear
 	At   time.Time
 	Key  string
 }
+
+// By says who chose a tool.
+type By int
+
+const (
+	ByName    By = iota // the person, with a slash
+	ByProgram           // the program found that a message is for it
+	ByModel             // the model called it
+)
 
 // Unclear is an error from Check that only the person can clear up. It is a question for them.
 // Their next message goes to Check again, in Call.More.

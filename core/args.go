@@ -18,9 +18,17 @@ type schema struct {
 	Required []string `json:"required"`
 }
 
+// argument reads one text out of the arguments of a call.
+func argument(args json.RawMessage, name string) string {
+	var got map[string]any
+	json.Unmarshal(args, &got)
+	text, _ := got[name].(string)
+	return strings.TrimSpace(text)
+}
+
 // fits checks the arguments of a call. A server may promise that they fit, but not every server does.
 func fits(want, args json.RawMessage) error {
-	if len(want) == 0 {
+	if len(want) == 0 { // the tool doesn't read them
 		return nil
 	}
 	var s schema

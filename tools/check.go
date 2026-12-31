@@ -17,19 +17,16 @@ import (
 	"github.com/vahan-sahakyan/fewparts/core"
 )
 
-// Check is a look at this machine that its owner has written down: a fixed command, and when to run it.
+// Check is a look at this machine that its owner has written down: a fixed command with a name.
 // Nobody else adds a word to the command, neither the model nor the person who asks. What it prints is the answer.
 //
 // The program can't tell whether a command only looks. That is up to whoever writes the list.
 type Check struct {
-	Name     string   // also its command, like /updates
-	What     string   // "List the updates that are waiting." The question "Should I list ...?" is made from it
-	Argv     []string `json:"run"` // the program and its arguments. There is no shell in between
-	None     string   // what it means if nothing is printed. Such a check lists things, one on a line, and is part of /status
-	Examples []string // messages for it. Without any, it runs only by its name and with /status
-	Others   []string // messages that sound like it and are not for it
-
-	Command Command `json:"-"` // nil, except in tests
+	Name    string   // also its command, like /updates
+	What    string   // one sentence, like "List the updates that are waiting." A model chooses by it
+	Argv    []string `json:"run"` // the program and its arguments. There is no shell in between
+	None    string   // what it means if nothing is printed. Such a check lists things, one on a line, and is part of /status
+	Command Command  `json:"-"` // nil, except in tests
 }
 
 // Command runs a program and returns what it prints.
@@ -69,15 +66,14 @@ func (c Check) valid() error {
 		return errors.New("\"what\" has to be one line of at most 100 characters")
 	case len(c.Argv) == 0 || c.Argv[0] == "":
 		return errors.New("\"run\" is missing. It is a list, like [\"df\", \"-h\"]")
-	case len(c.Examples) == 1 || len(c.Examples) == 2:
-		return errors.New("it needs at least 3 examples, or none")
 	}
 	return nil
 }
 
+// About has no examples. klab tried that, and picking one of several looks at the same machine by meaning
+// wasn't good enough. So a model that calls tools finds a check by What, and everybody else by its name.
 func (c Check) About() core.About {
-	return core.About{Name: c.Name, What: c.What, Examples: c.Examples, Others: c.Others,
-		Offer: "Should I " + strings.ToLower(c.What[:1]) + strings.TrimRight(c.What[1:], ".") + "?"}
+	return core.About{Name: c.Name, What: c.What, Does: core.Looks, Outside: true}
 }
 
 func (c Check) Check(context.Context, core.Call) (string, error) {

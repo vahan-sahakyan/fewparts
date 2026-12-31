@@ -45,12 +45,6 @@ func (c Client) Next(ctx context.Context, p core.Prompt) (core.Message, error) {
 	if len(p.Tools) > 0 {
 		in["tools"] = tools(p.Tools)
 	}
-	if len(p.Form) > 0 {
-		in["response_format"] = map[string]any{"type": "json_schema", "json_schema": map[string]any{"name": "form", "schema": p.Form}}
-		if len(p.Tools) > 0 {
-			in["tool_choice"] = "none" // the tools stay in the prompt, so that the server need not read it again
-		}
-	}
 	var out struct {
 		Choices []struct {
 			Message message `json:"message"`
@@ -144,11 +138,7 @@ func tools(all []core.About) []any {
 		if len(args) == 0 {
 			args = json.RawMessage(`{"type":"object","properties":{}}`)
 		}
-		what := t.What
-		if t.Hint != "" {
-			what += " " + t.Hint
-		}
-		out = append(out, map[string]any{"type": "function", "function": map[string]any{"name": t.Name, "description": what, "parameters": args}})
+		out = append(out, map[string]any{"type": "function", "function": map[string]any{"name": t.Name, "description": t.What, "parameters": args}})
 	}
 	return out
 }

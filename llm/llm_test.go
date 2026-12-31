@@ -17,11 +17,9 @@ import (
 func TestContract(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
-			Model      string
-			Messages   []message
-			Tools      []struct{ Function struct{ Name string } }
-			ToolChoice string         `json:"tool_choice"`
-			Format     map[string]any `json:"response_format"`
+			Model    string
+			Messages []message
+			Tools    []struct{ Function struct{ Name string } }
 		}
 		json.NewDecoder(r.Body).Decode(&in)
 		if r.URL.Path != "/v1/chat/completions" || r.Header.Get("Authorization") != "Bearer secret" ||
@@ -31,8 +29,6 @@ func TestContract(t *testing.T) {
 		last := in.Messages[len(in.Messages)-1]
 		reply := map[string]any{"role": "assistant", "content": " Hello \n"}
 		switch {
-		case in.Format != nil:
-			reply["content"] = `{"color":"blue"}`
 		case last.Role == "tool":
 			if before := in.Messages[len(in.Messages)-2]; len(before.Calls) != 1 || before.Calls[0].ID != last.CallID || before.Calls[0].Function.Arguments != `{"color":"blue"}` {
 				t.Errorf("the result does not follow its call: %+v", in.Messages)

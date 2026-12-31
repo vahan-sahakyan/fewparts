@@ -135,9 +135,6 @@ func TestChecks(t *testing.T) {
 			t.Errorf("status: got %q, want %q", got, tc.status)
 		}
 	}
-	if got := check("", nil).About().Offer; got != "Should I list the updates?" {
-		t.Errorf("got %q", got)
-	}
 }
 
 // These run real commands.
@@ -187,7 +184,6 @@ func TestLoadChecks(t *testing.T) {
 		`[{"name": "disks", "what": "Show the disks."}]`:                                           `"run" is missing`,
 		`[{"name": "two words", "what": "Show the disks.", "run": ["df"]}]`:                        "one word",
 		`[{"name": "disks", "run": ["df"]}]`:                                                       `"what"`,
-		`[{"name": "disks", "what": "Show the disks.", "run": ["df"], "examples": ["disks?"]}]`:    "at least 3",
 		`[{"name": "disks", "what": "Show the disks.", "run": ["df"], "asks": true}]`:              "asks", // it can only look
 		`[{"name": "disks", "what": "Show the disks.", "run": ["df"], "none": "No disks."}] extra`: "after",
 	} {

@@ -13,8 +13,8 @@ import (
 func TestFakeMeaning(t *testing.T) { coretest.Meaning(t, &coretest.FakeMeaning{}) }
 
 func TestPick(t *testing.T) {
-	status := &tool{final: true, about: About{Name: "status", What: "Look.", Examples: []string{"server up", "disk full", "machine hot"}}}
-	hidden := &tool{final: true, about: About{Name: "hidden", What: "Server, server, server."}}
+	status := &tool{final: true, about: About{Name: "status", What: "Look.", Does: Looks, Examples: []string{"server up", "disk full", "machine hot"}}}
+	hidden := &tool{final: true, about: About{Name: "hidden", What: "Server, server, server.", Does: Looks}}
 	fake := &coretest.FakeMeaning{}
 	said := 0
 	a := &Agent{Memory: &coretest.FakeMemory{}, Tools: []Tool{status, hidden}, Pick: &ByMeaning{Meaning: fake, Least: 0.5},
@@ -43,9 +43,9 @@ type picky struct{ *tool }
 func (picky) Fits(text string) bool { return !IsQuestion(text) }
 
 func TestPickIsCareful(t *testing.T) {
-	note := picky{&tool{about: About{Name: "note", What: "Keep.", Examples: []string{"write this down", "keep my words", "store all this"},
+	note := picky{&tool{about: About{Name: "note", What: "Keep.", Does: Looks, Examples: []string{"write this down", "keep my words", "store all this"},
 		Others: []string{"you forget things"}}}}
-	status := &tool{about: About{Name: "status", What: "Look.", Examples: []string{"server up", "disk full", "machine hot"}}}
+	status := &tool{about: About{Name: "status", What: "Look.", Does: Looks, Examples: []string{"server up", "disk full", "machine hot"}}}
 	fake := &coretest.FakeMeaning{}
 	pick := &ByMeaning{Meaning: fake, Least: 0.5}
 	all := []Tool{note, status}
@@ -117,7 +117,7 @@ func TestWarmGoesOnWhereItStopped(t *testing.T) {
 // What the person tells is kept, unless it is a question, or nearly the same as "thank you".
 func TestWeigh(t *testing.T) {
 	fake := &coretest.FakeMeaning{}
-	status := &tool{about: About{Name: "status", What: "Look.", Examples: []string{"server too warm", "disk full"}, Others: []string{"we met at noon yesterday"}}}
+	status := &tool{about: About{Name: "status", What: "Look.", Does: Looks, Examples: []string{"server too warm", "disk full"}, Others: []string{"we met at noon yesterday"}}}
 	pick := &ByMeaning{Meaning: fake, Least: 1.1} // never
 	for text, want := range map[string]bool{
 		"great, thanks": true, "Thank you very much!": true, "good morning Ani": true,

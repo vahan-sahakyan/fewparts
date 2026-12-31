@@ -2,7 +2,7 @@
 
 **llama.cpp + LFM2.5-1.2B-Instruct**, behind the `Model` interface.
 
-**Use it when** the job is narrow (short talk, answer from given text, fill in a form), the data should stay at home, and some seconds are fine.
+**Use it when** the job is narrow (short talk, answer from given text), the data should stay at home, and some seconds are fine.
 
 **Not when** plain code can do it, or the task needs real reasoning. Use a bigger machine or a paid API then. Only the settings change.
 
@@ -65,7 +65,7 @@ of the same type with random weights. It writes nonsense, but the counting is th
 | Older messages stay as they were | the new message |
 | The same, with a list of tools in the prompt | the new message |
 
-Two things do change what was sent, on purpose: a filled-in form leaves the conversation, and so does a sentence that claims what no tool did.
+Two things do change what was sent, on purpose: a sentence that claims what no tool did leaves the conversation, and so does a remark of the program to a model.
 A small model would copy the one and believe the other. The next message then reads about 70 tokens and the changed answer again.
 
 - `--prompt-hints off`: llama.cpp adds a remark about tools to your last message, and takes it out again with the next one. Then it reads again from there.
@@ -103,7 +103,7 @@ When the program starts, it needs about half a minute more, for the examples of 
 
 Its thoughts stay out of the replies and out of the conversation. Give it room for them: `-n 200` in the unit is too little.
 
-**Tested:** `model.service` and the `llm` adapter, with a real llama-server and a tiny model of random weights. That proves the connection, the forms, the tool messages, and what a sleep costs.
+**Tested:** `model.service` and the `llm` adapter, with a real llama-server and a tiny model of random weights. That proves the connection, the tool messages, and what a sleep costs.
 **Not tested:** the memory limit in `model.service`.
 
 llama.cpp changes daily, so keep the build that works. The model has its own licence with conditions for large companies. Read it before commercial use.
@@ -112,3 +112,23 @@ llama.cpp changes daily, so keep the build that works. The model has its own lic
 
 - Answers are wrong too often: compare models with `go test -v ./measure` first.
 - It is too slow: fewer notes in the prompt, then a faster machine, then a paid API.
+
+## A stronger model on another computer
+
+The small model can talk. A strong one can use the tools by itself, but it needs more memory than an old server has. A laptop will do, also if it isn't always there:
+
+```sh
+DRIVER_URL=http://127.0.0.1:8090/v1   # in ~/.config/fewparts.env on the server
+DRIVER_CONTEXT=16384                  # what the model server was started with, at least 8192
+```
+
+The address is on the server itself, because the laptop opens a tunnel to it, and so its model server needs no open port:
+
+```sh
+ssh -N -R 127.0.0.1:8090:127.0.0.1:8080 user@server    # on the laptop
+```
+
+When the laptop is gone, the small model answers within a few seconds. Then the program picks the tools again.
+Measure the strong one first, on the laptop: `MODEL_URL=http://127.0.0.1:8080/v1 go test -v -count=1 -timeout 60m -run 'Drive$|Crowd' ./measure`
+
+**Tested** with stand-ins for both servers, also one that falls asleep in the middle of an answer. **Not yet** with a real laptop.

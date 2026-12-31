@@ -20,13 +20,15 @@ import (
 // The person gets the numbers as they are, because a small model would change some.
 type Status struct {
 	Checks  []Check
-	Root    string  // where /proc and /sys are. Empty, except in tests
-	Command Command // nil, except in tests
+	Models  func(ctx context.Context) []string // see core.Switch. It may be nil
+	Root    string                             // where /proc and /sys are. Empty, except in tests
+	Command Command                            // nil, except in tests
 }
 
 func (Status) About() core.About {
 	return core.About{
 		Name: "status",
+		Does: core.Looks,
 		What: "Look at how this server is doing: disk, memory, temperature, services.",
 		Examples: []string{"how is the server doing?", "is the machine running low on space?", "what's the temperature of the computer?",
 			"did any service crash?", "how long has the server been on?", "how much memory is free?", "check the server",
@@ -53,6 +55,9 @@ func (s Status) Run(ctx context.Context, _ core.Call) (core.Outcome, error) {
 	add(s.disk(ctx))
 	add(s.failed(ctx))
 	lines = append(lines, s.checks(ctx)...)
+	if s.Models != nil {
+		lines = append(lines, s.Models(ctx)...)
+	}
 	if err := ctx.Err(); err != nil {
 		return core.Outcome{}, err
 	}

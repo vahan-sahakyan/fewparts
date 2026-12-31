@@ -104,3 +104,38 @@ func TestFailures(t *testing.T) {
 		})
 	}
 }
+
+// A reminder comes after the model's own words, so two of its messages can stand in a row.
+// They go out as they are, because then the server reads only what is new. A model that wants strict turns gets one.
+func TestTwoInARow(t *testing.T) {
+	say := func(r core.Role, text string) core.Message { return core.Message{Role: r, Text: text} }
+	p := core.Prompt{System: "s", Messages: []core.Message{say(core.FromModel, "Reminder: tea"), say(core.FromPerson, "ok"),
+		say(core.FromModel, "Fine."), say(core.FromModel, "Reminder: milk"), say(core.FromPerson, "thanks")}}
+	for _, strict := range []bool{false, true} {
+		var got []string
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var in struct{ Messages []message }
+			json.NewDecoder(r.Body).Decode(&in)
+			got = nil
+			for i, m := range in.Messages {
+				got = append(got, m.Role+": "+m.Content)
+				if want := []string{"assistant", "user"}[i%2]; strict && i > 0 && m.Role != want {
+					http.Error(w, "roles must alternate", 500)
+					return
+				}
+			}
+			w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"Hi"}}]}`))
+		}))
+		if _, err := (Client{URL: s.URL, Timeout: time.Second}).Next(t.Context(), p); err != nil {
+			t.Error(err)
+		}
+		want := "system: s|assistant: Reminder: tea|user: ok|assistant: Fine.|assistant: Reminder: milk|user: thanks"
+		if strict {
+			want = "system: s|user: ok|assistant: Fine.\n\nReminder: milk|user: thanks"
+		}
+		if strings.Join(got, "|") != want {
+			t.Errorf("strict %v: sent %q", strict, got)
+		}
+		s.Close()
+	}
+}

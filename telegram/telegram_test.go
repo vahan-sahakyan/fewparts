@@ -402,7 +402,7 @@ func TestReminderRefused(t *testing.T) {
 			return false, false
 		})
 	}
-	bot := Bot{Client: f.client(), Owner: owner}
+	bot := Bot{Client: f.client(), Owner: owner, Agent: &core.Agent{}}
 	run := func(d time.Duration) {
 		ctx, cancel := context.WithTimeout(t.Context(), d)
 		defer cancel()
@@ -423,6 +423,28 @@ func TestReminderRefused(t *testing.T) {
 	}
 	if got, _ := m.List(t.Context(), tools.Reminded); len(got) != 1 {
 		t.Errorf("the trace is %v", got)
+	}
+}
+
+// The model knows that a reminder came, and that it is the one who said it.
+func TestReminderInConversation(t *testing.T) {
+	f := newFake(t)
+	m := &coretest.FakeMemory{}
+	var saw []core.Message
+	a := &core.Agent{Memory: m, Tools: []core.Tool{tools.Remember{Memory: m}}, Model: coretest.FakeModel(func(p core.Prompt) (core.Message, error) {
+		saw = p.Messages
+		return core.Message{Text: "You're welcome!"}, nil
+	})}
+	defer f.start(a)()
+	f.write("Remember I drink too little water")
+	f.settled()
+	if err := (Bot{Client: f.client(), Owner: owner, Agent: a}).Say(t.Context(), "Reminder: drink a cup of water"); err != nil {
+		t.Fatal(err)
+	}
+	f.write("thank you")
+	f.settled()
+	if len(saw) != 4 || saw[1].Role != core.FromModel || saw[2].Role != core.FromModel || saw[2].Text != "Reminder: drink a cup of water" || saw[3].Text != "thank you" {
+		t.Errorf("the model saw %+v", saw)
 	}
 }
 

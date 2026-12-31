@@ -147,11 +147,13 @@ func equal(a, b core.Message) bool {
 	return a.Role == b.Role && a.Text == b.Text && a.ID == b.ID && len(a.Calls) == len(b.Calls)
 }
 
-// Turns checks that a conversation has the order that model servers ask for.
+// Turns checks the order of a conversation. The person has the last word and never two in a row.
+// The model can have two, because a reminder comes after whatever was said before.
 func Turns(t *testing.T, messages []core.Message) {
 	t.Helper()
 	for i, m := range messages {
-		if fromModel := m.Role == core.FromModel; fromModel != (i%2 == 1) && !(m.Role == core.FromTool && m.ID != "") {
+		last := i == len(messages)-1
+		if m.Role == core.FromModel && last || m.Role == core.FromPerson && !last && messages[i+1].Role != core.FromModel {
 			t.Errorf("message %d of %d is from %s: %+v", i, len(messages), m.Role, messages)
 			return
 		}

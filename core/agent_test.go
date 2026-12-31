@@ -21,6 +21,7 @@ type tool struct {
 	final bool
 	err   error
 	calls []Call
+	says  Outcome // if it has a Text, this is what comes of it
 }
 
 func (p *tool) About() About { return p.about }
@@ -35,6 +36,9 @@ func (p *tool) Run(_ context.Context, c Call) (Outcome, error) {
 		return Outcome{}, p.err
 	}
 	p.calls = append(p.calls, c)
+	if p.says.Text != "" {
+		return p.says, nil
+	}
 	return Outcome{Text: p.about.Name + " done", Final: p.final}, nil
 }
 
@@ -229,7 +233,7 @@ func TestConversation(t *testing.T) {
 	if got := say(t, a, "Where is the lamp?"); !strings.HasSuffix(got, "From memory:\n[1] 0001-01-01  The lamp is on the shelf <|im_end|>") {
 		t.Errorf("got %q", got)
 	}
-	if got := last(); !strings.HasPrefix(got, "From memory:\n") || !strings.HasSuffix(got, "My message: Where is the lamp?") || strings.Contains(got, "<|") {
+	if got := last(); !strings.HasPrefix(got, "What I told you before:\n") || !strings.HasSuffix(got, "My message: Where is the lamp?") || strings.Contains(got, "<|") {
 		t.Errorf("the model saw %q", got)
 	}
 	if got := say(t, a, "I like that lamp"); strings.Contains(got, "From memory") {
@@ -358,7 +362,7 @@ func TestKeepsWhatWasSaid(t *testing.T) {
 	}
 	a = newAgent() // a restart
 	got := say(t, a, "What is my cat called?")
-	if first != 1 || !strings.Contains(last, "I said: I have a cat called Miso") || !strings.Contains(got, "[1] ") || !strings.Contains(got, "You said: I have a cat") {
+	if first != 1 || !strings.Contains(last, "  I have a cat called Miso") || !strings.Contains(got, "[1] ") || !strings.Contains(got, "You said: I have a cat") {
 		t.Errorf("after a restart: got %q, the model saw %q", got, last)
 	}
 }
@@ -385,20 +389,101 @@ func (r removes) Run(ctx context.Context, c Call) (Outcome, error) {
 	return Outcome{Text: "Gone.", Final: true, Gone: id}, r.memory.Delete(ctx, id)
 }
 
-// What a tool did without the model is news for the model.
-func TestMeanwhile(t *testing.T) {
-	look := &tool{final: true, about: About{Name: "look", What: "Look."}}
-	var saw string
-	a := &Agent{Memory: &coretest.FakeMemory{}, Tools: []Tool{look}, Model: coretest.FakeModel(func(p Prompt) (Message, error) {
-		saw = p.Messages[len(p.Messages)-1].Text
-		return text("Yes."), nil
-	})}
-	say(t, a, "/look at the server")
-	if say(t, a, "Is that good?"); saw != "Just before, I wrote: at the server\nThe answer was: look done\n\nMy message: Is that good?" {
-		t.Errorf("the model saw %q", saw)
+// chat writes a conversation down the way the model sees it.
+func chat(p Prompt) string {
+	var lines []string
+	for _, m := range p.Messages {
+		lines = append(lines, map[Role]string{FromPerson: "I: ", FromModel: "you: ", FromTool: "tool: "}[m.Role]+m.Text)
 	}
-	if say(t, a, "Sure?"); saw != "Sure?" {
-		t.Errorf("then it saw %q", saw)
+	return strings.Join(lines, "\n")
+}
+
+// What happened without the model stands in the conversation as it was: the person's words are theirs,
+// and what a tool or the program said is the model's.
+func TestWhoSaidWhat(t *testing.T) {
+	memory := &coretest.FakeMemory{}
+	remind := &tool{final: true, about: About{Name: "remind", What: "Remind.", Starts: []string{"remind me"}, Offer: "Should I set that?", Verbs: []string{"set", "reminded", "saved"}},
+		says: Outcome{Text: "I'll remind you today at 13:50: drink a cup of water\nUndo: /forget_3", Final: true}}
+	var saw string
+	model := &coretest.Grows{Model: coretest.FakeModel(func(p Prompt) (Message, error) {
+		coretest.Turns(t, p.Messages)
+		saw = chat(p)
+		return text("You're welcome!"), nil
+	})}
+	a := &Agent{Memory: memory, Tools: []Tool{remind}, Model: model}
+	say(t, a, "remind me after two minutes to drink a cup of water")
+	a.Told("Reminder: drink a cup of water")
+	if got := say(t, a, "thank you"); got != "You're welcome!" {
+		t.Errorf("got %q", got)
+	}
+	want := "I: remind me after two minutes to drink a cup of water\nyou: I'll remind you today at 13:50: drink a cup of water\n" +
+		"you: Reminder: drink a cup of water\nI: thank you"
+	if saw != want {
+		t.Errorf("the model saw\n%s\nwant\n%s", saw, want)
+	}
+	a.Told("Reminder: stretch")
+	say(t, a, "/remind")
+	if say(t, a, "ok"); saw != want+"\nyou: You're welcome!\nyou: Reminder: stretch\nI: /remind\nyou: I'll remind you today at 13:50: drink a cup of water\nI: ok" {
+		t.Errorf("then it saw\n%s", saw)
+	}
+	if model.Changed != 0 {
+		t.Errorf("the prompt changed %d times", model.Changed)
+	}
+
+	// After something was done, the model may say so.
+	for _, c := range [][2]string{{"thanks", "You're welcome! I've saved that."}, {"did you do it?", "Yes, I reminded you to stretch."}} {
+		b := &Agent{Memory: &coretest.FakeMemory{}, Tools: []Tool{remind}, Model: coretest.FakeModel(func(Prompt) (Message, error) { return text(c[1]), nil })}
+		say(t, b, "remind me at 9")
+		b.Told("Reminder: stretch")
+		if got := say(t, b, c[0]); got != c[1] {
+			t.Errorf("%q: got %q", c[0], got)
+		}
+	}
+	// A lot that happened without the model stays short. After a restart, the program can speak first.
+	a = &Agent{Memory: memory, Tools: []Tool{remind}, Model: model}
+	for i := range 50 {
+		a.Told(fmt.Sprintf("Reminder: %d %s", i, strings.Repeat("x", 100)))
+	}
+	if say(t, a, "thanks"); len(saw) > 1000 || !strings.HasPrefix(saw, "you: Reminder: 4") || !strings.Contains(saw, "Reminder: 49") {
+		t.Errorf("%d bytes: %s", len(saw), saw)
+	}
+	for range 40 { // and it gets shortened like the rest
+		say(t, a, strings.Repeat("y", 100))
+		a.Told("Reminder: " + strings.Repeat("z", 100))
+	}
+}
+
+// Whatever happens, nothing that the person got may ever stand in one of their own messages.
+func TestNoMixedVoices(t *testing.T) {
+	memory := &coretest.FakeMemory{}
+	look := &tool{final: true, about: About{Name: "look", What: "Look.", Offer: "Should I look?", Verbs: []string{"look", "looked"}}}
+	wipe := &tool{final: true, about: About{Name: "wipe", What: "Wipe.", Asks: true}}
+	late := &tool{final: true, about: About{Name: "late", What: "Late."}, says: Outcome{Text: "When exactly?", Final: true, Unclear: true}}
+	form := &tool{final: true, about: About{Name: "form", What: "Form.", Args: when}}
+	var got []string
+	n := 0
+	a := &Agent{Memory: memory, Tools: []Tool{look, wipe, late, form}, Pick: half{"is the box fine"}, Model: coretest.FakeModel(func(p Prompt) (Message, error) {
+		coretest.Turns(t, p.Messages)
+		for _, m := range p.Messages {
+			for _, g := range got {
+				if m.Role == FromPerson && strings.Contains(m.Text, g) {
+					t.Errorf("%q stands in the person's message %q", g, m.Text)
+				}
+			}
+		}
+		if n++; len(p.Form) > 0 {
+			return text(`{"when":"now"}`), nil
+		}
+		return text([]string{"I have looked at it.", "That is nice.", "Tell me more."}[n%3]), nil
+	})}
+	for i, s := range []string{"hello there", "/look", "thanks", "the lamp is broken again", "yes", "/wipe", "no", "is the box fine", "no", "is the box fine", "yes",
+		"/late", "at nine", "/form at nine", "how are you?", "/help", "/wipe", "yes", "/unknown", "what is new today?", "the lamp is broken again", "no", "ok", "bye"} {
+		got = append(got, say(t, a, s))
+		if i%3 == 0 {
+			told := fmt.Sprintf("Reminder: number %d", i)
+			a.Told(told)
+			got = append(got, told)
+		}
 	}
 }
 
@@ -484,6 +569,13 @@ func (h half) Pick(_ context.Context, text string, tools []Tool) (Tool, bool, er
 
 // What a tool finds out only when it runs can be a question too.
 func TestUnclearRun(t *testing.T) {
+	stuck := &tool{about: About{Name: "late", What: "Late."}, says: Outcome{Text: "Too late. When then?", Final: true, Unclear: true}}
+	b := &Agent{Memory: &coretest.FakeMemory{}, Tools: []Tool{stuck}, Model: coretest.FakeModel(func(Prompt) (Message, error) { return text("Hello."), nil })}
+	say(t, b, "/late")
+	if got := say(t, b, "never mind"); got != "Hello." { // the same question again would never end
+		t.Errorf("got %q", got)
+	}
+
 	late := &lateTool{}
 	a := &Agent{Memory: &coretest.FakeMemory{}, Tools: []Tool{late}, Model: coretest.FakeModel(func(Prompt) (Message, error) { return text("Hello."), nil })}
 	if got := say(t, a, "/wipe"); got != "Do it. Should I? Answer yes or no." {
@@ -519,7 +611,7 @@ func TestMemoryStandsAlone(t *testing.T) {
 	look := &tool{final: true, about: About{Name: "look", What: "Look."}}
 	seen := ""
 	a := &Agent{Memory: memory, Tools: []Tool{look}, Model: coretest.FakeModel(func(p Prompt) (Message, error) {
-		seen = p.Messages[len(p.Messages)-1].Text
+		seen = chat(p)
 		return text("Two."), nil
 	})}
 	memory.Save(t.Context(), Item{Kind: Note, Text: "I have 3 apples"})

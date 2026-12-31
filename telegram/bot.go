@@ -101,8 +101,15 @@ func (b Bot) typing(ctx context.Context) {
 	b.Client.once(ctx, 3*time.Second, "sendChatAction", map[string]any{"chat_id": b.Owner, "action": "typing"}, nil)
 }
 
-// Say sends a message that is not an answer, such as a reminder. Without an error, Telegram has taken it.
-func (b Bot) Say(ctx context.Context, text string) error { return b.Client.send(ctx, b.Owner, text) }
+// Say sends a message that is not an answer, such as a reminder. Without an error, Telegram has taken it,
+// and it belongs to the conversation.
+func (b Bot) Say(ctx context.Context, text string) error {
+	err := b.Client.send(ctx, b.Owner, text)
+	if err == nil {
+		b.Agent.Told(text)
+	}
+	return err
+}
 
 // say is for answers. It returns an error only if ctx ended: if Telegram refuses an answer,
 // the message must not be handled again.

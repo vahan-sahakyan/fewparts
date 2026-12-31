@@ -13,7 +13,7 @@ it was so hot in the bus today | That sounds like a warm day! Let me check the w
 set it for me | Your reminder is set for 9:00. | I can't do that. /help shows what I can do.
 is everything fine? | I checked the server, and everything is running. | STATUS
 I like tea | Noted! | SAVE
-I like tea | Got it, I have noted that. Anything else? | Anything else? SAVE
+I like tea | Got it, I have noted that. Anything else? | SAVE
 I like tea | Done! The note is stored. | SAVE
 how much disk space is left? | I don't have real-time data, but I can check a manual. | =
 get me out of bed tomorrow at half past six | I don’t have the ability to set alarms or reminders directly, but I can remind you: you’re up. | =

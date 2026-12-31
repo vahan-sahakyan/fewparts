@@ -72,8 +72,15 @@ func claims(sentence string, verbs []string) bool {
 }
 
 // honest takes out of an answer what the model claims to have done, and offers to really do it.
-// It is only for answers without a tool.
+// It is only for answers without a tool. Small talk like "thank you" is nothing to do anything with, so
+// there it offers nothing. If something was done just before, "thanks" and "did you do it?" are about that,
+// and so is the claim.
 func (a *Agent) honest(answer string, in Input, kept, recalled bool, refused Tool) string {
+	few := in.small || len(Words(in.Text)) < 2
+	if n := len(a.talk.turns); few && n > 1 && a.talk.turns[n-2].done {
+		return answer
+	}
+	bare := few && !IsQuestion(in.Text)
 	var left strings.Builder
 	var offered Tool
 	claimed := false
@@ -97,7 +104,7 @@ func (a *Agent) honest(answer string, in Input, kept, recalled bool, refused Too
 			continue
 		}
 		claimed = true
-		if tool != nil && tool.About().Offer != "" && (refused == nil || refused.About().Name != tool.About().Name) {
+		if tool != nil && !bare && tool.About().Offer != "" && (refused == nil || refused.About().Name != tool.About().Name) {
 			if f, ok := tool.(Fitter); !ok || f.Fits(in.Text) {
 				offered = tool
 			}
@@ -109,9 +116,13 @@ func (a *Agent) honest(answer string, in Input, kept, recalled bool, refused Too
 	text := strings.TrimSpace(left.String())
 	switch {
 	case offered != nil:
+		// One question is enough, and a yes is for this one.
+		text = strings.TrimSpace(strings.Join(slices.DeleteFunc(sentences.FindAllString(text, -1), IsQuestion), ""))
 		text += "\n\nI haven't done anything yet. " + a.guess(offered, in)
 	case text == "" && refused != nil:
 		text = "All right, I left it."
+	case text == "" && in.small:
+		text = "All right."
 	case text == "":
 		text = "I can't do that. /help shows what I can do."
 	}
@@ -119,5 +130,8 @@ func (a *Agent) honest(answer string, in Input, kept, recalled bool, refused Too
 	// The conversation gets the corrected answer, or the model would believe itself.
 	last := &a.talk.turns[len(a.talk.turns)-1]
 	last.messages[len(last.messages)-1].Text = text
+	if a.offer != nil && a.offer.last && a.offer.in != nil {
+		a.offer.done = true
+	}
 	return text
 }

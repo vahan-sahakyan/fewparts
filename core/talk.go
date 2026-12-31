@@ -14,36 +14,43 @@ import (
 // When it gets too long, it is shortened a lot at once, and not a little every time.
 //
 // An item from memory goes along once, and not again while the conversation still has it.
+// Everyone keeps their own words. What the person wrote is from the person, and all that they got back is
+// from the model, also when a tool or the program wrote it. A small model takes over whatever stands
+// in the wrong place, and then thanks for its own reminder.
 type talk struct {
-	turns  []turn
-	before string  // what happened without the model since the last message
-	saved  []int64 // the items that before tells about
+	turns []turn
+	read  int // so many turns the model has seen. They must not change any more
 }
 
-const maxBefore = 300
-
 type turn struct {
-	said     string    // by the person, without what went along
+	said     string    // by the person, without what went along. Empty if the program spoke first
 	answer   string    // what the person got back
 	messages []Message // exactly what the model saw and wrote
 	items    []int64   // from memory, that the messages have in full
 	own      int64     // the item that said became, see Agent.Keep
+	done     bool      // a tool or the program did something, and the answer tells about it. A question does nothing
 }
 
 func (t *talk) begin(said, sent string, along []Item) {
-	items := t.saved
+	var items []int64
 	for _, i := range along {
 		items = append(items, i.ID)
 	}
 	t.turns = append(t.turns, turn{said: said, items: items, messages: []Message{{Role: FromPerson, Text: sent}}})
-	t.before, t.saved = "", nil
+	t.read = len(t.turns)
+}
+
+// drop takes the last turn away.
+func (t *talk) drop() {
+	t.turns = t.turns[:len(t.turns)-1]
+	t.read = min(t.read, len(t.turns))
 }
 
 // fresh leaves out the items that the conversation already has.
 func (t *talk) fresh(items []Item) []Item {
 	var fresh []Item
 	for _, i := range items {
-		has := slices.Contains(t.saved, i.ID)
+		has := false
 		for _, turn := range t.turns {
 			has = has || turn.own == i.ID || slices.Contains(turn.items, i.ID)
 		}
@@ -56,10 +63,11 @@ func (t *talk) fresh(items []Item) []Item {
 
 // forget drops what the conversation knows about an item, because the person wants it gone.
 func (t *talk) forget(id int64) {
-	t.turns = slices.DeleteFunc(t.turns, func(turn turn) bool { return turn.own == id || slices.Contains(turn.items, id) })
-	if slices.Contains(t.saved, id) {
-		t.before, t.saved = "", nil
-	}
+	about := func(turn turn) bool { return turn.own == id || slices.Contains(turn.items, id) }
+	unread := slices.DeleteFunc(slices.Clone(t.turns[t.read:]), about)
+	t.turns = slices.DeleteFunc(t.turns[:t.read], about)
+	t.read = len(t.turns)
+	t.turns = append(t.turns, unread...)
 }
 
 func (t *talk) add(m Message) {
@@ -72,13 +80,47 @@ func (t *talk) end(answer string) string {
 	return answer
 }
 
-// meanwhile keeps a message that the model had no part in, for the next one that it gets.
+const (
+	maxDone   = 300 // bytes of what a tool said that the model gets
+	maxUnread = 800 // bytes of what happened without the model, before the oldest goes
+)
+
+// meanwhile adds what happened without the model. If the person said nothing, the program spoke first.
 func (t *talk) meanwhile(said string, o Outcome) {
-	t.before = "Just before, I wrote: " + cut(said, maxBefore) + "\nThe answer was: " + cut(o.Text, maxBefore) + "\n\n"
-	t.saved = nil
-	if o.Saved != 0 && len(said) <= maxBefore {
-		t.saved = []int64{o.Saved}
+	one := turn{said: said, answer: brief(o.Text), done: !o.Unclear}
+	if said != "" {
+		one.messages = append(one.messages, Message{Role: FromPerson, Text: clean(cut(said, maxDone))})
 	}
+	one.messages = append(one.messages, Message{Role: FromModel, Text: clean(one.answer)})
+	if o.Saved != 0 && len(said) <= maxDone {
+		one.items = []int64{o.Saved}
+	}
+	t.turns = append(t.turns, one)
+	// The model reads all of it with the next message, and that has to stay quick.
+	unread := func() (n int) {
+		for _, turn := range t.turns[t.read:] {
+			n += len(turn.said) + len(turn.answer)
+		}
+		return n
+	}
+	for len(t.turns) > t.read+1 && unread() > maxUnread {
+		t.turns = slices.Delete(t.turns, t.read, t.read+1)
+	}
+}
+
+var button = regexp.MustCompile(`[ \n]*\pL+: /[a-z]+_\d+\.?`)
+
+// brief is what the model gets of an answer that it didn't write. Without "Undo: /forget_3", because
+// a small model would write such a line too, and nothing would be behind it.
+func brief(answer string) string {
+	answer = strings.TrimSpace(button.ReplaceAllString(answer, ""))
+	if len(answer) > maxDone {
+		answer = cut(answer, maxDone)
+		if i := strings.LastIndexByte(answer, '\n'); i > 0 {
+			answer = answer[:i]
+		}
+	}
+	return answer
 }
 
 func (t *talk) messages() []Message {
@@ -111,14 +153,18 @@ func (t *talk) shorten(most int) {
 		turn := &t.turns[i]
 		turn.items = nil
 		turn.messages = []Message{{Role: FromPerson, Text: clean(turn.said)}, {Role: FromModel, Text: first(turn.answer)}}
+		if turn.said == "" {
+			turn.messages = turn.messages[1:]
+		}
 	}
 	for len(t.turns) > 0 && size() > most/2 {
-		t.turns = t.turns[1:]
+		t.turns, t.read = t.turns[1:], max(0, t.read-1)
 	}
 }
 
-const rules = `You are a friendly assistant in a private chat. Answer what the person just said, in a few short sentences.
-Some messages come with things from memory. Use them only if they fit the message.
+const rules = `You are the assistant in a private chat with one person. "I" in their messages is the person, and "I" in yours is you.
+Answer what they just said, in a few short sentences.
+Some messages come with things that they told you before. Use them only if they fit the message.
 If you do not know something, say that you do not know.`
 
 // system is the same for a whole conversation, so the server reads it once. It names the tools
@@ -132,7 +178,7 @@ func (a *Agent) system() string {
 		}
 		text += "\nThe only tools here are " + strings.Join(names, ", ") + "."
 		if !a.Calls {
-			text += " Only the program runs them. You can't save, set or check anything yourself."
+			text += " Only the program runs them, and says here what came of it. You can't save, set or check anything yourself."
 		}
 	}
 	return strings.TrimSpace(text + "\n" + a.About)
@@ -155,20 +201,18 @@ var aboutTime = regexp.MustCompile(`(?i)\b(date|day|today|tonight|tomorrow|yeste
 // then how to fill in the form, if there is one. It returns the items that it had space for.
 func (a *Agent) compose(text string, recalled []Item, tool Tool) (string, []Item) {
 	a.talk.shorten(a.room(50)) // first, because after that some items are fresh again
-	// If something in memory fits, that is what the message is about. What a tool said just before
-	// would stand right next to it, and a small model mixes the two up.
+	// If something in memory fits, that is what the message is about. What a tool said since the last message
+	// would stand right next to it, and a small model mixes the two up. The model hasn't seen it, so it can go.
 	if slices.ContainsFunc(recalled, func(i Item) bool { return i.Kind != Pinned }) {
-		a.talk.before, a.talk.saved = "", nil
+		new := slices.DeleteFunc(slices.Clone(a.talk.turns[a.talk.read:]), func(t turn) bool { return t.said != "" })
+		a.talk.turns = append(a.talk.turns[:a.talk.read], new...)
 	}
-	sent := a.talk.before
+	sent := ""
 	along := a.talk.fresh(recalled)
 	if len(along) > 0 {
 		list, n := lines(along, a.room(20))
-		sent += "From memory:\n" + list + "\n"
+		sent = "What I told you before:\n" + list + "\nMy message: " // in the person's words, like the rest
 		along = along[:n]
-	}
-	if sent != "" {
-		sent += "My message: "
 	}
 	sent += cut(text, a.room(22))
 	if tool != nil || aboutTime.MatchString(text) {
@@ -183,11 +227,7 @@ func (a *Agent) compose(text string, recalled []Item, tool Tool) (string, []Item
 // lines writes as many items as fit, and says how many those are.
 func lines(items []Item, room int) (text string, n int) {
 	for n = 0; n < len(items); n++ {
-		line := items[n].At.Format(time.DateOnly) + "  "
-		if items[n].Kind == Said {
-			line += "I said: "
-		}
-		line += items[n].Text
+		line := items[n].At.Format(time.DateOnly) + "  " + items[n].Text
 		if n > 0 && len(line) > room {
 			break
 		}

@@ -33,7 +33,7 @@ func Near(a, b []float32) float64 {
 }
 
 // Picker chooses the tool that a message is for. Nil means that it is for none.
-// If it is not sure, the person gets asked.
+// If it is not sure about a tool, the person gets asked. Sure about none means small talk, like "thank you".
 type Picker interface {
 	Pick(ctx context.Context, text string, tools []Tool) (tool Tool, sure bool, err error)
 }
@@ -61,12 +61,12 @@ func SmallTalk() []string { return slices.Clone(smallTalk) }
 
 func (b *ByMeaning) Pick(ctx context.Context, text string, tools []Tool) (Tool, bool, error) {
 	tool, near, other, err := b.Nearest(ctx, text, tools)
-	if tool == nil || err != nil {
+	if err != nil {
 		return nil, false, err
 	}
 	worth, sure := b.Judge(near, other)
-	if !worth {
-		return nil, false, nil
+	if tool == nil || !worth {
+		return nil, other >= b.Least && other-near > 2*b.Margin, nil
 	}
 	return tool, sure, nil
 }

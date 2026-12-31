@@ -56,7 +56,13 @@ func (c Client) Next(ctx context.Context, p core.Prompt) (core.Message, error) {
 			Message message `json:"message"`
 		} `json:"choices"`
 	}
-	if err := c.post(ctx, "/chat/completions", in, &out); err != nil {
+	err := c.post(ctx, "/chat/completions", in, &out)
+	if strict := alternate(messages(p)); err != nil && ctx.Err() == nil && len(strict) < len(p.Messages)+1 {
+		// Some models want strict turns. That fails before they read anything, so it costs no time.
+		in["messages"] = strict
+		err = c.post(ctx, "/chat/completions", in, &out)
+	}
+	if err != nil {
 		return core.Message{}, err
 	}
 	if len(out.Choices) == 0 {
@@ -111,6 +117,24 @@ func messages(p core.Prompt) []message {
 		all = append(all, one)
 	}
 	return all
+}
+
+// alternate makes one message of two that the model wrote in a row, and leaves out one that comes before
+// anything the person said.
+func alternate(all []message) []message {
+	var strict []message
+	for _, m := range all {
+		last := len(strict) - 1
+		switch {
+		case m.Role != "assistant" || len(m.Calls) > 0:
+			strict = append(strict, m)
+		case strict[last].Role == "assistant":
+			strict[last].Content += "\n\n" + m.Content
+		case strict[last].Role != "system":
+			strict = append(strict, m)
+		}
+	}
+	return strict
 }
 
 func tools(all []core.About) []any {

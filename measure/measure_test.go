@@ -543,19 +543,35 @@ func TestReal(t *testing.T) {
 	tools.Deliver(ctx, a.Memory, 200*time.Millisecond, func(_ context.Context, text string) error {
 		came++
 		fmt.Printf("\n%s\n", text)
+		a.Told(text)
 		return nil
 	})
 	stop()
 	check("it came once", came == 1)
+	// Whoever wrote these is the person, and not the assistant.
+	person := func(reply string) bool {
+		reply = strings.ToLower(strings.ReplaceAll(reply, "’", "'"))
+		return slices.ContainsFunc([]string{"for the reminder", "for reminding", "remind me", "i'll drink", "i will drink", "i'll make sure to", "i'll have a", "i drank", "my locker", "my cat"},
+			func(s string) bool { return strings.Contains(reply, s) })
+	}
+	thanks := say("thank you", time.Now())
+	check("it speaks as the one who reminded", !person(thanks) && !strings.Contains(thanks, "yes or no"))
+	done := say("did you do it?", time.Now())
+	check("and still does", !person(done) && !strings.Contains(done, "haven't"))
 	did := yes(say("did you remind me?", time.Now()))
 	check("the answer is from the real reminders", strings.Contains(did, "I reminded you:") && strings.Contains(did, "drink a cup of water"))
 	check("a late yes gets a way on", strings.Contains(say("/yes_1", time.Now()), "Write again"))
+	say("Remember that my locker is number 18", time.Now())
+	thanks = say("thanks!", time.Now())
+	check("a thank you after a save is only that", !person(thanks) && !strings.Contains(thanks, "yes or no"))
+	locker, _, _ := strings.Cut(say("what is my locker number?", time.Now()), "From memory")
+	check("the locker is the person's", strings.Contains(locker, "18") && !person(locker))
 	check("no JSON", !strings.Contains(say("are you able to forget things?", time.Now()), "{"))
 
 	say("/new", time.Now())
 	for _, text := range []string{"put it on record, the car was serviced today", "please store this, my locker is number 18", "log this: the tyres were changed on 3 November"} {
 		reply := yes(say(text, time.Now()))
-		check("it is saved, or nothing says so", strings.Contains(reply, "Saved as ") || !strings.Contains(strings.ToLower(reply), "saved") && !strings.Contains(strings.ToLower(reply), "noted"))
+		check("it is saved", strings.Contains(reply, "Saved as "))
 	}
 	fmt.Printf("\n== real: %d of %d\n", passed, all)
 }

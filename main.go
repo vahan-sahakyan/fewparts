@@ -40,10 +40,10 @@ settings, from the environment:
   MODEL_ABOUT     who the model is, for example: Your name is Ada. You run on a small server at home.
   EMBED_URL       a model that compares meanings, for example http://127.0.0.1:8082/v1; empty means words only
   EMBED_NAME, EMBED_QUESTION, EMBED_TEXT   its name, and what it wants in front of a question and of a text
-  EMBED_LEAST     how near a meaning has to be, from 0 to 1 (0.5). go test ./measure shows a good number
+  EMBED_LEAST     how near a meaning has to be, from 0 to 1 (0.4). go test ./measure shows a good number
   EMBED_LEAST_TOOL   the same for choosing a tool (EMBED_LEAST)
   EMBED_MARGIN    how much nearer than small talk a tool has to be to run at once (0.1)
-  EMBED_UNSURE    how much farther it may be and still get a question like "Should I save that?" (0.05)
+  EMBED_UNSURE    how much farther it may be and still get a question like "Should I save that?" (0)
   EMBED_DOUBT     how much nearer to a request or a greeting a message has to be before it isn't kept (0.05)
   TOOL_CALLS      on: the model chooses the tools. off, the default: the program does, and the model fills in the rest
   KEEP_SAID       off: keep only what you save, and say so. Otherwise what you tell the bot is kept, and a later conversation can find it
@@ -92,7 +92,7 @@ func run(ctx context.Context, args []string) error {
 	}
 	var pick *core.ByMeaning
 	if url := os.Getenv("EMBED_URL"); url != "" {
-		least, err := strconv.ParseFloat(env("EMBED_LEAST", "0.5"), 64)
+		least, err := strconv.ParseFloat(env("EMBED_LEAST", "0.4"), 64)
 		if err != nil {
 			return fmt.Errorf("EMBED_LEAST: %w", err)
 		}
@@ -108,7 +108,7 @@ func run(ctx context.Context, args []string) error {
 		if err != nil {
 			return fmt.Errorf("EMBED_MARGIN: %w", err)
 		}
-		unsure, err := strconv.ParseFloat(env("EMBED_UNSURE", "0.05"), 64)
+		unsure, err := strconv.ParseFloat(env("EMBED_UNSURE", "0"), 64)
 		if err != nil {
 			return fmt.Errorf("EMBED_UNSURE: %w", err)
 		}

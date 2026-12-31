@@ -51,7 +51,7 @@ The program cuts what it sends to fit `MODEL_CONTEXT`, 2,048 tokens unless you s
 Check the connection from the repository: `MODEL_URL=http://127.0.0.1:8081/v1 go test -v ./llm`
 
 The unit changes defaults that hurt here: a short context (`-c 2048`), one request at a time (`-np 1`),
-no second prompt cache (`--cache-ram 0`), unloading when idle (`--sleep-idle-seconds 300`), and the two that matter for reading less:
+no second prompt cache (`--cache-ram 0`), and the two that matter for reading less:
 
 ## Read less
 
@@ -71,6 +71,9 @@ A small model would copy the one and believe the other. The next message then re
 - `--prompt-hints off`: llama.cpp adds a remark about tools to your last message, and takes it out again with the next one. Then it reads again from there.
 - `-ub 64`: the restore point is that much, and 4 more, before the end of the prompt. The default is 512. This makes it cheap when a prompt does change.
   Smaller steps may make reading a little slower. **Not measured yet** on the Pentium.
+
+The unit does not let the model unload when it is idle. That would free about 700 MiB, and the next message would read the whole conversation again:
+in a count like the one above, 908 tokens instead of 63. If you need the memory more, add `--sleep-idle-seconds 300`.
 
 ## A second model, for meanings
 
@@ -93,14 +96,14 @@ EMBED_URL=http://127.0.0.1:8082/v1 EMBED_QUESTION="task: search result | query: 
 ```
 
 On the Pentium, EmbeddingGemma 300M (Q8_0) needs 0.4 seconds for a message and 388 MiB at its peak. Words alone find 6 of the 18 notes in that test.
-With it and `EMBED_LEAST=0.40` it is 9, and it stays quiet for 18 of 22 messages that no note fits.
+With it and `EMBED_LEAST=0.4`, the default, it is 9, and it stays quiet for 18 of 22 messages that no note fits.
 When the program starts, it needs about half a minute more, for the examples of the tools.
 
 ## A model that thinks first
 
 Its thoughts stay out of the replies and out of the conversation. Give it room for them: `-n 200` in the unit is too little.
 
-**Tested:** `model.service` and the `llm` adapter, with a real llama-server and a tiny model of random weights. That proves the connection, the forms, the tool messages and the idle sleep.
+**Tested:** `model.service` and the `llm` adapter, with a real llama-server and a tiny model of random weights. That proves the connection, the forms, the tool messages, and what a sleep costs.
 **Not tested:** the memory limit in `model.service`.
 
 llama.cpp changes daily, so keep the build that works. The model has its own licence with conditions for large companies. Read it before commercial use.

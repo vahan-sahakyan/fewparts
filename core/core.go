@@ -165,7 +165,7 @@ type Outcome struct {
 	Text  string
 	Final bool
 	Saved int64 // the ID of an item that this put into memory, if any
-	Gone  int64 // the ID of an item that this took out of memory, if any
+	Gone  Item  // what this took out of memory, if anything
 
 	Unclear bool // nothing was done, and Text is a question. The answer goes to Check again, in Call.More
 }

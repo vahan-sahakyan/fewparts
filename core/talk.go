@@ -19,6 +19,8 @@ import (
 // from the model, also when a tool or the program wrote it. A small model takes over whatever stands
 // in the wrong place, and then thanks for its own reminder.
 type talk struct {
+	name  string // for the Log
+	count int    // of the messages
 	turns []turn
 	read  int // so many turns the model has seen. They must not change any more
 }
@@ -28,6 +30,7 @@ type turn struct {
 	answer   string    // what the person got back
 	messages []Message // exactly what the model saw and wrote
 	items    []int64   // from memory, that the messages have in full
+	number   int       // of the message that it belongs to, for the Log
 	own      int64     // the item that said became, see Agent.Keep
 	outside  bool      // the model reads text in it that others wrote, see About.Outside
 	done     bool      // a tool or the program did something, and the answer tells about it. A question does nothing
@@ -38,7 +41,7 @@ func (t *talk) begin(said, sent string, along []Item) {
 	for _, i := range along {
 		items = append(items, i.ID)
 	}
-	t.turns = append(t.turns, turn{said: said, items: items, messages: []Message{{Role: FromPerson, Text: sent}}})
+	t.turns = append(t.turns, turn{said: said, number: t.count, items: items, messages: []Message{{Role: FromPerson, Text: sent}}})
 	t.read = len(t.turns)
 }
 
@@ -67,13 +70,20 @@ func (t *talk) fresh(items []Item) []Item {
 	return fresh
 }
 
-// forget drops what the conversation knows about an item, because the person wants it gone.
-func (t *talk) forget(id int64) {
-	about := func(turn turn) bool { return turn.own == id || slices.Contains(turn.items, id) }
-	unread := slices.DeleteFunc(slices.Clone(t.turns[t.read:]), about)
-	t.turns = slices.DeleteFunc(t.turns[:t.read], about)
-	t.read = len(t.turns)
-	t.turns = append(t.turns, unread...)
+// forget drops what the conversation knows about an item, because the person wants it gone: the first turn
+// about it, and all that came after, like in the Log. See Erasing.
+func (t *talk) forget(i Item) {
+	says := mentions(i.Text)
+	from := slices.IndexFunc(t.turns, func(turn turn) bool {
+		words := turn.said + "\n" + turn.answer
+		for _, m := range turn.messages {
+			words += "\n" + m.Text
+		}
+		return turn.own == i.ID || slices.Contains(turn.items, i.ID) || says(words)
+	})
+	if from >= 0 {
+		t.turns, t.read = t.turns[:from], min(t.read, from)
+	}
 }
 
 // has says whether somebody wrote these words before the last turn: the person, or the model. What a tool said doesn't count.
@@ -156,7 +166,7 @@ const (
 
 // meanwhile adds what happened without the model. If the person said nothing, the program spoke first.
 func (t *talk) meanwhile(said string, o Outcome) {
-	one := turn{said: said, answer: brief(o.Text), done: !o.Unclear}
+	one := turn{said: said, number: t.count, answer: brief(o.Text), done: !o.Unclear}
 	if said != "" {
 		one.messages = append(one.messages, Message{Role: FromPerson, Text: clean(cut(said, maxDone))})
 	}
@@ -332,7 +342,9 @@ func (a *Agent) compose(text string, recalled []Item) (string, []Item) {
 	if !a.traits.Drives && asksTime.MatchString(text) && aboutTime.MatchString(text) {
 		sent += "\n(It" + now[2:] + ")"
 	}
-	return clean(sent), along
+	sent = clean(sent)
+	a.entry.Read = sent
+	return sent, along
 }
 
 // lines writes as many items as fit, and says how many those are.

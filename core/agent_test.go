@@ -277,7 +277,7 @@ type removes struct {
 func (r removes) Run(ctx context.Context, c Call) (Outcome, error) {
 	var id int64
 	fmt.Sscan(c.Text, &id)
-	return Outcome{Text: "Gone.", Final: true, Gone: id}, r.memory.Delete(ctx, id)
+	return Outcome{Text: "Gone.", Final: true, Gone: Item{ID: id}}, r.memory.Delete(ctx, id)
 }
 
 // chat writes a conversation down the way the model sees it.

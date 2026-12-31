@@ -6,7 +6,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -99,6 +101,65 @@ func Memory(t *testing.T, m core.Memory) {
 	if err := m.Delete(ctx, key); !errors.Is(err, core.ErrNotFound) {
 		t.Fatalf("second delete: got %v, want ErrNotFound", err)
 	}
+}
+
+// Log checks an empty core.Log. read returns what is in it, oldest first.
+func Log(t *testing.T, l core.Log, read func() []core.Entry) {
+	t.Helper()
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	write := func(e core.Entry) {
+		t.Helper()
+		if e.At = at; e.Answer == "" {
+			e.Answer = "All right."
+		}
+		if err := l.Write(e); err != nil {
+			t.Fatalf("write: %v", err)
+		}
+	}
+	forget := func(i core.Item, want int, left ...string) {
+		t.Helper()
+		gone, err := l.Forget(i)
+		if err != nil {
+			t.Fatalf("forget %q: %v", i.Text, err)
+		}
+		var said []string
+		for _, e := range read() {
+			said = append(said, e.Said)
+		}
+		if gone != want || !slices.Equal(said, left) {
+			t.Fatalf("forget %q: took out %d and left %q, want %d and %q", i.Text, gone, said, want, left)
+		}
+	}
+	forget(core.Item{ID: 1, Text: "nothing is there yet"}, 0)
+
+	full := core.Entry{At: at, Talk: "a", Number: 1, Sees: 1, Said: "<b>What</b> is\nnew? Ողջույն", Read: "read", Answer: "Not \"much\".", Items: []int64{7}, Seconds: 1.5, Version: "abc",
+		Steps: []core.Step{{Told: "told"}, {Picked: "find", Sure: true}, {Model: "m", Wrote: "w", Calls: []core.Asked{{Tool: "find", Args: map[string]any{"words": "x"}}}, Failed: "f", Seconds: 1},
+			{Tool: "find", By: "model", How: "ran", Said: "s"}, {Remark: "r"}}}
+	write(full)
+	if got := read(); len(got) != 1 || !got[0].At.Equal(at) || !reflect.DeepEqual(func() core.Entry { e := got[0]; e.At = at; return e }(), full) {
+		t.Fatalf("it came back changed: got %+v, want %+v", got, full)
+	}
+	forget(core.Item{ID: 7, Text: "by its number"}, 1)
+
+	lamp := core.Item{ID: 3, Text: "The lamp is in the attic."}
+	write(core.Entry{Talk: "a", Number: 1, Sees: 1, Said: "one"})
+	write(core.Entry{Talk: "a", Number: 2, Sees: 1, Said: "two", Read: "What I told you before:\n2026-01-01  the LAMP is\nin the attic"})
+	write(core.Entry{Talk: "b", Number: 1, Sees: 1, Said: "three"})
+	write(core.Entry{Talk: "a", Number: 3, Sees: 2, Said: "four", Answer: "It is up there, under the roof."}) // the model could still see two
+	write(core.Entry{Talk: "a", Number: 4, Said: "five"})                                                     // no model
+	write(core.Entry{Talk: "a", Number: 5, Sees: 3, Said: "six"})                                             // two was out of view
+	write(core.Entry{Said: "seven", Answer: "Reminder: the lamp is in the attic"})                            // no conversation
+	write(core.Entry{Said: "eight"})
+	write(core.Entry{Talk: "b", Number: 2, Said: "nine", Steps: []core.Step{{Model: "m", Calls: []core.Asked{{Tool: "find", Args: map[string]any{"words": "lamp is in the attic, the"}}}}}})
+	write(core.Entry{Talk: "b", Number: 3, Said: "ten", Steps: []core.Step{{Model: "m", Calls: []core.Asked{{Tool: "keep", Args: map[string]any{"text": "the lamp is in the attic"}}}}}})
+	forget(lamp, 4, "one", "three", "five", "six", "eight", "nine")
+	forget(lamp, 0, "one", "three", "five", "six", "eight", "nine")
+
+	// A long text is found by a part of it, because it can be cut somewhere.
+	long := core.Item{ID: 4, Text: "The plumber comes on Tuesday, wants to park in the yard, and needs somebody at home until noon"}
+	write(core.Entry{Talk: "c", Number: 1, Said: "eleven", Answer: "Wants to park in the yard, and needs some"})
+	write(core.Entry{Talk: "c", Number: 2, Said: "twelve", Answer: "Park in the yard."})
+	forget(long, 1, "one", "three", "five", "six", "eight", "nine", "twelve")
 }
 
 // Model checks a core.Model that is reachable and working.

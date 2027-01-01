@@ -72,7 +72,7 @@ func (r Read) Wanted(c core.Call) bool {
 	}
 	want := same(r.address(c))
 	return want != "" && slices.ContainsFunc(append(written(c.Text), strings.Fields(c.Text)...), func(word string) bool {
-		return same(strings.TrimRight(word, ".,;:!?")) == want
+		return same(strings.TrimRight(word, ".,;:!?")) == want || same(strings.Trim(word, ".,;:!?()\"'«»“”")) == want
 	})
 }
 

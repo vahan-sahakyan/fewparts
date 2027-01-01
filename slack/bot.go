@@ -48,6 +48,7 @@ type job struct {
 	id      string // the message itself
 	alone   bool   // nobody else can be where it was written
 	text    string
+	sites   []string // see core.Input
 	at      time.Time
 	edited  bool
 	press   *action
@@ -172,7 +173,8 @@ func read(e envelope, owner string) (j job, ok bool) {
 		if m.User != owner || m.Bot != "" || m.ID == "" {
 			return j, false
 		}
-		j.to, j.id, j.text, j.at = m.place(m.Channel), m.ID, decode(m.Text), when(m.ID)
+		j.to, j.id, j.at = m.place(m.Channel), m.ID, when(m.ID)
+		j.text, j.sites = decode(m.Text)
 		return j, true
 	case "interactive":
 		var in struct {
@@ -215,7 +217,9 @@ func when(id string) time.Time {
 var marked = regexp.MustCompile(`<([^<>|]*)(?:\|([^<>]*))?>`)
 
 // decode gives back what the person typed. Slack puts links between < and >, and writes three characters in another way.
-func decode(text string) string {
+// sites are the links that were typed without https://.
+func decode(text string) (_ string, sites []string) {
+	plain := strings.NewReplacer("&lt;", "<", "&gt;", ">", "&amp;", "&")
 	text = marked.ReplaceAllStringFunc(text, func(found string) string {
 		parts := marked.FindStringSubmatch(found)
 		to, label := parts[1], parts[2]
@@ -225,11 +229,14 @@ func decode(text string) string {
 		case strings.HasPrefix(to, "@") || strings.HasPrefix(to, "#") || strings.HasPrefix(to, "!"):
 			return to[:1] + strings.TrimPrefix(label, to[:1])
 		case strings.HasSuffix(strings.TrimSuffix(to, "/"), strings.TrimSuffix(label, "/")): // it was typed without https://
+			if strings.HasPrefix(to, "http") && !strings.Contains(label, "://") {
+				sites = append(sites, plain.Replace(label))
+			}
 			return label
 		}
 		return label + " (" + to + ")"
 	})
-	return strings.NewReplacer("&lt;", "<", "&gt;", ">", "&amp;", "&").Replace(text)
+	return plain.Replace(text), sites
 }
 
 const (
@@ -245,7 +252,7 @@ func (b Bot) handle(ctx context.Context, j job, now state) error {
 	if j.edited {
 		return b.say(ctx, j.to, "I don't follow edits. Send it again as a new message.")
 	}
-	in := core.Input{Text: slashed(strings.TrimSpace(strings.TrimPrefix(j.text, "@"+now.me)), b.Agent), At: j.at, Talk: j.to.talk(), Key: outside + ":" + j.key}
+	in := core.Input{Text: slashed(strings.TrimSpace(strings.TrimPrefix(j.text, "@"+now.me)), b.Agent), Sites: j.sites, At: j.at, Talk: j.to.talk(), Key: outside + ":" + j.key}
 	b.Agent.Kept = func(ctx context.Context) error { return b.Client.react(ctx, "add", "writing_hand", j.to.channel, j.id) }
 	if p := j.press; p != nil {
 		question, text, _ := strings.Cut(p.Value, ":")
@@ -258,7 +265,7 @@ func (b Bot) handle(ctx context.Context, j job, now state) error {
 			delete(now.asked, in.Talk)
 		}
 		b.close(ctx, j.to.channel, j.id, keep, "You chose: "+p.Label.Text)
-		in.Text, in.To = text, question
+		in.Text, in.To, in.Sites = text, question, nil
 		b.Agent.Kept = nil // a mark belongs to a message of the person, and this is none
 	}
 	busy := false

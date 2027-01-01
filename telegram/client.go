@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	"github.com/vahan-sahakyan/fewparts/pieces"
 )
@@ -176,6 +177,20 @@ type message struct {
 	Changed  *struct{} `json:"forum_topic_edited"`
 	Closed   *struct{} `json:"forum_topic_closed"`
 	Reopened *struct{} `json:"forum_topic_reopened"`
+}
+
+// sites are the web addresses that Telegram has found in the text and that have no https:// in front.
+func (m message) sites() (all []string) {
+	text := utf16.Encode([]rune(m.Text))
+	for _, e := range m.Marks {
+		if e.Kind != "url" || e.Offset < 0 || e.Length < 0 || e.Offset > len(text) || e.Length > len(text)-e.Offset {
+			continue
+		}
+		if site := string(utf16.Decode(text[e.Offset : e.Offset+e.Length])); !strings.Contains(site, "://") {
+			all = append(all, site)
+		}
+	}
+	return all
 }
 
 // keyboard is what stands under a message: rows of buttons.

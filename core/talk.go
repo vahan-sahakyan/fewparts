@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -459,6 +460,20 @@ func (a *Agent) compose(text string, recalled []Item, beside string) (string, []
 	sent = clean(sent)
 	a.entry.Read = sent
 	return sent, along
+}
+
+const maxSites = 5 // in one message, that the model hears about
+
+// sites says for the model what a bare name can be. Text stays as the person typed it, because it can be a file.
+func sites(names []string) (along string) {
+	slices.Sort(names)
+	names = slices.Compact(names)
+	for _, name := range names[:min(len(names), maxSites)] {
+		if len(name) <= 200 {
+			along += fmt.Sprintf("\n%q in the message can be the web page https://%s, or the name of a file.", name, name)
+		}
+	}
+	return along
 }
 
 // lines writes as many items as fit, and says how many those are.

@@ -392,18 +392,20 @@ func (f *fakeSlack) start(a *core.Agent) (b Bot, stop func()) {
 
 // shell pretends to run commands.
 type shell struct {
-	mu  sync.Mutex
-	ran int
+	mu   sync.Mutex
+	ran  int
+	text string // of the newest call
 }
 
 func (s *shell) About() core.About {
 	return core.About{Name: "run", What: "Run.", Outside: true, Args: json.RawMessage(`{"type":"object","properties":{}}`)}
 }
 func (s *shell) Check(context.Context, core.Call) (string, error) { return "This would run", nil }
-func (s *shell) Run(context.Context, core.Call) (core.Outcome, error) {
+func (s *shell) Run(_ context.Context, c core.Call) (core.Outcome, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.ran++
+	s.text = c.Text
 	return core.Outcome{Text: "3 *lamps* <b> & more", Final: true}, nil
 }
 func (s *shell) times() int {
@@ -792,9 +794,36 @@ func TestDecode(t *testing.T) {
 		"ask <@U123> in <#C123|lamps>, <!here>": "ask @U123 in #lamps, !here",
 		"cat &lt; in.txt | sort &gt; out.txt":   "cat < in.txt | sort > out.txt",
 	} {
-		if got := decode(text); got != want {
+		if got, _ := decode(text); got != want {
 			t.Errorf("%q: got %q, want %q", text, got, want)
 		}
+	}
+	text := "read <http://a.example|a.example>, <http://b.example/?x=1&amp;y=2|b.example/?x=1&amp;y=2>, <http://notes.md|notes.md>, <https://c.example>, <http://d.example|http://d.example>, <https://e.example|the lamp> and <mailto:ani@a.example|ani@a.example>"
+	if _, got := decode(text); !slices.Equal(got, []string{"a.example", "b.example/?x=1&y=2", "notes.md"}) {
+		t.Errorf("got %q", got)
+	}
+}
+
+// What Slack takes for an address reaches the model beside the message, and never a command.
+func TestSites(t *testing.T) {
+	f := newFake(t)
+	var saw string
+	sh := &shell{}
+	a := agent(&coretest.FakeMemory{}, &coretest.FakeTalks{}, sh)
+	a.Drives, a.Model = true, coretest.FakeModel(func(p core.Prompt) (core.Message, error) {
+		saw = p.Messages[len(p.Messages)-1].Text
+		return core.Message{Role: core.FromModel, Text: "Fine."}, nil
+	})
+	_, stop := f.start(a)
+	defer stop()
+	f.asks(room, "", "read <http://a.example|a.example>")
+	if !strings.HasPrefix(saw, "read a.example\n\n(From the program") || !strings.Contains(saw, `"a.example" in the message can be the web page https://a.example, or the name of a file.`) {
+		t.Errorf("the model got %q", saw)
+	}
+	saw = ""
+	f.asks(room, "", "!run cat <http://notes.md|notes.md>")
+	if sh.times() != 1 || sh.text != "cat notes.md" || strings.Contains(saw, "https://") {
+		t.Errorf("ran %q, and the model got %q", sh.text, saw)
 	}
 }
 

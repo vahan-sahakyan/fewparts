@@ -74,6 +74,8 @@ func TestReadWanted(t *testing.T) {
 		{"(see https://example.com/a).", "https://example.com/a", true},
 		{"https://example.com/a_(b)", "https://example.com/a_(b)", true},
 		{"what is on example.com?", "https://example.com/", true},
+		{"read (\"example.com\"), please", "https://example.com", true},
+		{"read example.com", "https://example.com/?key=12", false},
 		{"what does https://example.com/a say?", "https://example.com/a?key=12", false},
 		{"what does https://example.com/a say?", "https://example.com/", false},
 		{"what does it say?", "https://example.com", false},

@@ -41,7 +41,7 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 	if yes == nil {
 		found, facts = a.beside(ctx, in.Text)
 	}
-	sent, along := a.compose(in.Text, recalled, found)
+	sent, along := a.compose(in.Text, recalled, sites(slices.Clone(in.Sites))+found)
 	a.talk.begin(in.Text, sent, along)
 	defer func() {
 		if err != nil { // the message comes again, so it must not be in the conversation yet

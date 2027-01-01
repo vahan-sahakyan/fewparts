@@ -28,6 +28,7 @@ import (
 	"github.com/vahan-sahakyan/fewparts/hands"
 	"github.com/vahan-sahakyan/fewparts/jsonl"
 	"github.com/vahan-sahakyan/fewparts/llm"
+	"github.com/vahan-sahakyan/fewparts/pages"
 	"github.com/vahan-sahakyan/fewparts/remind"
 	"github.com/vahan-sahakyan/fewparts/sqlite"
 	"github.com/vahan-sahakyan/fewparts/systemd"
@@ -72,6 +73,8 @@ settings, from the environment:
   HANDS           who runs them. lab@127.0.0.1: another user, over SSH
   HANDS_KEY       the private key for that SSH (~/.config/fewparts-hands)
   HANDBOOK        a folder of short pages about this machine and its projects, whose lines go beside the questions that they fit, for a strong model, see recipes/handbook.md. Empty: none
+  READ_WEB        on: it may read pages of the public web, see recipes/web.md. Empty: it may not
+  CHROMIUM        the program for pages that need JavaScript. Empty: the one in PATH, if there is one
   TZ              your time zone, for example Europe/Paris, if the server runs on another
   TELEGRAM_TOKEN, TELEGRAM_OWNER   written by "fewparts telegram"
   SLACK_APP_TOKEN, SLACK_BOT_TOKEN, SLACK_OWNER   written by "fewparts slack"
@@ -194,6 +197,9 @@ func run(ctx context.Context, args []string) error {
 		if commands != nil {
 			commands.Memory = db
 			a.Tools = append(a.Tools, *commands, tools.Disallow{Memory: db})
+		}
+		if os.Getenv("READ_WEB") == "on" {
+			a.Tools = append(a.Tools, tools.Read{Pages: &pages.Reader{Chromium: os.Getenv("CHROMIUM")}})
 		}
 		if pick != nil { // a nil pointer in an interface is not nil
 			a.Pick = pick
@@ -381,7 +387,7 @@ func loadChecks(usual string) ([]tools.Check, error) {
 
 // clash looks at all tools that there can be, also if the reminders are off.
 func clash(checks []tools.Check) error {
-	return (&core.Agent{Tools: append(allTools(nil, nil, checks, nil), append(reminders(nil, nil), tools.Run{}, tools.Disallow{}, handbook.Handbook{})...)}).Clash()
+	return (&core.Agent{Tools: append(allTools(nil, nil, checks, nil), append(reminders(nil, nil), tools.Run{}, tools.Disallow{}, handbook.Handbook{}, tools.Read{})...)}).Clash()
 }
 
 // tryChecks runs each check once, for the person who wrote the list.

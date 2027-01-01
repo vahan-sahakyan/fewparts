@@ -19,6 +19,7 @@ Two or more bad answers mean: not yet.
 | OpenAI-style chat API | yes | yes | one call | mostly | yes, one file |
 | llama.cpp | yes | yes | some | **no**, it changes daily | yes, behind the API |
 | Caddy | yes | yes | some | yes | yes, three lines |
+| Chromium | yes | **no**, so only for pages that need it | little | mostly | yes, two files |
 | PostgreSQL | yes | **no**, until you need it | some | yes | yes, one file |
 | Kubernetes | yes | **no**, for a few services | little | mostly | **partly** |
 

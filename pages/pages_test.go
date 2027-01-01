@@ -236,14 +236,31 @@ func TestFetchStaysOut(t *testing.T) {
 }
 
 // Without Chromium, the plain request still works, and the answer says what is missing.
+func TestLetters(t *testing.T) {
+	far := "https://example.com/" + strings.Repeat("far/", 60)
+	for text, want := range map[string]int{
+		"two  words\n": 9,
+		"[Home](" + far + "), [b](" + far + "),[c](" + far + ")": 12, // what stays is "[Home, [b,[c"
+		"# A card\nwith text\n(" + far + ")\n":                   18,
+		"see (https://example.com) there":                        31, // somebody wrote that one for people
+	} {
+		if got := letters(text); got != want {
+			t.Errorf("%q: got %d, want %d", text, got, want)
+		}
+	}
+}
+
 func TestWithoutChromium(t *testing.T) {
 	r := &Reader{Chromium: none}
 	at := site(t, r, func(w http.ResponseWriter, q *http.Request) {
 		if q.URL.Path == "/short" {
 			fmt.Fprint(w, "<p>Hello.</p><script src=x></script>")
 		}
+		if q.URL.Path == "/links" { // much to write down, and little to see
+			fmt.Fprint(w, strings.Repeat("<a href=/a/long/way/to/go>Go</a> ", 10)+"<script src=x></script>")
+		}
 	})
-	for path, text := range map[string]string{"/short": "Hello.", "/empty": ""} {
+	for path, text := range map[string]string{"/short": "Hello.", "/empty": "", "/links": strings.TrimSpace(strings.Repeat("[Go]("+at+"/a/long/way/to/go) ", 10))} {
 		got, err := read(t, r, at+path)
 		if err != nil || got.Text != text || len(got.Notes) != 1 || !strings.Contains(got.Notes[0], "needs Chromium, and no Chromium is installed here") {
 			t.Errorf("%s: got %+v, %v", path, got, err)
@@ -383,6 +400,8 @@ func TestBrowser(t *testing.T) {
 				'<h1>Big <em>news</em></h1><p>Some <b>bold</b> text with <a href="/c">a link</a> inside.</p><p hidden>unseen</p><button>Buy "it"</button>' +
 				'<input type=checkbox checked aria-label=News><input value=abc placeholder=Name><table><tr><th>A<th>B<tr><td>1<td>2</table>' +
 				'<select><option>One<option selected>Two</select><iframe srcdoc="<p>in a frame"></iframe>', 1000)`))
+		case "/menu": // the addresses are long, and what one sees isn't
+			fmt.Fprint(w, strings.Repeat("<a href=/a/long/way/to/go>Go</a> ", 10)+written(`app.textContent = "From the script"`))
 		case "/loaded": // in several steps, as most of them do
 			fmt.Fprint(w, written(`alert("hi"); fetch("/data").then(r => r.text()).then(t => setTimeout(() => app.textContent = t, 300))`))
 		case "/data":
@@ -443,6 +462,9 @@ func TestBrowser(t *testing.T) {
 			t.Errorf("%s: got %v\n%s\n%q", tc.path, err, got.Text, got.Notes)
 		}
 		t.Logf("%s: %.1f s", tc.path, time.Since(began).Seconds())
+	}
+	if got, err := read(t, r, at+"/menu"); err != nil || !strings.Contains(got.Text, "From the script") {
+		t.Errorf("a page with a menu: got %+v, %v", got, err)
 	}
 	if alive.Load() == 0 || told.Load() {
 		t.Errorf("%d processes seen, and they know the token: %v", alive.Load(), told.Load())

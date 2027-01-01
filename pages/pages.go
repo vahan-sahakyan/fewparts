@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -109,8 +110,12 @@ func (r *Reader) Read(ctx context.Context, address *url.URL) (Page, error) {
 	return p.Page, nil
 }
 
-// letters counts what there is to read.
-func letters(text string) int { return utf8.RuneCountInString(strings.Join(strings.Fields(text), " ")) }
+var target = regexp.MustCompile(`\]\(https?://\S+?\)|(?m:^\(https?://\S+\)$)`) // of a link, as text.go writes it
+
+// letters counts what a person would see. Nobody sees where a link leads, and a few long ones would hide that the page is empty.
+func letters(text string) int {
+	return utf8.RuneCountInString(strings.Join(strings.Fields(target.ReplaceAllString(text, "")), " "))
+}
 
 type fetched struct {
 	Page

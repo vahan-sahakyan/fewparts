@@ -100,6 +100,25 @@ type Switch interface {
 // true right now.
 type Introducer interface{ Introduce() string }
 
+// Knowing may be a Tool that has something which a model that drives should know from the start, without a call. about says
+// what the facts are and what they are good for. They are in front of every conversation, so they have to be few, and they
+// should stay the same for a while: a model server reads them again only when they change.
+type Knowing interface {
+	Known() (about string, facts []Fact)
+}
+
+// Fact is a line that a model always has.
+type Fact struct {
+	Text   string
+	Source Source // where it stands
+}
+
+// Source is a place where something stands.
+type Source struct {
+	In   string   // like "the handbook"
+	What []string // what of it, in a few words each
+}
+
 // Resting may be a Model that a Switch gives. If nothing comes from it, whoever asked says so, and the next one takes
 // over for a while. Writing nothing is no fault by itself: there may be nothing to add to what a tool has said.
 type Resting interface{ Rest(why error) }
@@ -189,7 +208,12 @@ type Outcome struct {
 	Saved int64  // the ID of an item that this put into memory, if any
 	Gone  Item   // what this took out of memory, if anything
 	Aside string // a word about it for the model alone, which the person doesn't see
-	Undo  string // the command that takes this back, like "/forget_3". Text says it too, as "Undo: /forget_3"
+
+	// Source is for the person alone, if a model called the tool: where it has looked. It stands below the answer, for a
+	// Text that they don't get to see.
+	Source Source
+
+	Undo string // the command that takes this back, like "/forget_3". Text says it too, as "Undo: /forget_3"
 
 	Unclear bool // nothing was done, and Text is a question. The answer goes to Check again, in Call.More
 }

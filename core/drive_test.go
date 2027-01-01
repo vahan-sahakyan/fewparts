@@ -627,3 +627,67 @@ func TestCopied(t *testing.T) {
 		}
 	}
 }
+
+// Where a model has looked stands below its answer, once, and the model doesn't see that.
+func TestSource(t *testing.T) {
+	read := reads{&tool{about: About{Name: "read", What: "Read.", Does: Looks, Args: json.RawMessage(`{"type":"object","properties":{"page":{"type":"string"}}}`)}}}
+	var saw Prompt
+	a := &Agent{Memory: &coretest.FakeMemory{}, Tools: []Tool{read}, Drives: true, Model: driver(t, &saw,
+		calls("read", `{"page":"a"}`, "read", `{"page":"b"}`, "read", `{"page":"a"}`), text("It is blue."), text("Yes."))}
+	if got := say(t, a, "which colour is it?"); got != "It is blue.\n\n(I looked into the book: a; b.)" {
+		t.Errorf("got %q", got)
+	}
+	if got := say(t, a, "really?"); got != "Yes." {
+		t.Errorf("without a look: %q", got)
+	}
+	for _, m := range saw.Messages {
+		if strings.Contains(m.Text, "I looked") {
+			t.Errorf("the model got %q", m.Text)
+		}
+	}
+}
+
+type reads struct{ *tool }
+
+func (r reads) Run(ctx context.Context, c Call) (Outcome, error) {
+	o, err := r.tool.Run(ctx, c)
+	var args struct{ Page string }
+	json.Unmarshal(c.Args, &args)
+	o.Source = Source{"the book", []string{args.Page}}
+	return o, err
+}
+
+// What a tool knows stands at the end of what every conversation begins with, and an answer that is about it says where it stands.
+func TestKnowing(t *testing.T) {
+	var saw Prompt
+	k := &knows{tool: &tool{about: About{Name: "read", What: "Read.", Does: Looks}}, facts: []Fact{{"The barn has two green doors.", Source{"the book", []string{"barn"}}}, {"The pond is deep.", Source{"the book", []string{"pond"}}}}}
+	a := &Agent{Memory: &coretest.FakeMemory{}, Tools: []Tool{k}, Drives: true, About: "Your name is Ada.", Model: driver(t, &saw,
+		text("The barn has two doors."), text("The barn is old."), calls("read", "{}"), text("The barn has two doors."))}
+	if got := say(t, a, "how many doors does the barn have?"); got != "The barn has two doors.\n\n(Something about this stands in the book: barn.)" {
+		t.Errorf("got %q", got)
+	}
+	if want := "Your name is Ada.\nKnown:\n- The barn has two green doors.\n- The pond is deep."; !strings.HasSuffix(saw.System, want) {
+		t.Errorf("the model got %q", saw.System)
+	}
+	before := saw.System
+	if got := say(t, a, "and what is it like?"); got != "The barn is old." {
+		t.Errorf("one word is enough: %q", got)
+	}
+	if saw.System != before {
+		t.Error("a server has to read it again")
+	}
+	if got := say(t, a, "look at the barn"); got != "The barn has two doors." {
+		t.Errorf("after a look: %q", got)
+	}
+	a = &Agent{Memory: &coretest.FakeMemory{}, Tools: []Tool{k}, Model: driver(t, &saw, text("Hello."))}
+	if say(t, a, "hello there"); strings.Contains(saw.System, "barn") {
+		t.Error("a small model has to read all of it")
+	}
+}
+
+type knows struct {
+	*tool
+	facts []Fact
+}
+
+func (k *knows) Known() (string, []Fact) { return "Known:", k.facts }

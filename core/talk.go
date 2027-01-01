@@ -53,6 +53,9 @@ func (t *talk) outside() bool {
 	return slices.ContainsFunc(t.turns, func(turn turn) bool { return turn.outside })
 }
 
+// reading says whether the model got such a text for the message that it is at.
+func (t *talk) reading() bool { return len(t.turns) > 0 && t.turns[len(t.turns)-1].outside }
+
 // drop takes the last turn away.
 func (t *talk) drop() {
 	t.turns = t.turns[:len(t.turns)-1]

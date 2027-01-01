@@ -603,6 +603,10 @@ func (a *Agent) use(ctx context.Context, tool Tool, call Call) (_ Outcome, wrong
 		if strings.HasSuffix(would, "\n") { // it shows something word for word, and nothing may stand behind that
 			question = would + "\nShould I?"
 		}
+		// After a request, one command often needs another, and it stands there word for word. All else has to say why it is here.
+		if call.By == ByModel && a.talk.reading() && (!tool.About().Outside || asksOnly(a.talk.turns[len(a.talk.turns)-1].said)) {
+			question = "I came to this after I had read the text above, so check that you want it.\n" + question
+		}
 		if _, ok := tool.(Allower); ok {
 			return Outcome{Text: question + yesOrAlways, Final: true, Unclear: true}, nil, nil
 		}

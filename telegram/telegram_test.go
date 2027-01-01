@@ -75,18 +75,20 @@ type fakeTelegram struct {
 	next    int64
 	sent    []sent
 	actions int
-	marked  []int64 // the messages with a hand on them
+	marked  []int64           // the messages with a hand on them
+	taken   map[string]string // what each press was answered with
 	// trouble may answer a request itself. lost makes it lose the answer after the work is done.
 	trouble func(w http.ResponseWriter, method string) (handled, lost bool)
 }
 
 type sent struct {
-	Chat int64  `json:"chat_id"`
-	Text string `json:"text"`
+	Chat int64    `json:"chat_id"`
+	Text string   `json:"text"`
+	Keys keyboard `json:"reply_markup"`
 }
 
 func newFake(t *testing.T) *fakeTelegram {
-	f := &fakeTelegram{t: t, next: 700}
+	f := &fakeTelegram{t: t, next: 700, taken: map[string]string{}}
 	f.Server = httptest.NewServer(f)
 	t.Cleanup(f.Close)
 	return f
@@ -153,13 +155,40 @@ func (f *fakeTelegram) work(w http.ResponseWriter, r *http.Request, method strin
 		defer f.mu.Unlock()
 		f.sent = append(f.sent, in)
 		return map[string]int{"message_id": len(f.sent)}
+	case "answerCallbackQuery":
+		var in struct {
+			ID   string `json:"callback_query_id"`
+			Text string
+		}
+		json.NewDecoder(r.Body).Decode(&in)
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.taken[in.ID] = in.Text
+		return true
+	case "editMessageText", "editMessageReplyMarkup":
+		var in struct {
+			sent
+			ID int `json:"message_id"`
+		}
+		json.NewDecoder(r.Body).Decode(&in)
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		m := &f.sent[in.ID-1]
+		if m.Keys = in.Keys; method == "editMessageText" {
+			m.Text = in.Text
+		}
+		return map[string]any{"message_id": in.ID, "text": m.Text}
 	case "getUpdates":
 		var in struct {
 			Offset  int64
 			Limit   int
 			Timeout int
+			Allowed []string `json:"allowed_updates"`
 		}
 		json.NewDecoder(r.Body).Decode(&in)
+		if in.Timeout > 0 && !slices.Contains(in.Allowed, "callback_query") {
+			f.t.Error("Telegram would keep every press to itself")
+		}
 		for i := 0; ; i++ {
 			f.mu.Lock()
 			f.queue = slices.DeleteFunc(f.queue, func(u update) bool { return u.ID < in.Offset })
@@ -196,6 +225,43 @@ func (f *fakeTelegram) write(texts ...string) {
 	for _, text := range texts {
 		f.add(owner, owner, text, false)
 	}
+}
+
+// shown returns a message as it looks now, with its buttons. The first one is 1.
+func (f *fakeTelegram) shown(id int) (string, []string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var labels []string
+	for _, b := range slices.Concat(f.sent[id-1].Keys.Rows...) {
+		labels = append(labels, b.Label)
+	}
+	return f.sent[id-1].Text, labels
+}
+
+// finger returns a press on a button that a message has now. It may be used later, and more than once.
+func (f *fakeTelegram) finger(from int64, id int, label string) func() (press string) {
+	f.t.Helper()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	m := &message{ID: int64(id), From: account{ID: 12345}, Date: 1767225600, Text: f.sent[id-1].Text, Keys: f.sent[id-1].Keys}
+	m.Chat.ID = owner
+	for _, b := range slices.Concat(m.Keys.Rows...) {
+		if b.Label == label {
+			if len(b.Data) == 0 || len(b.Data) > 64 {
+				f.t.Errorf("Telegram takes no button with %q", b.Data)
+			}
+			return func() string {
+				f.mu.Lock()
+				defer f.mu.Unlock()
+				p := &press{ID: fmt.Sprint("press", f.next), From: account{ID: from}, Message: m, Data: b.Data}
+				f.queue = append(f.queue, update{ID: f.next, Press: p})
+				f.next++
+				return p.ID
+			}
+		}
+	}
+	f.t.Fatalf("no button %q under %q", label, m.Text)
+	return nil
 }
 
 func (f *fakeTelegram) setTrouble(trouble func(http.ResponseWriter, string) (bool, bool)) {
@@ -282,9 +348,9 @@ func TestConversation(t *testing.T) {
 		return "Fine.", nil
 	}))()
 	for _, step := range []struct{ write, want string }{
-		{"Remember the lamp is on the top shelf", "Saved as 1. Undo: /forget_1"},
+		{"Remember the lamp is on the top shelf", "Saved as 1."},
 		{"How are you?", "Fine."},
-		{"/pin We live in number 12", "Saved as 2. Undo: /forget_2"},
+		{"/pin We live in number 12", "Saved as 2."},
 		{"Where is the lamp?", "On the top shelf.\n\nFrom memory:\n[1] 2026-01-01  The lamp is on the top shelf"},
 		{"/find shelf", "[1] 2026-01-01  The lamp"},
 		{"/forget_1", "Forgotten: 1."},
@@ -397,7 +463,7 @@ func TestNothingLostNothingTwice(t *testing.T) {
 	}
 	answered := strings.Join(f.replies(), "\n") + "\n"
 	for _, n := range notes {
-		if !strings.Contains(answered, fmt.Sprintf("Saved as %d. ", n.ID)) {
+		if !strings.Contains(answered, fmt.Sprintf("Saved as %d.", n.ID)) {
 			t.Errorf("note %d was never confirmed", n.ID)
 		}
 	}
@@ -463,7 +529,7 @@ func TestMark(t *testing.T) {
 	})
 	f.write("the brakes were changed too")
 	f.settled()
-	if got := f.replies(); len(got) != 4 || got[0] != "Noted." || got[3] != "Noted.\n\nKept as 2. Undo: /forget_2" {
+	if got := f.replies(); len(got) != 4 || got[0] != "Noted." || got[3] != "Noted.\n\nKept as 2." {
 		t.Errorf("got %q", got)
 	}
 }
@@ -710,4 +776,233 @@ func TestPair(t *testing.T) {
 	if replies := f.replies(); len(replies) != 1 || !strings.HasPrefix(replies[0], "Paired.") {
 		t.Errorf("got %q", replies)
 	}
+}
+
+// wipe is a tool that asks first, and can be allowed for good.
+type wipe struct {
+	mu      sync.Mutex
+	ran     []string
+	allowed string
+}
+
+func (*wipe) About() core.About {
+	return core.About{Name: "wipe", What: "Wipe a room.", Does: core.Changes, Starts: []string{"wipe"}}
+}
+func (*wipe) Check(_ context.Context, c core.Call) (string, error) {
+	return "This would run:\n\n" + c.Text + "\n", nil
+}
+func (w *wipe) Run(_ context.Context, c core.Call) (core.Outcome, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.ran = append(w.ran, c.Text)
+	return core.Outcome{Text: "It is clean.", Final: true}, nil
+}
+func (w *wipe) Allowed(_ context.Context, c core.Call) bool { return w.allowed == c.Text }
+func (w *wipe) Allow(_ context.Context, c core.Call) error  { w.allowed = c.Text; return nil }
+
+const question = "This would run:\n\nwipe the kitchen\n\nShould I?"
+
+func TestButtons(t *testing.T) {
+	for name, tc := range map[string]struct {
+		label   string
+		ran     int
+		answer  string
+		allowed string
+	}{
+		"yes":    {"Yes", 1, "It is clean.", ""},
+		"no":     {"No", 0, "All right, I left it.", ""},
+		"always": {"Always allow exactly this", 1, "It is clean.", "wipe the kitchen"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, w := newFake(t), &wipe{}
+			defer f.start(&core.Agent{Memory: &coretest.FakeMemory{}, Tools: []core.Tool{w}})()
+			f.write("wipe the kitchen")
+			f.settled()
+			if text, buttons := f.shown(1); text != question || !slices.Equal(buttons, []string{"Yes", "No", "Always allow exactly this"}) {
+				t.Fatalf("got %q with %q", text, buttons)
+			}
+			if rows := f.sent[0].Keys.Rows; len(rows) != 2 || len(rows[0]) != 2 {
+				t.Errorf("the buttons stand as %v", rows)
+			}
+			press := f.finger(owner, 1, tc.label)
+			ids := []string{press(), press(), press()} // an impatient finger
+			f.settled()
+			if text, buttons := f.shown(1); text != question+"\n\nYou chose: "+tc.label || len(buttons) != 0 {
+				t.Errorf("afterwards it is %q with %q", text, buttons)
+			}
+			if got := f.replies(); len(got) != 2 || got[1] != tc.answer {
+				t.Errorf("got %q", got)
+			}
+			if len(w.ran) != tc.ran || w.allowed != tc.allowed {
+				t.Errorf("ran %q, allowed %q", w.ran, w.allowed)
+			}
+			for _, id := range ids {
+				if _, ok := f.taken[id]; !ok {
+					t.Error("a button is still waiting")
+				}
+			}
+		})
+	}
+}
+
+// A button that is out of date does nothing, whatever happened since.
+func TestOldButtons(t *testing.T) {
+	for name, since := range map[string]func(f *fakeTelegram, stop *func(), again func() func()){
+		"typed yes":    func(f *fakeTelegram, _ *func(), _ func() func()) { f.write("yes") },
+		"typed no":     func(f *fakeTelegram, _ *func(), _ func() func()) { f.write("no") },
+		"fresh start":  func(f *fakeTelegram, _ *func(), _ func() func()) { f.write("/new") },
+		"new question": func(f *fakeTelegram, _ *func(), _ func() func()) { f.write("wipe the cellar") },
+		"restart":      func(f *fakeTelegram, stop *func(), again func() func()) { (*stop)(); *stop = again() },
+		"restart, and the same question": func(f *fakeTelegram, stop *func(), again func() func()) {
+			(*stop)()
+			*stop = again()
+			f.write("wipe the kitchen")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, w := newFake(t), &wipe{}
+			start := func() func() {
+				return f.start(&core.Agent{Memory: &coretest.FakeMemory{}, Tools: []core.Tool{w}})
+			}
+			stop := start()
+			defer func() { stop() }()
+			f.write("wipe the kitchen")
+			f.settled()
+			press := f.finger(owner, 1, "Yes")
+			since(f, &stop, start)
+			f.settled()
+			if _, buttons := f.shown(1); !strings.Contains(name, "restart") && len(buttons) != 0 {
+				t.Errorf("the old question still has %q", buttons)
+			}
+			w.mu.Lock()
+			before := len(w.ran)
+			w.mu.Unlock()
+			replies := len(f.replies())
+			id := press()
+			f.settled()
+			if len(w.ran) != before || len(f.replies()) != replies {
+				t.Errorf("it ran %q, and said %q", w.ran, f.replies())
+			}
+			if text, buttons := f.shown(1); text != question+"\n\n"+closed || len(buttons) != 0 || f.taken[id] != closed {
+				t.Errorf("it shows %q with %q, and said %q", text, buttons, f.taken[id])
+			}
+			if n := len(closed); n > 200 {
+				t.Errorf("Telegram shows no note of %d", n)
+			}
+		})
+	}
+}
+
+// Nobody else may press, and the owner only in their own chat.
+func TestForeignButtons(t *testing.T) {
+	f, w := newFake(t), &wipe{}
+	defer f.start(&core.Agent{Memory: &coretest.FakeMemory{}, Tools: []core.Tool{w}})()
+	f.write("wipe the kitchen")
+	f.settled()
+	f.finger(stranger, 1, "Yes")()
+	elsewhere := f.finger(owner, 1, "Yes")
+	elsewhere()
+	f.mu.Lock()
+	f.queue[len(f.queue)-1].Press.Message.Chat.ID = -1000
+	f.queue = append(f.queue, update{ID: f.next, Press: &press{ID: "none", From: account{ID: owner}}}) // from a message elsewhere
+	f.next++
+	f.mu.Unlock()
+	f.settled()
+	if _, buttons := f.shown(1); len(w.ran) != 0 || len(buttons) != 3 || len(f.taken) != 0 {
+		t.Errorf("ran %q, %q are left, answered %v", w.ran, buttons, f.taken)
+	}
+	f.finger(owner, 1, "Yes")()
+	f.settled()
+	if len(w.ran) != 1 {
+		t.Errorf("ran %q", w.ran)
+	}
+}
+
+// What was saved can be taken back, and a late finger takes back nothing else.
+func TestUndoButton(t *testing.T) {
+	f, m := newFake(t), &coretest.FakeMemory{}
+	defer f.start(agent(m, nil))()
+	f.write("remember the lamp is blue", "remember the door is red")
+	f.settled()
+	text, buttons := f.shown(1)
+	if text != "Saved as 1." || !slices.Equal(buttons, []string{"Undo"}) {
+		t.Fatalf("got %q with %q", text, buttons)
+	}
+	press := f.finger(owner, 1, "Undo")
+	press()
+	press()
+	f.write("how are you?")
+	press()
+	f.settled()
+	left, _ := m.List(t.Context(), core.Note)
+	if text, buttons = f.shown(1); len(left) != 1 || left[0].ID != 2 || text != "Saved as 1.\n\nYou chose: Undo" || len(buttons) != 0 {
+		t.Errorf("left %v, and it shows %q with %q", left, text, buttons)
+	}
+	if got := f.replies(); got[2] != "Forgotten: 1." {
+		t.Errorf("got %q", got)
+	}
+}
+
+// If Telegram doesn't want the buttons, the question comes with the words to type.
+func TestNoButtons(t *testing.T) {
+	f, w := newFake(t), &wipe{}
+	f.setTrouble(func(rw http.ResponseWriter, method string) (bool, bool) {
+		if method == "sendMessage" {
+			f.setTrouble(nil)
+			rw.WriteHeader(400)
+			rw.Write([]byte(`{"ok":false,"error_code":400,"description":"Bad Request: BUTTON_DATA_INVALID"}`))
+			return true, false
+		}
+		return false, false
+	})
+	defer f.start(&core.Agent{Memory: &coretest.FakeMemory{}, Tools: []core.Tool{w}})()
+	f.write("wipe the kitchen")
+	f.settled()
+	if text, buttons := f.shown(1); text != question+" Answer yes, no, or always, if exactly this never needs a yes again." || len(buttons) != 0 {
+		t.Errorf("got %q with %q", text, buttons)
+	}
+	f.write("yes")
+	f.settled()
+	if len(w.ran) != 1 {
+		t.Errorf("ran %q", w.ran)
+	}
+}
+
+// A press whose work failed comes again, and counts then.
+func TestPressAgain(t *testing.T) {
+	f, m := newFake(t), &flaky{FakeMemory: &coretest.FakeMemory{}}
+	save(t, m, "The lamp is blue")
+	defer f.start(&core.Agent{Memory: m, Tools: []core.Tool{tools.Forget{Memory: m}}, Drives: true, Model: coretest.FakeModel(func(core.Prompt) (core.Message, error) {
+		return core.Message{Role: core.FromModel, Calls: []core.Call{{ID: "1", Tool: "forget", Args: json.RawMessage(`{"number":1}`)}}}, nil
+	})})()
+	f.write("drop the lamp")
+	f.settled()
+	m.fail(2)
+	f.finger(owner, 1, "Yes")()
+	f.settled()
+	if all, _ := m.List(t.Context(), core.Note); len(all) != 0 {
+		t.Errorf("left %v", all)
+	}
+	got := f.replies()
+	if !strings.HasSuffix(got[0], "You chose: Yes") || !strings.Contains(got[1], "can't reach my memory") || len(got) != 3 || got[2] != "Forgotten: 1." {
+		t.Errorf("got %q", got)
+	}
+}
+
+// flaky fails to delete a few times.
+type flaky struct {
+	*coretest.FakeMemory
+	mu   sync.Mutex
+	left int
+}
+
+func (f *flaky) fail(n int) { f.mu.Lock(); f.left = n; f.mu.Unlock() }
+func (f *flaky) Delete(ctx context.Context, id int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.left > 0 {
+		f.left--
+		return errors.New("the disk is gone")
+	}
+	return f.FakeMemory.Delete(ctx, id)
 }

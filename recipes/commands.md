@@ -21,6 +21,8 @@ What you need: a user without a password, without `sudo`, in no group that gives
 >
 > Should I? Answer yes, no, or always, if exactly this never needs a yes again.
 
+In Telegram, these are three buttons.
+
 - **One yes is for one command**, exactly as it stands there. If the model wants another one, it asks again. If it wants five, put them into one line, and you read that line.
 - **Only a clear yes counts.** "ok, but later" and "please don't" run nothing. Neither does a yes that comes after something else.
 - **always** is for this text, letter by letter. `/disallow` shows what is allowed, and takes it back. Think twice before you allow a script: what counts is its name, and its content can change.

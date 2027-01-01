@@ -173,6 +173,7 @@ type Outcome struct {
 	Brief string // what the person gets in place of a long Text, if a model called the tool and read all of it
 	Saved int64  // the ID of an item that this put into memory, if any
 	Gone  Item   // what this took out of memory, if anything
+	Undo  string // the command that takes this back, like "/forget_3". Text says it too, as "Undo: /forget_3"
 
 	Unclear bool // nothing was done, and Text is a question. The answer goes to Check again, in Call.More
 }

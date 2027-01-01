@@ -55,6 +55,7 @@ type Agent struct {
 	entry Entry // for the Log, about the message that is being answered
 	offer *offer
 	asked *asked
+	undo  []string // the commands that take back what this message did
 
 	with   Model // what takes this message
 	traits Traits
@@ -95,6 +96,8 @@ type asked struct {
 	tool     Tool
 	call     Call
 	question Unclear
+	answers  []string // if there are only a few, see OneOf
+	id       string   // see choices
 }
 
 // offer is a question that a yes answers: whether to run a call, or whether a message is for a tool.
@@ -104,15 +107,15 @@ type offer struct {
 	in   *Input // for a tool that was only guessed
 	done bool   // the message in it has an answer already. Without one, it gets it after a no
 	last bool   // nothing was said since, so a plain "yes" is enough
+	id   string // see choices
 }
-
-const yesOrNo = " Answer yes or no."
 
 // Input is what the person wrote.
 type Input struct {
 	Text string
 	At   time.Time
 	Key  string // the same when a messenger delivers a message again
+	To   string // the question that this answers, if the person took a Choice. It answers that one or nothing
 
 	typed string // if Text is only a part of it, or an earlier message
 	like  Weight
@@ -122,11 +125,20 @@ type Input struct {
 // said is what the person wrote just now.
 func (in Input) said() string { return cmp.Or(in.typed, in.Text) }
 
-// Reply answers one message. It returns an error only if the message has to be handled again.
+// Reply is Answer for a way in that has nothing but text.
 func (a *Agent) Reply(ctx context.Context, in Input) (string, error) {
+	answer, err := a.Answer(ctx, in)
+	return answer.Text, err
+}
+
+// Answer answers one message. It returns an error only if the message has to be handled again.
+func (a *Agent) Answer(ctx context.Context, in Input) (Answer, error) {
 	in.Text = strings.TrimSpace(in.Text)
 	if in.Text == "" {
-		return "I can only read plain text.", nil
+		return Answer{Text: "I can only read plain text."}, nil
+	}
+	if in.To != "" && !a.Open(in.To) {
+		return Answer{Text: noQuestion}, nil
 	}
 	began := time.Now()
 	if a.talk.name == "" {
@@ -134,26 +146,26 @@ func (a *Agent) Reply(ctx context.Context, in Input) (string, error) {
 	}
 	a.talk.count++
 	a.entry = Entry{At: in.At, Talk: a.talk.name, Number: a.talk.count, Said: in.Text}
+	a.undo = nil
 	answer, err := a.reply(ctx, in)
 	if err != nil {
-		return "", err // it comes again, and then it gets its entry
+		return Answer{}, err // it comes again, and then it gets its entry
 	}
 	slices.Sort(a.entry.Items)
 	a.entry.Items = slices.Compact(a.entry.Items)
 	a.entry.Answer, a.entry.Seconds = answer, seconds(time.Since(began))
 	a.write(a.entry)
-	return answer, nil
+	return a.choices(answer), nil
 }
 
 func (a *Agent) reply(ctx context.Context, in Input) (string, error) {
 	a.listen()
+	if in.To != "" && a.offer != nil {
+		a.offer.last = a.offer.id == in.To // it says which one is meant, whatever was said since
+	}
 	if a.offer != nil && a.offer.last {
-		mayAllow := false
-		if a.offer.in == nil {
-			_, mayAllow = a.offer.tool.(Allower)
-		}
 		switch {
-		case mayAllow && only(in.Text, alwaysWords) || a.offer.in == nil && only(in.Text, nil):
+		case a.offer.allows() && only(in.Text, alwaysWords) || a.offer.in == nil && only(in.Text, nil):
 			return a.accept(ctx, in)
 		case a.offer.in == nil && isYes(in.Text): // "please don't" and "ok, but not now" begin like a yes
 		case isYes(in.Text):
@@ -513,7 +525,9 @@ func (a *Agent) receipt(ctx context.Context, in *Input, saved bool, refused Tool
 		if a.Kept != nil && a.Kept(ctx) == nil {
 			return ""
 		}
-		return fmt.Sprintf("\n\nKept as %d. Undo: /forget_%d", in.kept, in.kept)
+		undo := fmt.Sprintf("/forget_%d", in.kept)
+		a.undo = append(a.undo, undo)
+		return fmt.Sprintf("\n\nKept as %d. ", in.kept) + undoing(undo)
 	}
 	i := slices.IndexFunc(a.Tools, func(t Tool) bool { return t.About().Keeps })
 	asked := a.offer != nil && a.offer.last // one offer is enough
@@ -521,7 +535,7 @@ func (a *Agent) receipt(ctx context.Context, in *Input, saved bool, refused Tool
 		return ""
 	}
 	a.offer = &offer{tool: a.Tools[i], in: in, done: true}
-	return "\n\nI haven't saved this. /yes saves it."
+	return "\n\nI haven't saved this." + yesSaves
 }
 
 // IsQuestion says whether a text asks something.
@@ -536,7 +550,9 @@ func (a *Agent) use(ctx context.Context, tool Tool, call Call) (_ Outcome, wrong
 		}
 		var question Unclear
 		if errors.As(wrong, &question) {
-			a.asked = &asked{tool: tool, call: call, question: question}
+			var few OneOf
+			errors.As(wrong, &few)
+			a.asked = &asked{tool: tool, call: call, question: question, answers: few.Answers}
 			a.called(call, "asked", wrong.Error())
 		} else {
 			a.called(call, "refused", wrong.Error())
@@ -551,7 +567,7 @@ func (a *Agent) use(ctx context.Context, tool Tool, call Call) (_ Outcome, wrong
 			question = would + "\nShould I?"
 		}
 		if _, ok := tool.(Allower); ok {
-			return Outcome{Text: question + " Answer yes, no, or always, if exactly this never needs a yes again.", Final: true, Unclear: true}, nil, nil
+			return Outcome{Text: question + yesOrAlways, Final: true, Unclear: true}, nil, nil
 		}
 		return Outcome{Text: question + yesOrNo, Final: true, Unclear: true}, nil, nil
 	}
@@ -581,6 +597,9 @@ func (a *Agent) run(ctx context.Context, tool Tool, call Call) (Outcome, error) 
 		a.called(call, how, outcome.Text)
 		if outcome.Saved != 0 {
 			a.entry.Items = append(a.entry.Items, outcome.Saved)
+		}
+		if outcome.Undo != "" {
+			a.undo = append(a.undo, outcome.Undo)
 		}
 	}
 	if err == nil && outcome.Unclear {

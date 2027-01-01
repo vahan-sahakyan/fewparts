@@ -88,7 +88,8 @@ func (r Remember) text(c core.Call) string {
 
 func keep(ctx context.Context, m core.Memory, i core.Item) (core.Outcome, error) {
 	id, err := m.Save(ctx, i)
-	return core.Outcome{Text: fmt.Sprintf("Saved as %d. Undo: /forget_%d", id, id), Final: true, Saved: id}, err
+	undo := fmt.Sprintf("/forget_%d", id)
+	return core.Outcome{Text: fmt.Sprintf("Saved as %d. Undo: %s", id, undo), Final: true, Saved: id, Undo: undo}, err
 }
 
 // Pin keeps a text that goes along with every message.

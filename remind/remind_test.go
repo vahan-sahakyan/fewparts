@@ -264,3 +264,17 @@ func TestOnce(t *testing.T) {
 		t.Errorf("said %q", p.texts)
 	}
 }
+
+// A time that can mean two things comes with both, and the one that the person takes is understood.
+func TestTwoTimes(t *testing.T) {
+	s := &remindtest.FakeStore{}
+	a := &core.Agent{Memory: &coretest.FakeMemory{}, Tools: []core.Tool{remind.Remind{Store: s}}}
+	asks, err := a.Answer(t.Context(), core.Input{Text: "Remind me tomorrow at 3 to call mom", At: time.Now()})
+	if err != nil || len(asks.Choices) != 2 || asks.Choices[1].Label != "15:00" {
+		t.Fatalf("got %+v, %v", asks, err)
+	}
+	set, err := a.Answer(t.Context(), core.Input{Text: asks.Choices[1].Text, To: asks.Choices[1].To, At: time.Now()})
+	if err != nil || set.Short() != "I'll remind you tomorrow at 15:00: call mom" || len(set.Choices) != 1 || set.Choices[0].Text != "/cancel_1" {
+		t.Errorf("got %+v, %v", set, err)
+	}
+}

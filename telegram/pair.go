@@ -38,7 +38,7 @@ func Pair(ctx context.Context, c Client, out io.Writer) (owner int64, err error)
 				return 0, err
 			}
 			fmt.Fprintf(out, "Paired with %q, account number %d.\n", m.From.Name, m.From.ID)
-			if err := c.send(ctx, m.From.ID, "Paired. I answer only you. Send /help to see what I can do."); err != nil {
+			if _, err := c.send(ctx, m.From.ID, "Paired. I answer only you. Send /help to see what I can do."); err != nil {
 				return 0, err
 			}
 			return m.From.ID, nil

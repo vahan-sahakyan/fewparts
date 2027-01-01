@@ -62,6 +62,8 @@ You just write to it:
 Under every question with fixed answers stand buttons, and under what can be taken back stands **Undo**. A press counts once, and only for the question above it:
 after an answer, a newer question, `/new` or a restart, an old button does nothing and says so. After a press, the message shows what you chose. Typing works as before.
 
+What a command said is folded up below the answer: tap it to read all of it. If the model has nothing to add, you get the output alone. Code, bold words and headings of the model look like that, and not like stars and backticks.
+
 Tell the model who it is, and set your time zone, in `~/.config/fewparts.env`:
 
 ```sh

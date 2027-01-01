@@ -159,19 +159,20 @@ func (b Bot) answer(ctx context.Context, to place, in core.Input, now *recent) e
 		delete(now.asked, to.topic)
 	}
 	rows := rows(answer.Choices)
-	if rows == nil {
-		return b.say(ctx, to, answer.Text)
+	text, marks := format(answer.Parts(rows != nil))
+	if rows == nil && marks == nil {
+		return b.say(ctx, to, text)
 	}
-	sent, err := b.Client.send(ctx, b.Owner, to, answer.Short(), rows...)
+	sent, err := b.Client.show(ctx, b.Owner, to, text, marks, rows)
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		log.Print("telegram: no buttons: ", err)
+		log.Print("telegram: without buttons and marks: ", err)
 		return b.say(ctx, to, answer.Text)
 	}
-	if question := answer.Choices[0].To; question != "" {
-		now.asked[to.topic] = asked{question, sent}
+	if rows != nil && answer.Choices[0].To != "" {
+		now.asked[to.topic] = asked{answer.Choices[0].To, sent}
 	}
 	return ctx.Err()
 }

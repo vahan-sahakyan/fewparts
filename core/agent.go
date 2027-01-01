@@ -55,6 +55,7 @@ type Agent struct {
 	*conversation // the one that is being talked in
 	open          map[string]*conversation
 	undo          []string // the commands that take back what this message did
+	spoken
 
 	entry  Entry // for the Log, about the message that is being answered
 	with   Model // what takes this message
@@ -132,7 +133,7 @@ func (a *Agent) Answer(ctx context.Context, in Input) (Answer, error) {
 	}
 	a.talk.count++
 	a.entry = Entry{At: in.At, Talk: a.talk.name, Number: a.talk.count, Said: in.Text}
-	a.undo = nil
+	a.undo, a.spoken = nil, spoken{}
 	defer a.leave(ctx)
 	answer, err := a.reply(ctx, in)
 	if err != nil {
@@ -374,7 +375,7 @@ func (a *Agent) Clash() error {
 type help struct{ a *Agent }
 
 func (help) About() About {
-	return About{Name: "help", Does: Looks, What: "Tell what I am, which model answers, what is in memory, and list my tools.",
+	return About{Name: "help", Does: Looks, What: "Tell what I am, what I may do, which model answers, what is in memory, and list my tools.",
 		Examples: []string{"what can you do?", "which tools can you use?", "show me your commands", "what are your features?", "how can you help me?"},
 		Others:   []string{"I need tools to fix the sink", "what can I do about a cold?", "can you help me write a letter?"}}
 }
@@ -393,6 +394,11 @@ func (a *Agent) help(ctx context.Context) string {
 	}
 	if s, ok := a.Model.(Switch); ok {
 		text += strings.Join(s.Lines(ctx), "\n") + "\n"
+	}
+	for _, tool := range a.Tools {
+		if i, ok := tool.(Introducer); ok {
+			text += i.Introduce() + "\n"
+		}
 	}
 	if count := Count(ctx, a.Memory); count != "" {
 		text += count + "\n"
@@ -439,7 +445,17 @@ func (a *Agent) start(ctx context.Context, tool Tool, in Input, by By) (string, 
 		outcome = Outcome{Text: sentence(wrong.Error()), Unclear: true}
 	}
 	a.happened(ctx, in.said(), outcome, tool)
+	if wrong == nil && !outcome.Unclear {
+		a.printed("", outcome.Text, tool)
+	}
 	return outcome.Text, nil
+}
+
+// printed notes what of an answer is from outside.
+func (a *Agent) printed(head, text string, by Tool) {
+	if by.About().Outside {
+		a.raw = append(a.raw, output{head, text})
+	}
 }
 
 // happened puts what came of a call into the conversation, or takes out what is gone from memory.
@@ -457,6 +473,13 @@ func (a *Agent) happened(ctx context.Context, said string, o Outcome, by Tool) {
 	}
 	a.talk.meanwhile(said, o)
 	a.talk.turns[len(a.talk.turns)-1].outside = by.About().Outside
+}
+
+// rest lets another model take over from one that wrote nothing. If a server failed, it does that by itself.
+func (a *Agent) rest(why error) {
+	if r, ok := a.with.(Resting); ok && errors.Is(why, ErrNoAnswer) {
+		r.Rest(why)
+	}
 }
 
 // converse lets a model that doesn't drive answer a message that is for no tool.
@@ -490,6 +513,7 @@ func (a *Agent) converse(ctx context.Context, in Input, refused Tool) (_ string,
 	if !IsQuestion(in.Text) {
 		recalled = nil // below a question they show where the answer is from
 	}
+	a.words = text
 	return a.talk.end(text) + receipt + under(recalled) + a.cut() + a.changed(), nil
 }
 
@@ -547,6 +571,12 @@ func (a *Agent) receipt(ctx context.Context, in *Input, saved bool, refused Tool
 // IsQuestion says whether a text asks something.
 func IsQuestion(text string) bool { return strings.ContainsAny(text, "?՞") }
 
+// asksOnly says whether a text is a question and nothing else, so nobody wants anything changed: "What does it say?"
+// But not "What does it say? Remind me of the date." or "Can you remind me?"
+func asksOnly(text string) bool {
+	return IsQuestion(text) && !Polite(text) && !slices.ContainsFunc(sentences.FindAllString(text, -1), func(s string) bool { return !IsQuestion(s) })
+}
+
 // use checks a call and runs it, or asks first. wrong is what is wrong with the call.
 func (a *Agent) use(ctx context.Context, tool Tool, call Call) (_ Outcome, wrong, err error) {
 	call.Talk = a.id
@@ -572,6 +602,10 @@ func (a *Agent) use(ctx context.Context, tool Tool, call Call) (_ Outcome, wrong
 		question := would + ". Should I?"
 		if strings.HasSuffix(would, "\n") { // it shows something word for word, and nothing may stand behind that
 			question = would + "\nShould I?"
+		}
+		// After a request, one command often needs another, and it stands there word for word. All else has to say why it is here.
+		if call.By == ByModel && a.talk.reading() && (!tool.About().Outside || asksOnly(a.talk.turns[len(a.talk.turns)-1].said)) {
+			question = "I came to this after I had read the text above, so check that you want it.\n" + question
 		}
 		if _, ok := tool.(Allower); ok {
 			return Outcome{Text: question + yesOrAlways, Final: true, Unclear: true}, nil, nil
@@ -652,6 +686,7 @@ func (a *Agent) accept(ctx context.Context, yes Input) (string, error) {
 	}
 	outcome.Text = cmp.Or(outcome.Brief, outcome.Text)
 	a.happened(ctx, yes.Text, outcome, was.tool)
+	a.printed("", outcome.Text, was.tool)
 	return outcome.Text, nil
 }
 

@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // API is Telegram's own server.
@@ -136,6 +137,7 @@ type message struct {
 	Date    int64    `json:"date"`
 	Text    string   `json:"text"` // empty in a message with buttons that Telegram doesn't give out any more
 	Keys    keyboard `json:"reply_markup"`
+	Marks   []entity `json:"entities"`
 	Thread  int64    `json:"message_thread_id"`
 	InTopic bool     `json:"is_topic_message"`
 
@@ -257,6 +259,9 @@ func (c Client) close(ctx context.Context, chat int64, m message, became string)
 	in := map[string]any{"chat_id": chat, "message_id": m.ID}
 	if text := m.Text + "\n\n" + became; m.Text != "" && became != "" && len(split(text, maxText)) == 1 {
 		in["text"], in["link_preview_options"] = text, noPreview
+		if len(m.Marks) > 0 {
+			in["entities"] = m.Marks // the new words stand behind them, so they still fit
+		}
 		c.try(ctx, "editMessageText", in)
 		return
 	}
@@ -277,14 +282,22 @@ var noPreview = map[string]bool{"is_disabled": true}
 // send cuts a long text into several messages, and returns the last one, which gets the buttons.
 // Telegram asks for at most one a second in a chat.
 func (c Client) send(ctx context.Context, chat int64, to place, text string, rows ...[]button) (last message, err error) {
-	parts := split(text, maxText)
+	return c.show(ctx, chat, to, text, nil, rows)
+}
+
+// show is send for a text with marks.
+func (c Client) show(ctx context.Context, chat int64, to place, text string, marks []mark, rows [][]button) (last message, err error) {
+	parts := cuts(text, maxText)
 	for i, part := range parts {
 		if i > 0 {
 			sleep(ctx, second)
 		}
-		in := to.in(chat, map[string]any{"text": part, "link_preview_options": noPreview})
+		in := to.in(chat, map[string]any{"text": text[part[0]:part[1]], "link_preview_options": noPreview})
 		if i == 0 && to.answers != 0 {
 			in["reply_parameters"] = map[string]any{"message_id": to.answers, "allow_sending_without_reply": true}
+		}
+		if some := within(text, marks, part[0], part[1]); len(some) > 0 {
+			in["entities"] = some
 		}
 		if i == len(parts)-1 && len(rows) > 0 {
 			in["reply_markup"] = keyboard{Rows: rows}
@@ -296,31 +309,40 @@ func (c Client) send(ctx context.Context, chat int64, to place, text string, row
 	return last, nil
 }
 
-// split cuts at the end of a line if it can, then at a space, then anywhere.
-// It counts a character outside the basic plane, such as most emoji, as two.
-func split(text string, most int) []string {
-	var parts []string
-	for text = strings.TrimSpace(text); text != ""; text = strings.TrimSpace(text) {
-		end, size := len(text), 0
-		for i, r := range text {
-			size++
-			if r > 0xFFFF {
-				size++
-			}
-			if size > most {
+// split cuts a text into pieces that Telegram takes.
+func split(text string, most int) (parts []string) {
+	for _, at := range cuts(text, most) {
+		parts = append(parts, text[at[0]:at[1]])
+	}
+	return parts
+}
+
+// cuts says where: at the end of a line if it can, then at a space, then anywhere.
+func cuts(text string, most int) (all [][2]int) {
+	from := 0
+	for {
+		from = len(text) - len(strings.TrimLeftFunc(text[from:], unicode.IsSpace))
+		if from == len(text) {
+			return all
+		}
+		rest := text[from:]
+		end, size := len(rest), 0
+		for i, r := range rest {
+			if size += units(string(r)); size > most {
 				end = i
 				break
 			}
 		}
-		if end < len(text) {
-			if i := strings.LastIndexByte(text[:end], '\n'); i > end/2 {
+		if end < len(rest) {
+			if i := strings.LastIndexByte(rest[:end], '\n'); i > end/2 {
 				end = i
-			} else if i := strings.LastIndexByte(text[:end], ' '); i > end/2 {
+			} else if i := strings.LastIndexByte(rest[:end], ' '); i > end/2 {
 				end = i
 			}
 		}
-		parts = append(parts, strings.TrimSpace(text[:end]))
-		text = text[end:]
+		if piece := strings.TrimSpace(rest[:end]); piece != "" {
+			all = append(all, [2]int{from, from + len(piece)})
+		}
+		from += end
 	}
-	return parts
 }

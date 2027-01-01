@@ -10,6 +10,67 @@ type Answer struct {
 	Text    string   // all of it, for a way in that has nothing but text
 	Choices []Choice // what the person can answer to it, for a way in that has buttons or a menu. They may always type instead
 	typed   string   // the part of Text that says how to type what Choices offers
+	spoken
+}
+
+// spoken is what the model and the tools contributed to an answer, word for word.
+type spoken struct {
+	words string
+	raw   []output
+}
+
+// output is what a tool said about the world outside, see About.Outside.
+type output struct{ head, text string }
+
+// Part is a piece of an answer, for a way in that can show more than plain text.
+type Part struct {
+	Text string
+	Kind Kind
+}
+
+// Kind says where a Part is from.
+type Kind int
+
+const (
+	Plain   Kind = iota // from the program
+	Written             // from the model. It may be Markdown
+	Printed             // from a command, a file or whatever else a tool has read
+)
+
+// Parts is the whole Text, or the Short one, in pieces.
+func (a Answer) Parts(short bool) (all []Part) {
+	rest, words, raw := a.Text, a.words, a.raw
+	if short {
+		rest = a.Short()
+	}
+	add := func(text string, kind Kind) {
+		if text != "" {
+			all = append(all, Part{text, kind})
+		}
+	}
+	for {
+		w, o := -1, -1
+		if words != "" {
+			w = strings.Index(rest, words)
+		}
+		if len(raw) > 0 {
+			o = strings.Index(rest, raw[0].head+raw[0].text)
+		}
+		switch {
+		case w >= 0 && (o < 0 || w < o):
+			add(rest[:w], Plain)
+			add(words, Written)
+			rest, words = rest[w+len(words):], ""
+		case o >= 0:
+			o += len(raw[0].head)
+			add(rest[:o], Plain)
+			add(raw[0].text, Printed)
+			rest, raw = rest[o+len(raw[0].text):], raw[1:]
+		default:
+			add(rest, Plain)
+			return all
+		}
+	}
 }
 
 // Short is the Text for a way in that shows the Choices.
@@ -44,7 +105,7 @@ const (
 
 // choices finds out what the person can answer to a text.
 func (a *Agent) choices(text string) Answer {
-	answer := Answer{Text: text}
+	answer := Answer{Text: text, spoken: a.spoken}
 	switch o := a.offer; {
 	case o != nil && o.id == "": // it is new, so the text asks for it
 		o.id = rand.Text()

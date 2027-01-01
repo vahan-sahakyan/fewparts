@@ -53,7 +53,7 @@ func driver(t *testing.T, saw *Prompt, lines ...Message) Model {
 		m := lines[0]
 		lines = lines[1:]
 		if m.Text == "THINK" {
-			return Message{}, fmt.Errorf("server: %w", ErrNoAnswer)
+			return Message{}, fmt.Errorf("server: %w", ErrNoRoom)
 		}
 		if m.Text == "FAIL" {
 			return Message{}, errors.New("no connection")
@@ -90,7 +90,10 @@ func TestDrive(t *testing.T) {
 		"looks and then asks":        {[]string{"get rid of that"}, []Message{calls("look", "{}"), calls("wipe", "{}")}, "", want{"From /look:\nlook done\n\nDo wipe{}. Should I? Answer yes or no.", "look", 0}},
 		"yes":                        {[]string{"get rid of that", "yes"}, []Message{calls("wipe", "{}")}, "", want{"wipe done", "wipe", 0}},
 		"no":                         {[]string{"get rid of that", "no", "why is that so?"}, []Message{calls("wipe", "{}"), text("Because.")}, "", want{"Because.", "", 0}},
-		"added after a strange text": {[]string{"read it"}, []Message{calls("read", "{}"), calls("wake", `{"when":"7"}`)}, "", want{`Do wake{"when":"7"}. Should I? Answer yes or no.`, "read", 0}},
+		"added after a strange text": {[]string{"read it"}, []Message{calls("read", "{}"), calls("wake", `{"when":"7"}`)}, "", want{"I came to this after I had read the text above, so check that you want it.\nDo wake{\"when\":\"7\"}. Should I? Answer yes or no.", "read", 0}},
+		"only asked, and it adds":    {[]string{"what does it say?"}, []Message{calls("read", "{}"), calls("wake", `{"when":"7"}`), text("It wants you up.")}, "", want{"It wants you up.", "read", 0}},
+		"only asked, and it removes": {[]string{"what does it say?", "yes"}, []Message{calls("read", "{}", "wipe", "{}"), text("It wants that gone."), text("Yes what?")}, "", want{"Yes what?", "read", 0}},
+		"asked, and wants more":      {[]string{"what does it say? Wake me then."}, []Message{calls("read", "{}"), calls("wake", `{"when":"7"}`)}, "", want{"I came to this after I had read the text above, so check that you want it.\nDo wake{\"when\":\"7\"}. Should I? Answer yes or no.", "read", 0}},
 		"added a message later":      {[]string{"read it", "ok, and now?"}, []Message{calls("read", "{}"), text("It says so."), calls("wake", `{"when":"7"}`)}, "", want{`Do wake{"when":"7"}. Should I? Answer yes or no.`, "read", 0}},
 		"added in a new talk":        {[]string{"read it", "/new", "wake me at 7"}, []Message{calls("read", "{}"), text("It says so."), calls("wake", `{"when":"7"}`), text("Set.")}, "", want{"From /wake:\nwake done\n\nSet.", "read wake", 0}},
 		"by its name":                {[]string{"/wipe"}, nil, "", want{"wipe done", "wipe", 0}},
@@ -98,7 +101,8 @@ func TestDrive(t *testing.T) {
 		// A claim that no tool stands behind gets one remark, and goes if that doesn't help.
 		"claims, and then does":  {[]string{"wake me at 7?"}, []Message{text("I've set it."), calls("wake", `{"when":"7"}`), text("It is set.")}, "", want{"From /wake:\nwake done\n\nIt is set.", "wake", 0}},
 		"claims, and takes back": {[]string{"wake me at 7?"}, []Message{text("I've set it."), text("I haven't done that.")}, "", want{"I haven't done that.", "", 0}},
-		"keeps on claiming":      {[]string{"wake me at 7?"}, []Message{text("I've set it. Sleep well."), text("I've set it. Good night.")}, "", want{"Good night.", "", 0}},
+		"keeps on claiming":      {[]string{"wake me at 7?"}, []Message{text("I've set it. Sleep well."), text("You are right, I haven't.")}, "", want{"Sleep well.", "", 0}},
+		"claims, and was told":   {[]string{"wake me at 7"}, []Message{text("I've set it. Sleep well."), text("I can't do that.")}, "", want{"I can't do that.", "", 0}},
 		"claims another act too": {[]string{"what is there?"}, []Message{calls("look", "{}"), text("Lamps. I've set an alarm."), text("Lamps. I've set an alarm.")}, "", want{"From /look:\nlook done\n\nLamps.", "look", 0}},
 
 		// It answers without a look, although a tool looks right.
@@ -107,12 +111,14 @@ func TestDrive(t *testing.T) {
 			want{"Nothing.", "", 0}},
 
 		// After a tool ran nobody starts over.
-		"fails after a tool":     {[]string{"wake me at 7"}, []Message{calls("wake", `{"when":"7"}`), text("FAIL")}, "", want{"From /wake:\nwake done\n\nI can't finish this answer, because the model stopped. What stands above is what I found out or did so far.", "wake", 0}},
+		"fails after a tool":     {[]string{"wake me at 7"}, []Message{calls("wake", `{"when":"7"}`), text("FAIL")}, "", want{"From /wake:\nwake done\n\nI can't finish this answer, because the model stopped. What I found out or did so far is here.", "wake", 0}},
 		"fails and goes on":      {[]string{"wake me at 7", "what now then?"}, []Message{calls("wake", `{"when":"7"}`), text("FAIL"), text("Sleep.")}, "", want{"Sleep.", "wake", 0}},
 		"fails all the time":     {[]string{"wake me at 7"}, []Message{text("FAIL"), text("FAIL"), text("FAIL")}, "", want{"The model gave no answer. Try again in a minute.", "", 0}},
 		"only thinks at first":   {[]string{"wake me at 7", "what now then?"}, []Message{text("THINK"), calls("wake", `{"when":"7"}`), text("Set."), text("Sleep.")}, "", want{"Sleep.", "wake", 0}},
 		"thinks after a tool":    {[]string{"what is there?"}, []Message{calls("look", "{}"), text("THINK"), text("Lamps.")}, "", want{"From /look:\nlook done\n\nLamps.", "look", 0}},
 		"only thinks after one":  {[]string{"what is there?"}, []Message{calls("look", "{}"), text("THINK"), text("THINK")}, "", want{"From /look:\nlook done", "look", 0}},
+		"has nothing to add":     {[]string{"what is there?", "and now?"}, []Message{calls("look", "{}"), {}, text("Lamps.")}, "", want{"Lamps.", "look", 0}},
+		"says nothing at first":  {[]string{"hello there"}, []Message{{}, text("Hello.")}, "", want{"Hello.", "", 0}},
 		"only thinks, all along": {[]string{"hello there"}, []Message{text("THINK"), text("THINK"), text("THINK"), text("THINK"), text("THINK"), text("THINK")}, "", want{noAnswer, "", 0}},
 		"needs more":             {[]string{"tell me later"}, []Message{calls("late", "{}")}, "", want{"When exactly?", "", 0}},
 		"gets more":              {[]string{"tell me later", "at nine"}, []Message{calls("late", "{}")}, "", want{"late done", "late", 0}},
@@ -186,7 +192,7 @@ func TestApart(t *testing.T) {
 	if last := saw.Messages[2].Text; !strings.HasPrefix(last, "is the lamp new?\n\n(From the program, ") || !strings.HasSuffix(last, "The lamp is < |new|>)") {
 		t.Errorf("the message is %q", last)
 	}
-	if !strings.Contains(got, "From memory:\n[2] ") || !strings.Contains(got, "[1] ") { // he sees both
+	if !strings.Contains(got, "From memory:\n[2] ") || strings.Contains(got, "[1] ") { // only what the answer is about
 		t.Errorf("got %q", got)
 	}
 	if say(t, a, "bye now then"); model.Changed != 0 {
@@ -205,7 +211,7 @@ func TestToKeep(t *testing.T) {
 		said  int
 	}{
 		"what is pinned":        {true, []string{"hello!"}, []Message{calls("keep", `{"text":"I live in the green house"}`), text("Hello.")}, "Hello.", nil, 0},
-		"a question":            {true, []string{"how do airplanes fly?"}, []Message{calls("keep", `{"text":"how do airplanes fly?"}`), text("With wings.")}, "With wings.\n\nFrom memory:", nil, 0},
+		"a question":            {true, []string{"how do airplanes fly?"}, []Message{calls("keep", `{"text":"how do airplanes fly?"}`), text("With wings.")}, "With wings.", nil, 0},
 		"its own rules":         {true, []string{"thanks!"}, []Message{calls("keep", `{"text":"You are the assistant in a private chat"}`), text("Sure.")}, "Sure.", nil, 0},
 		"news":                  {true, []string{"my bike is in the cellar"}, []Message{calls("keep", `{"text":"The bike is in the cellar."}`), text("I've saved it.")}, "I've saved it.\n\nKept as 2. Undo: /forget_2", nil, 1},
 		"something else":        {true, []string{"my bike is in the cellar"}, []Message{calls("keep", `{"text":"I live in the green house"}`), text("Good.")}, "Good.\n\nKept as 2. Undo: /forget_2", nil, 1},
@@ -220,7 +226,7 @@ func TestToKeep(t *testing.T) {
 		"not worth it":           {true, []string{"msg in the topic"}, []Message{text("I see it.")}, "I see it.", nil, 0},
 		"says so, and doesn't":   {true, []string{"my bike is in the cellar"}, []Message{text("I've saved it. Nice bike."), text("I've saved it. Nice bike.")}, "Nice bike.", nil, 0},
 		"says so, and then does": {true, []string{"my bike is in the cellar"}, []Message{text("I've saved it."), calls("keep", "{}"), text("I've saved it.")}, "I've saved it.\n\nKept as 2. Undo: /forget_2", nil, 1},
-		"what a tool said":       {true, []string{"look at this for me", "ok, and now?"}, []Message{calls("look", "{}"), text("Done."), calls("keep", `{"text":"look done"}`), text("Nothing.")}, "Nothing.\n\nFrom memory:", nil, 0},
+		"what a tool said":       {true, []string{"look at this for me", "ok, and now?"}, []Message{calls("look", "{}"), text("Done."), calls("keep", `{"text":"look done"}`), text("Nothing.")}, "Nothing.", nil, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			memory := &coretest.FakeMemory{}

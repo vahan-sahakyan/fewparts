@@ -38,6 +38,7 @@ const usage = `usage:
   fewparts say TEXT     say one thing and print the reply
   fewparts serve        the Telegram bot, if there is one, and HTTP on FEWPARTS_ADDR
   fewparts telegram     connect a Telegram bot that answers only you
+  fewparts hands        show who runs the commands, and what that one may do
   fewparts checks       run every check from FEWPARTS_CHECKS once and show what comes out
   fewparts backup DIR   write a checked copy of the memory into DIR and keep the newest 7
   fewparts back         make the memory fit the version before this one. Stop the service first
@@ -64,6 +65,7 @@ settings, from the environment:
   REMIND_ALARM    systemd: the system wakes the program for the next reminder. Empty: the program does it itself
   FEWPARTS_CHECKS the looks at this machine that it may take, see recipes/checks.md (~/.config/fewparts-checks.json, if there is one)
   COMMANDS        on: it may run any command there, after your yes to each, see recipes/commands.md. Empty: none. It needs HANDS
+  READ_FREELY     on: a command that only looks needs no yes. It runs where the system forbids everything else, which needs bubblewrap. Empty: each one needs a yes
   HANDS           who runs them. lab@127.0.0.1: another user, over SSH
   HANDS_KEY       the private key for that SSH (~/.config/fewparts-hands)
   TZ              your time zone, for example Europe/Paris, if the server runs on another
@@ -115,6 +117,9 @@ func run(ctx context.Context, args []string) error {
 		}
 	}
 
+	if command == "hands" && text == "" {
+		return tryHands(ctx, os.Stdout, commands, home)
+	}
 	if command == "checks" && text == "" { // it leaves the memory alone
 		return tryChecks(ctx, os.Stdout, checks)
 	}
@@ -187,6 +192,16 @@ func run(ctx context.Context, args []string) error {
 
 	if err := clash(checks); err != nil {
 		return err
+	}
+	if commands != nil && command != "backup" {
+		why := know(ctx, commands, home)
+		for try := 1; command == "serve" && commands.User.Name == "" && try < 10 && ctx.Err() == nil; try++ { // after a boot, SSH may come later
+			time.Sleep(3 * time.Second)
+			why = know(ctx, commands, home)
+		}
+		if why != nil {
+			log.Print("COMMANDS: ", why)
+		}
 	}
 
 	switch {
@@ -289,6 +304,42 @@ func pickCommands(key string) (*tools.Run, error) {
 		return nil, errors.New("COMMANDS needs HANDS, another user without rights, like lab@127.0.0.1, see recipes/commands.md")
 	}
 	return &tools.Run{As: to, Hands: hands.SSH{To: to, Key: env("HANDS_KEY", key), Time: time.Minute, Whole: true}}, nil
+}
+
+// know lets the tool for commands find out from the system who it is and what it may do. What doesn't work is no
+// reason to stop: then every command needs a yes.
+func know(ctx context.Context, r *tools.Run, home string) error {
+	me, err := user.Current()
+	if err != nil {
+		return err
+	}
+	// The bot waits for this, so both look at the same time.
+	var reading hands.Hands
+	var why error
+	var both sync.WaitGroup
+	if os.Getenv("READ_FREELY") == "on" {
+		both.Go(func() { reading, why = hands.FindReading(ctx, r.Hands) })
+	}
+	r.User = tools.FindUser(ctx, r.Hands, me.Username, home)
+	both.Wait()
+	switch {
+	case r.User.Name == "":
+		return fmt.Errorf("no answer from %s", r.As)
+	case why != nil:
+		return fmt.Errorf("READ_FREELY: there is no safe way for it here, so every command needs a yes: %w", why)
+	}
+	r.Reading = reading
+	return nil
+}
+
+// tryHands shows what the tool for commands knows about itself, for the person who sets it up.
+func tryHands(ctx context.Context, out io.Writer, r *tools.Run, home string) error {
+	if r == nil {
+		return errors.New("COMMANDS is off")
+	}
+	err := know(ctx, r, home)
+	fmt.Fprintln(out, r.Introduce())
+	return err
 }
 
 // loadChecks reads the list for this machine. Without a setting, there may be none.

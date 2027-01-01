@@ -90,7 +90,7 @@ func TestFailures(t *testing.T) {
 		"no answer":    {func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte(`{"choices":[]}`)) }, "no answer"},
 		"only thought": {func(w http.ResponseWriter, _ *http.Request) {
 			w.Write([]byte(`{"choices":[{"finish_reason":"length","message":{"role":"assistant","content":"","reasoning_content":"Hm. Well"}}]}`))
-		}, "no answer: it reached the limit of the server"},
+		}, "no answer: it used up its room"},
 		"too slow": {func(_ http.ResponseWriter, r *http.Request) { time.Sleep(200 * time.Millisecond) }, "deadline"},
 	} {
 		t.Run(name, func(t *testing.T) {

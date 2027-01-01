@@ -81,7 +81,7 @@ func (c Client) Next(ctx context.Context, p core.Prompt) (core.Message, error) {
 	cut := out.Choices[0].Finish == "length"
 	switch {
 	case strings.TrimSpace(m.Text) == "" && len(m.Calls) == 0 && cut:
-		return core.Message{}, fmt.Errorf("%w: it reached the limit of the server while it was thinking", core.ErrNoAnswer)
+		return core.Message{}, core.ErrNoRoom
 	case strings.TrimSpace(m.Text) == "" && len(m.Calls) == 0:
 		return core.Message{}, core.ErrNoAnswer
 	case cut && len(m.Calls) == 0:

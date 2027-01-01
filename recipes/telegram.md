@@ -126,12 +126,12 @@ Good to know:
 
 ## Another messenger
 
-`core/` knows nothing about Telegram. For Slack, Signal or anything else, write a package next to `telegram/` that
+`core/` knows nothing about Telegram. [Slack](slack.md) is the second one. For Signal or anything else, write a package next to them that
 
 1. receives messages, and lets through only yours,
-2. keeps one `*core.Agent` and calls its `Reply` with the text, the time, a key that stays the same when a message is delivered again, and a name for the conversation. In Slack that would be the thread. The name can be anything, as long as it begins with the messenger's own.
+2. keeps one `*core.Agent` and calls its `Reply` with the text, the time, a key that stays the same when a message is delivered again, and a name for the conversation. The name can be anything, as long as it begins with the messenger's own.
    If it has buttons or a menu, it calls `Answer` in place of `Reply`, and shows its `Choices`,
 3. sends the reply, and tells the messenger that the message is done only after that, if it allows it,
 4. gives `remind.Worker` a function that sends a text to a conversation and returns an error if it did not arrive, if you want reminders there.
 
-Then start it in `main.go`, next to the Telegram bot. No other messenger was built or tested yet.
+Then start it in `bot.go`, next to the other two.

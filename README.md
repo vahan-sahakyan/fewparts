@@ -63,7 +63,7 @@ The program keeps a strong model honest, too:
 - **It claims nothing that no tool did.** Such a sentence gets a remark, and goes if that doesn't help.
 - **Taking something away needs your yes**, for exactly the call that you see. The program asks, not the model. After a tool brought in text that others wrote, adding something needs a yes as well, because such a text can talk a model into things.
 
-How good is yours? `go test -v -run 'Drive$|Crowd' ./measure` counts it. `TOOL_CALLS=on` lets the model at `MODEL_URL` call tools as well.
+How good is yours? `FULL=on go test -v -run 'Drive$|Crowd' ./measure` counts it, in half an hour or so. After a change of the program, `go test -v -run Quick ./measure` is enough: 21 messages, and never more than 10 minutes. `TOOL_CALLS=on` lets the model at `MODEL_URL` call tools as well.
 
 ## Write a tool
 

@@ -103,10 +103,20 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+// stand takes the place of the model, so that a test can look at the quick check itself.
+var stand core.Model
+
+// model is the one to measure. The long tests take an hour and more, so they don't start by accident.
 func model(t *testing.T) core.Model {
+	if stand != nil {
+		return stand
+	}
 	url := os.Getenv("MODEL_URL")
 	if url == "" {
 		t.Skip("MODEL_URL is not set")
+	}
+	if t.Name() != "TestQuick" && os.Getenv("FULL") != "on" {
+		t.Skip("this one is long, and for a new model. TestQuick is for a new version of the program. FULL=on starts it anyway")
 	}
 	return llm.Client{URL: url, Name: os.Getenv("MODEL_NAME"), Key: os.Getenv("MODEL_KEY"), Timeout: 5 * time.Minute}
 }

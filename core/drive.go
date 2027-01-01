@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -177,7 +178,10 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 			if strings.TrimSpace(text) == "" && len(shown)+len(a.raw) == 0 {
 				text = "I haven't done anything."
 			}
-			a.talk.rewrite(text)
+			if a.talk.rewrite(text); copied(text, shown) { // as if the model had nothing to add
+				text = ""
+				a.talk.silence()
+			}
 			below := receipt()
 			if len(ran) == 0 && !a.Keep { // else the model has decided, and no mark says enough
 				below = a.receipt(ctx, &in, false, nil)
@@ -486,6 +490,35 @@ func (a *Agent) remark(text string, in Input, ran []string, hint Tool) string {
 		return "(A remark from the program. The person sees neither this nor your answer above. You answered without a look. The tool \"" + hint.About().Name + "\" may be right for this. If a tool helps, call it now. If not, answer the message of the person again.)"
 	}
 	return ""
+}
+
+// copied says whether an answer is mostly a list that the person already has above it. A model that writes one again
+// gives the entries other numbers, and then "forget 4" means another one. Who picks a few out of many, or adds them up, does
+// something else.
+func copied(answer string, shown []string) bool {
+	entries := slices.DeleteFunc(strings.Split(strings.Join(shown, "\n"), "\n"), func(l string) bool { return len(Words(l)) < 2 })
+	lines := slices.DeleteFunc(strings.Split(answer, "\n"), func(l string) bool { return strings.TrimSpace(l) == "" })
+	same := 0
+	for _, line := range lines {
+		words := Words(numbered.ReplaceAllString(line, ""))
+		if i := slices.IndexFunc(entries, func(e string) bool { return len(words) > 1 && inOrder(words, Words(e)) }); i >= 0 {
+			entries = slices.Delete(entries, i, i+1)
+			same++
+		}
+	}
+	return same > 2 && 2*same >= len(lines) && same > 2*len(entries)
+}
+
+var numbered = regexp.MustCompile(`^\s*[0-9]+[.)]\s`)
+
+// inOrder says whether all words stand in a text, in the same order.
+func inOrder(words, text []string) bool {
+	for _, w := range text {
+		if len(words) > 0 && w == words[0] {
+			words = words[1:]
+		}
+	}
+	return len(words) == 0
 }
 
 // used returns the items that an answer without a tool shares a word with. The others were only at hand, and say nothing

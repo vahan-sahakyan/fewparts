@@ -23,7 +23,7 @@ you ──> way in ──────> loop ──────> model
                          └────────> reminders  the same file, and an alarm that wakes the program
 ```
 
-The program in `main.go` is an assistant built from these parts. It runs at home, talks over Telegram, remembers what you tell it, looks at its server and reminds you of things.
+The program in `main.go` is an assistant built from these parts. It runs at home, talks over Telegram or Slack, remembers what you tell it, looks at its server and reminds you of things.
 
 ## Try it
 
@@ -118,7 +118,7 @@ Add it to the list in `main.go`, and test it with `coretest.Tool`. It works with
 | `llm/` | Any server with an OpenAI-style API: llama.cpp, Ollama, paid services. And a line of them, the best one first |
 | `sqlite/` | Memory in one file: search, conversations, schema changes, backups |
 | `jsonl/` | Whole conversations as text files, to look up [why an answer was bad](recipes/conversations.md). Off until you want it |
-| `telegram/`, `bot.go`, `web.go` | Ways in |
+| `telegram/`, `slack/`, `bot.go`, `web.go` | Ways in. `pieces/` cuts what is too long for one message |
 | `measure/` | How good are your models at this, on your machine? |
 | `main.go` | Settings, and the lines that pick the parts |
 | `run/`, `deploy.sh` | systemd units and the deploy script |
@@ -134,7 +134,7 @@ sh deploy.sh user@host      # GOARCH=arm64 sh deploy.sh user@host for ARM
 It needs SSH access and systemd, and no root. The first run makes a random token in `~/.config/fewparts.env` on the server,
 and tells you the one `sudo` command that lets the program start at boot. Backups run every night and before each deploy.
 
-[Connect a Telegram bot](recipes/telegram.md) to talk to it from your phone. Nothing has to be opened to the internet for that.
+[Connect a Telegram bot](recipes/telegram.md) to talk to it from your phone, or [a Slack app](recipes/slack.md) for a thread per conversation. Nothing has to be opened to the internet for that.
 Other programs use HTTP, on `127.0.0.1:8080` of the server:
 
 ```sh
@@ -147,7 +147,7 @@ Add `"talk":"garden"` to have a conversation apart from the others. Any name wil
 ## What a swap looks like
 
 [PostgreSQL instead of SQLite](recipes/postgres.md) is one new file and one changed line in `main.go`. It passes the same test.
-A bigger model is `DRIVER_URL` and `DRIVER_CONTEXT`. Another messenger is a package like `telegram/` that calls `Agent.Reply`.
+A bigger model is `DRIVER_URL` and `DRIVER_CONTEXT`. Another messenger is a package like `telegram/` or `slack/` that calls `Agent.Reply`.
 
 What wakes the program for a reminder swaps too. It wakes itself unless you set `REMIND_ALARM=systemd`. An alarm only knows the next time, never what for,
 and the program looks at what is due when it starts and once a minute anyway. So an alarm that fails makes a reminder late, and never loses it.

@@ -15,30 +15,108 @@ import (
 
 	"github.com/vahan-sahakyan/fewparts/core"
 	"github.com/vahan-sahakyan/fewparts/remind"
+	"github.com/vahan-sahakyan/fewparts/slack"
 	"github.com/vahan-sahakyan/fewparts/telegram"
 )
 
-// startBot starts the way in for a phone, if there is a token for it. stop waits until the bot let go of the memory.
-func startBot(ctx context.Context, a *core.Agent, reminders *remind.Worker) (stop func(), err error) {
-	token := os.Getenv("TELEGRAM_TOKEN")
-	if token == "" {
+// speaks says whether there is a way in that can speak first. Without one, there are no reminders.
+func speaks() bool { return os.Getenv("TELEGRAM_TOKEN") != "" || os.Getenv("SLACK_BOT_TOKEN") != "" }
+
+// startBots starts the messengers that there is a token for. stop waits until they let go of the memory.
+func startBots(ctx context.Context, newAgent func() *core.Agent, reminders *remind.Worker) (stop func(), err error) {
+	if !speaks() {
 		return func() {}, nil
 	}
+	var phone, desk remind.Say
+	var all []func(context.Context)
+	if os.Getenv("TELEGRAM_TOKEN") != "" {
+		bot, err := telegramBot(newAgent())
+		if err != nil {
+			return nil, err
+		}
+		phone, all = bot.Say, append(all, bot.Run)
+	}
+	if os.Getenv("SLACK_BOT_TOKEN") != "" {
+		bot, err := slackBot(newAgent())
+		if err != nil {
+			return nil, err
+		}
+		desk, all = bot.Say, append(all, bot.Run)
+	}
+	// A reminder goes back to where it was set. If that messenger is gone, it goes to the other one.
+	reminders.Say = func(ctx context.Context, talk, text string) (string, error) {
+		ctx, cancel := context.WithTimeout(ctx, time.Minute) // while one is out of reach, the other one's reminders go on
+		defer cancel()
+		if desk != nil && (phone == nil || slack.Here(talk)) {
+			return desk(ctx, talk, text)
+		}
+		return phone(ctx, talk, text)
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	var running sync.WaitGroup
+	for _, run := range append(all, reminders.Run) {
+		running.Go(func() { run(ctx) })
+	}
+	return func() { cancel(); running.Wait() }, nil
+}
+
+func slackBot(a *core.Agent) (b slack.Bot, err error) {
+	client, err := slack.NewClient(env("SLACK_URL", slack.API), os.Getenv("SLACK_APP_TOKEN"), os.Getenv("SLACK_BOT_TOKEN"))
+	if err != nil {
+		return b, fmt.Errorf("SLACK_APP_TOKEN and SLACK_BOT_TOKEN: %w", err)
+	}
+	owner := os.Getenv("SLACK_OWNER")
+	if owner == "" {
+		return b, errors.New("SLACK_OWNER must be your user in Slack, run: fewparts slack")
+	}
+	return slack.Bot{Client: client, Agent: a, Owner: owner}, nil
+}
+
+func telegramBot(a *core.Agent) (b telegram.Bot, err error) {
+	token := os.Getenv("TELEGRAM_TOKEN")
 	client, err := telegram.NewClient(env("TELEGRAM_URL", telegram.API), token)
 	if err != nil {
-		return nil, fmt.Errorf("TELEGRAM_TOKEN: %w", err)
+		return b, fmt.Errorf("TELEGRAM_TOKEN: %w", err)
 	}
 	owner, err := strconv.ParseInt(os.Getenv("TELEGRAM_OWNER"), 10, 64)
 	if err != nil || owner <= 0 {
-		return nil, errors.New("TELEGRAM_OWNER must be the number of your account, run: fewparts telegram")
+		return b, errors.New("TELEGRAM_OWNER must be the number of your account, run: fewparts telegram")
 	}
-	ctx, cancel := context.WithCancel(ctx)
-	bot := telegram.Bot{Client: client, Agent: a, Owner: owner}
-	var running sync.WaitGroup
-	running.Go(func() { bot.Run(ctx) })
-	reminders.Say = bot.Say
-	running.Go(func() { reminders.Run(ctx) })
-	return func() { cancel(); running.Wait() }, nil
+	return telegram.Bot{Client: client, Agent: a, Owner: owner}, nil
+}
+
+// connectSlack asks for both tokens here, like connectTelegram.
+func connectSlack(ctx context.Context, settings string) error {
+	if _, err := os.Stat(settings); err != nil {
+		return fmt.Errorf("deploy first, that makes the settings file: %w", err)
+	}
+	in := bufio.NewReader(os.Stdin)
+	app, err := askSecret(ctx, in, "App-level token, which begins with xapp- (it stays invisible): ")
+	if err != nil {
+		return err
+	}
+	bot, err := askSecret(ctx, in, "Bot token, which begins with xoxb- (it stays invisible): ")
+	if err != nil {
+		return err
+	}
+	client, err := slack.NewClient(env("SLACK_URL", slack.API), app, bot)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
+	owner, err := slack.Pair(ctx, client, os.Stdout)
+	if errors.Is(err, context.DeadlineExceeded) {
+		return errors.New("nobody sent the code within 10 minutes")
+	}
+	if err != nil {
+		return err
+	}
+	if err := setLines(settings, "SLACK_APP_TOKEN="+app, "SLACK_BOT_TOKEN="+bot, "SLACK_OWNER="+owner); err != nil {
+		return err
+	}
+	fmt.Println("Saved. It starts with: systemctl --user restart fewparts")
+	return nil
 }
 
 // connectTelegram asks for the token here, so that it is in no command, no history and no chat.
@@ -46,7 +124,7 @@ func connectTelegram(ctx context.Context, settings string) error {
 	if _, err := os.Stat(settings); err != nil {
 		return fmt.Errorf("deploy first, that makes the settings file: %w", err)
 	}
-	token, err := askSecret(ctx, "Bot token from @BotFather (it stays invisible): ")
+	token, err := askSecret(ctx, bufio.NewReader(os.Stdin), "Bot token from @BotFather (it stays invisible): ")
 	if err != nil {
 		return err
 	}
@@ -70,7 +148,7 @@ func connectTelegram(ctx context.Context, settings string) error {
 	return nil
 }
 
-func askSecret(ctx context.Context, prompt string) (string, error) {
+func askSecret(ctx context.Context, in *bufio.Reader, prompt string) (string, error) {
 	fmt.Print(prompt)
 	if info, err := os.Stdin.Stat(); err == nil && info.Mode()&os.ModeCharDevice != 0 {
 		if err := stty("-echo"); err != nil {
@@ -85,7 +163,7 @@ func askSecret(ctx context.Context, prompt string) (string, error) {
 	}
 	read := make(chan line, 1)
 	go func() {
-		text, err := bufio.NewReader(os.Stdin).ReadString('\n')
+		text, err := in.ReadString('\n')
 		read <- line{strings.TrimSpace(text), err}
 	}()
 	select {

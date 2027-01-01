@@ -13,7 +13,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
-	"unicode"
+
+	"github.com/vahan-sahakyan/fewparts/pieces"
 )
 
 // API is Telegram's own server.
@@ -317,32 +318,7 @@ func split(text string, most int) (parts []string) {
 	return parts
 }
 
-// cuts says where: at the end of a line if it can, then at a space, then anywhere.
-func cuts(text string, most int) (all [][2]int) {
-	from := 0
-	for {
-		from = len(text) - len(strings.TrimLeftFunc(text[from:], unicode.IsSpace))
-		if from == len(text) {
-			return all
-		}
-		rest := text[from:]
-		end, size := len(rest), 0
-		for i, r := range rest {
-			if size += units(string(r)); size > most {
-				end = i
-				break
-			}
-		}
-		if end < len(rest) {
-			if i := strings.LastIndexByte(rest[:end], '\n'); i > end/2 {
-				end = i
-			} else if i := strings.LastIndexByte(rest[:end], ' '); i > end/2 {
-				end = i
-			}
-		}
-		if piece := strings.TrimSpace(rest[:end]); piece != "" {
-			all = append(all, [2]int{from, from + len(piece)})
-		}
-		from += end
-	}
+// cuts says where.
+func cuts(text string, most int) [][2]int {
+	return pieces.Of(text, most, func(r rune) int { return units(string(r)) })
 }

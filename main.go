@@ -36,8 +36,9 @@ import (
 const usage = `usage:
   fewparts chat         talk to it here
   fewparts say TEXT     say one thing and print the reply
-  fewparts serve        the Telegram bot, if there is one, and HTTP on FEWPARTS_ADDR
+  fewparts serve        the bots, if there are some, and HTTP on FEWPARTS_ADDR
   fewparts telegram     connect a Telegram bot that answers only you
+  fewparts slack        connect a Slack app that answers only you
   fewparts hands        show who runs the commands, and what that one may do
   fewparts checks       run every check from FEWPARTS_CHECKS once and show what comes out
   fewparts backup DIR   write a checked copy of the memory into DIR and keep the newest 7
@@ -70,6 +71,7 @@ settings, from the environment:
   HANDS_KEY       the private key for that SSH (~/.config/fewparts-hands)
   TZ              your time zone, for example Europe/Paris, if the server runs on another
   TELEGRAM_TOKEN, TELEGRAM_OWNER   written by "fewparts telegram"
+  SLACK_APP_TOKEN, SLACK_BOT_TOKEN, SLACK_OWNER   written by "fewparts slack"
 `
 
 func main() {
@@ -99,6 +101,10 @@ func run(ctx context.Context, args []string) error {
 	}
 	if command == "telegram" && text == "" {
 		return connectTelegram(ctx, filepath.Join(home, ".config/fewparts.env"))
+	}
+
+	if command == "slack" && text == "" {
+		return connectSlack(ctx, filepath.Join(home, ".config/fewparts.env"))
 	}
 
 	path := env("FEWPARTS_DB", filepath.Join(home, ".local/share/fewparts/memory.db"))
@@ -162,7 +168,7 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	worker := remind.NewWorker(db, remind.NewTimer(), nil) // the bot gives it a voice
+	worker := remind.NewWorker(db, remind.NewTimer(), nil) // the bots give it a voice
 	// Every way in gets an agent of its own. Those that serve keep their conversations over a restart.
 	newAgent := func() *core.Agent {
 		a := &core.Agent{
@@ -184,7 +190,7 @@ func run(ctx context.Context, args []string) error {
 		if pick != nil { // a nil pointer in an interface is not nil
 			a.Pick = pick
 		}
-		if os.Getenv("TELEGRAM_TOKEN") != "" { // the only way in that can speak first
+		if speaks() {
 			a.Tools = append(a.Tools, reminders(db, worker.Changed)...)
 		}
 		return a
@@ -238,13 +244,17 @@ func run(ctx context.Context, args []string) error {
 				worker.Alarm = alarm
 			}
 		}
-		bot, api := newAgent(), newAgent()
-		bot.Talks, api.Talks = db, db
-		stopBot, err := startBot(ctx, bot, worker)
+		lasting := func() *core.Agent {
+			a := newAgent()
+			a.Talks = db
+			return a
+		}
+		api := lasting()
+		stopBots, err := startBots(ctx, lasting, worker)
 		if err != nil {
 			return err
 		}
-		defer stopBot()
+		defer stopBots()
 		return serve(ctx, env("FEWPARTS_ADDR", "127.0.0.1:8080"), handler(api, token, db.Ping), timeout)
 	default:
 		return errUsage

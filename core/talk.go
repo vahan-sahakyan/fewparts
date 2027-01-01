@@ -169,6 +169,12 @@ func (t *talk) rewrite(text string) {
 	last.messages[len(last.messages)-1].Text = text
 }
 
+// silence takes the last answer of the model out of the conversation. What the tools said stays.
+func (t *talk) silence() {
+	last := &t.turns[len(t.turns)-1]
+	last.messages = last.messages[:len(last.messages)-1]
+}
+
 const (
 	maxDone   = 300      // bytes of what a tool said that the model gets
 	maxOld    = 64 << 10 // of what is out of the model's view

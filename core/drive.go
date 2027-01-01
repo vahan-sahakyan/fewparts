@@ -303,6 +303,7 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 			if outcome.Brief != "" {
 				a.talk.note("\n(From the program: the person sees only a part of this. Say what matters in the rest.)")
 			}
+			a.charted(outcome)
 		}
 	}
 	return end(fmt.Sprintf("I stopped after %d steps without an answer. Try to ask in another way.", maxSteps), nil) + receipt(), false, nil

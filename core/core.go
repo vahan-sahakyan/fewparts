@@ -163,6 +163,9 @@ type Call struct {
 	At   time.Time
 	Key  string
 	Talk string // the conversation that it came from, see Input.Talk
+
+	// Seen is for a tool that must not take the model's word for something. It is only there if a model made the call.
+	Seen []Seen
 }
 
 // By says who chose a tool.
@@ -192,6 +195,8 @@ type Outcome struct {
 	Undo  string // the command that takes this back, like "/forget_3". Text says it too, as "Undo: /forget_3"
 
 	Unclear bool // nothing was done, and Text is a question. The answer goes to Check again, in Call.More
+
+	Chart *Chart // the person sees it behind the answer. A model that called the tool gets only the Text
 }
 
 // Words splits a text into the words worth searching for.

@@ -60,6 +60,7 @@ The program keeps a strong model honest, too:
 - **It knows what is whose.** Each result carries the name of its tool and says whether you can read it too. So the model doesn't take one result for the other, and doesn't have to retell a list.
 - **Your words stay yours.** What a model keeps has to stand in the conversation, word for word. What is in memory comes from the program and says so, and a time that only the model wrote is no reason to ask you anything.
 - **It doesn't go in circles.** A model that asks the same again has to answer with what it has.
+- **It draws only what is there.** A model names the bars, and the program draws them, but only if each number stands in your words, in memory or in what a tool printed. A number that the model made up, or put beside the wrong name, is refused.
 - **It claims nothing that no tool did.** Such a sentence gets a remark, and goes if that doesn't help.
 - **Taking something away needs your yes**, for exactly the call that you see. The program asks, not the model. After a tool brought in text that others wrote, adding something needs a yes as well, because such a text can talk a model into things.
 
@@ -92,6 +93,7 @@ Add it to the list in `main.go`, and test it with `coretest.Tool`. It works with
 
 - `Does` is what it does to the world: `core.Looks`, `core.Adds` for what is easy to undo, or `core.Changes`. The program asks the person by that. If you leave it out, it counts as `Changes`.
 - `Outside: true` is for a tool that brings in text which others wrote, like a file, a page or the output of a command.
+- `Chart` in the outcome shows the person a chart below the answer. Each way in shows it as well as it can: Slack draws it, Telegram gets a picture, and a terminal gets the numbers in words.
 - `Args` is a JSON schema for what a model may fill in when it calls the tool. A small model never does, so the tool should also work with the person's own words: [`remind/`](remind/remind.go) finds the time in them.
 - `Keeps: true` is for a tool that saves the person's own words. The harness offers it when a message wasn't kept.
 - `Offer` is a question like "Should I save that?", for when a message is only close to the examples. `Verbs` are what a model says when it only pretends to have used the tool, like "saved".
@@ -113,6 +115,7 @@ Add it to the list in `main.go`, and test it with `coretest.Tool`. It works with
 | `core/coretest/` | The shared test for each interface |
 | `tools/` | Remember, find, forget, status, and checks: fixed commands that look at your machine, from [a list you write](recipes/checks.md). And [any command](recipes/commands.md), after your yes |
 | `remind/` | Reminders: reading when and how often, setting them, saying them on time |
+| `tools/chart.go`, `draw/` | Charts, and a picture of them for a messenger that draws none |
 | `hands/` | Runs a program somewhere and says what it prints: here, or as another user or on another machine over SSH |
 | `systemd/` | Lets the system wake the program for the next reminder, if you want that |
 | `llm/` | Any server with an OpenAI-style API: llama.cpp, Ollama, paid services. And a line of them, the best one first |

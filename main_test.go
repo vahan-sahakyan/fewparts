@@ -156,6 +156,39 @@ func TestCommandsSettings(t *testing.T) {
 	}
 }
 
+// The handbook is there when its folder is set, and its check says with an error that something has to be repaired.
+func TestHandbook(t *testing.T) {
+	for _, name := range []string{"FEWPARTS_CHECKS", "EMBED_URL", "TELEGRAM_TOKEN", "SLACK_BOT_TOKEN", "DRIVER_URL", "MODEL_URL", "LOG_DAYS", "COMMANDS", "HANDBOOK"} {
+		t.Setenv(name, "")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("FEWPARTS_DB", filepath.Join(home, "memory.db"))
+	dir := filepath.Join(home, "handbook")
+	os.Mkdir(dir, 0o755)
+	page := filepath.Join(dir, "oven.md")
+	os.WriteFile(page, []byte("Use when it is about baking.\nTrue on 2026-01-02.\n\nIt is hot."), 0o644)
+	if got := say(t, "/handbook oven"); !strings.HasPrefix(got, "I don't know /handbook.") {
+		t.Errorf("without the setting: %q", got)
+	}
+	t.Setenv("HANDBOOK", dir)
+	if got := say(t, "/handbook_oven"); !strings.HasSuffix(got, "It is hot.") {
+		t.Errorf("got %q", got)
+	}
+	if got := say(t, "/help"); !strings.Contains(got, "Pages in the handbook: 1. They are about oven.") {
+		t.Errorf("help: %q", got)
+	}
+	for _, args := range [][]string{{"handbook"}, {"handbook", dir}} {
+		if err := run(t.Context(), args); err != nil {
+			t.Errorf("%q: %v", args, err)
+		}
+	}
+	os.WriteFile(page, []byte("Use when it is about baking.\n\nIt is hot."), 0o644)
+	if err := run(t.Context(), []string{"handbook", dir}); err == nil {
+		t.Error("a page without a day is fine")
+	}
+}
+
 // What the person forgets is in no file any more. Only the backups keep it, until they are too old.
 func TestConversations(t *testing.T) {
 	for _, name := range []string{"FEWPARTS_CHECKS", "EMBED_URL", "TELEGRAM_TOKEN", "KEEP_SAID", "DRIVER_URL", "MODEL_URL", "LOG_DAYS"} {

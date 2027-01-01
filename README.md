@@ -17,7 +17,7 @@ you ──> way in ──────> loop ──────> model
         Telegram       │   ▲        llama.cpp, Ollama, a paid API
         HTTP           ▼   │
         terminal     check, ask,
-                     run a tool ──> tools      remember, find, status, run, remind, yours
+                     run a tool ──> tools      remember, find, status, run, handbook, remind, yours
                          │
                          ├────────> memory     SQLite, by words and by meaning
                          └────────> reminders  the same file, and an alarm that wakes the program
@@ -63,7 +63,7 @@ The program keeps a strong model honest, too:
 - **It claims nothing that no tool did.** Such a sentence gets a remark, and goes if that doesn't help.
 - **Taking something away needs your yes**, for exactly the call that you see. The program asks, not the model. After a tool brought in text that others wrote, adding something needs a yes as well, because such a text can talk a model into things.
 
-How good is yours? `FULL=on go test -v -run 'Drive$|Crowd' ./measure` counts it, in half an hour or so. After a change of the program, `go test -v -run Quick ./measure` is enough: 21 messages, and never more than 10 minutes. `TOOL_CALLS=on` lets the model at `MODEL_URL` call tools as well.
+How good is yours? `FULL=on go test -v -run 'Drive$|Crowd' ./measure` counts it, in half an hour or so. After a change of the program, `go test -v -run Quick ./measure` is enough: 37 messages, and never more than 10 minutes. `TOOL_CALLS=on` lets the model at `MODEL_URL` call tools as well.
 
 ## Write a tool
 
@@ -97,7 +97,7 @@ Add it to the list in `main.go`, and test it with `coretest.Tool`. It works with
 - `Offer` is a question like "Should I save that?", for when a message is only close to the examples. `Verbs` are what a model says when it only pretends to have used the tool, like "saved".
 - `Others` are messages that only sound like it. They make a wrong guess rarer. A tool can also have a method `Fits`, which rules a message out: without a time in it, nobody wants a reminder.
 - Return `core.Unclear` from `Check` to ask the person something. Their next message comes with the call in `More`. If a tool finds out only while it runs, `Unclear: true` in the outcome does the same.
-- `Final: true` shows the person the text as it is. Without it, only a model that calls tools gets it.
+- `Final: true` shows the person the text as it is. Without it, only a model that calls tools gets it, and `Source` tells the person where it has looked.
 
 ## What is where
 
@@ -112,6 +112,7 @@ Add it to the list in `main.go`, and test it with `coretest.Tool`. It works with
 | `core/log.go` | The interface `Log`: what is kept of a conversation, and what goes when you forget something |
 | `core/coretest/` | The shared test for each interface |
 | `tools/` | Remember, find, forget, status, and checks: fixed commands that look at your machine, from [a list you write](recipes/checks.md). And [any command](recipes/commands.md), after your yes |
+| `handbook/` | Short pages about your machine and its projects, from [a folder that somebody keeps up to date](recipes/handbook.md). The model knows the list and a few lines from the start, and opens a page when it needs one |
 | `remind/` | Reminders: reading when and how often, setting them, saying them on time |
 | `hands/` | Runs a program somewhere and says what it prints: here, or as another user or on another machine over SSH |
 | `systemd/` | Lets the system wake the program for the next reminder, if you want that |

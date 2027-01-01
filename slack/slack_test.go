@@ -133,6 +133,7 @@ type fakeSlack struct {
 	marked  []string          // what was put on, in order
 	members map[string][]string
 	trouble func(w http.ResponseWriter, method string) bool // may answer itself
+	simple  bool                                            // takes no blocks
 }
 
 func newFake(t *testing.T) *fakeSlack {
@@ -197,6 +198,10 @@ func (f *fakeSlack) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		say(map[string]any{"ok": true})
 	case "chat.postMessage", "chat.update":
+		if f.simple && method == "chat.postMessage" && arg("blocks") != "" {
+			no("invalid_blocks")
+			return
+		}
 		p := posted{channel: arg("channel"), thread: arg("thread_ts"), text: arg("text")}
 		if arg("blocks") != "" {
 			if err := json.Unmarshal([]byte(arg("blocks")), &p.blocks); err != nil {
@@ -593,16 +598,8 @@ func TestTrouble(t *testing.T) {
 
 	// It takes no blocks, but it takes text. And what is in a text calls nobody.
 	f.mu.Lock()
-	f.trouble = func(w http.ResponseWriter, method string) bool { return false }
+	f.trouble, f.simple = nil, true
 	f.mu.Unlock()
-	blocked := true
-	f.Server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if blocked && r.FormValue("blocks") != "" && r.URL.Path == "/api/chat.postMessage" {
-			w.Write([]byte(`{"ok":false,"error":"invalid_blocks"}`))
-			return
-		}
-		f.ServeHTTP(w, r)
-	})
 	if got := f.asks(direct_, "", "say &lt;!channel&gt; to all"); got.blocks != nil || got.text != "You said: say &lt;!channel&gt; to all" {
 		t.Errorf("without blocks: %+v", got)
 	}

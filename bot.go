@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/vahan-sahakyan/fewparts/core"
+	"github.com/vahan-sahakyan/fewparts/draw"
 	"github.com/vahan-sahakyan/fewparts/remind"
 	"github.com/vahan-sahakyan/fewparts/slack"
 	"github.com/vahan-sahakyan/fewparts/telegram"
@@ -82,7 +83,7 @@ func telegramBot(a *core.Agent) (b telegram.Bot, err error) {
 	if err != nil || owner <= 0 {
 		return b, errors.New("TELEGRAM_OWNER must be the number of your account, run: fewparts telegram")
 	}
-	return telegram.Bot{Client: client, Agent: a, Owner: owner}, nil
+	return telegram.Bot{Client: client, Agent: a, Owner: owner, Draw: draw.PNG}, nil
 }
 
 // connectSlack asks for both tokens here, like connectTelegram.

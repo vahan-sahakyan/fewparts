@@ -20,6 +20,8 @@ type Bot struct {
 	Client Client
 	Agent  *core.Agent
 	Owner  int64 // the only account that gets an answer
+
+	Draw func(core.Chart) ([]byte, error) // makes a picture of a chart, because Telegram draws none. If it is nil, charts come in words
 }
 
 // Run answers messages one by one until ctx ends. An update counts as done only after
@@ -161,7 +163,10 @@ func (b Bot) answer(ctx context.Context, to place, in core.Input, now *recent) e
 	rows := rows(answer.Choices)
 	text, marks := format(answer.Parts(rows != nil))
 	if rows == nil && marks == nil {
-		return b.say(ctx, to, text)
+		if text != "" || len(answer.Charts) == 0 {
+			b.say(ctx, to, text)
+		}
+		return b.charts(ctx, to, answer.Charts)
 	}
 	sent, err := b.Client.show(ctx, b.Owner, to, text, marks, rows)
 	if err != nil {
@@ -173,6 +178,28 @@ func (b Bot) answer(ctx context.Context, to place, in core.Input, now *recent) e
 	}
 	if rows != nil && answer.Choices[0].To != "" {
 		now.asked[to.topic] = asked{answer.Choices[0].To, sent}
+	}
+	return b.charts(ctx, to, answer.Charts)
+}
+
+// charts come below the words that are about them. What can't be a picture comes in words.
+func (b Bot) charts(ctx context.Context, to place, all []core.Chart) error {
+	for _, c := range all {
+		if b.Draw == nil {
+			b.say(ctx, to, c.Words())
+			continue
+		}
+		picture, err := b.Draw(c)
+		if err == nil {
+			sleep(ctx, second)
+			if err = b.Client.photo(ctx, b.Owner, to, picture); to.topic != 0 && notThere(err) {
+				err = b.Client.photo(ctx, b.Owner, place{}, picture)
+			}
+		}
+		if err != nil && ctx.Err() == nil {
+			log.Print("a chart comes in words: ", err)
+			b.say(ctx, to, c.Words())
+		}
 	}
 	return ctx.Err()
 }

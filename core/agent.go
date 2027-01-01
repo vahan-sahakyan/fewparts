@@ -571,6 +571,12 @@ func (a *Agent) receipt(ctx context.Context, in *Input, saved bool, refused Tool
 // IsQuestion says whether a text asks something.
 func IsQuestion(text string) bool { return strings.ContainsAny(text, "?՞") }
 
+// asksOnly says whether a text is a question and nothing else, so nobody wants anything changed: "What does it say?"
+// But not "What does it say? Remind me of the date." or "Can you remind me?"
+func asksOnly(text string) bool {
+	return IsQuestion(text) && !Polite(text) && !slices.ContainsFunc(sentences.FindAllString(text, -1), func(s string) bool { return !IsQuestion(s) })
+}
+
 // use checks a call and runs it, or asks first. wrong is what is wrong with the call.
 func (a *Agent) use(ctx context.Context, tool Tool, call Call) (_ Outcome, wrong, err error) {
 	call.Talk = a.id

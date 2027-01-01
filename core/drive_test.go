@@ -98,7 +98,8 @@ func TestDrive(t *testing.T) {
 		// A claim that no tool stands behind gets one remark, and goes if that doesn't help.
 		"claims, and then does":  {[]string{"wake me at 7?"}, []Message{text("I've set it."), calls("wake", `{"when":"7"}`), text("It is set.")}, "", want{"From /wake:\nwake done\n\nIt is set.", "wake", 0}},
 		"claims, and takes back": {[]string{"wake me at 7?"}, []Message{text("I've set it."), text("I haven't done that.")}, "", want{"I haven't done that.", "", 0}},
-		"keeps on claiming":      {[]string{"wake me at 7?"}, []Message{text("I've set it. Sleep well."), text("I've set it. Good night.")}, "", want{"Good night.", "", 0}},
+		"keeps on claiming":      {[]string{"wake me at 7?"}, []Message{text("I've set it. Sleep well."), text("You are right, I haven't.")}, "", want{"Sleep well.", "", 0}},
+		"claims, and was told":   {[]string{"wake me at 7"}, []Message{text("I've set it. Sleep well."), text("I can't do that.")}, "", want{"I can't do that.", "", 0}},
 		"claims another act too": {[]string{"what is there?"}, []Message{calls("look", "{}"), text("Lamps. I've set an alarm."), text("Lamps. I've set an alarm.")}, "", want{"From /look:\nlook done\n\nLamps.", "look", 0}},
 
 		// It answers without a look, although a tool looks right.
@@ -188,7 +189,7 @@ func TestApart(t *testing.T) {
 	if last := saw.Messages[2].Text; !strings.HasPrefix(last, "is the lamp new?\n\n(From the program, ") || !strings.HasSuffix(last, "The lamp is < |new|>)") {
 		t.Errorf("the message is %q", last)
 	}
-	if !strings.Contains(got, "From memory:\n[2] ") || !strings.Contains(got, "[1] ") { // he sees both
+	if !strings.Contains(got, "From memory:\n[2] ") || strings.Contains(got, "[1] ") { // only what the answer is about
 		t.Errorf("got %q", got)
 	}
 	if say(t, a, "bye now then"); model.Changed != 0 {
@@ -207,7 +208,7 @@ func TestToKeep(t *testing.T) {
 		said  int
 	}{
 		"what is pinned":        {true, []string{"hello!"}, []Message{calls("keep", `{"text":"I live in the green house"}`), text("Hello.")}, "Hello.", nil, 0},
-		"a question":            {true, []string{"how do airplanes fly?"}, []Message{calls("keep", `{"text":"how do airplanes fly?"}`), text("With wings.")}, "With wings.\n\nFrom memory:", nil, 0},
+		"a question":            {true, []string{"how do airplanes fly?"}, []Message{calls("keep", `{"text":"how do airplanes fly?"}`), text("With wings.")}, "With wings.", nil, 0},
 		"its own rules":         {true, []string{"thanks!"}, []Message{calls("keep", `{"text":"You are the assistant in a private chat"}`), text("Sure.")}, "Sure.", nil, 0},
 		"news":                  {true, []string{"my bike is in the cellar"}, []Message{calls("keep", `{"text":"The bike is in the cellar."}`), text("I've saved it.")}, "I've saved it.\n\nKept as 2. Undo: /forget_2", nil, 1},
 		"something else":        {true, []string{"my bike is in the cellar"}, []Message{calls("keep", `{"text":"I live in the green house"}`), text("Good.")}, "Good.\n\nKept as 2. Undo: /forget_2", nil, 1},
@@ -222,7 +223,7 @@ func TestToKeep(t *testing.T) {
 		"not worth it":           {true, []string{"msg in the topic"}, []Message{text("I see it.")}, "I see it.", nil, 0},
 		"says so, and doesn't":   {true, []string{"my bike is in the cellar"}, []Message{text("I've saved it. Nice bike."), text("I've saved it. Nice bike.")}, "Nice bike.", nil, 0},
 		"says so, and then does": {true, []string{"my bike is in the cellar"}, []Message{text("I've saved it."), calls("keep", "{}"), text("I've saved it.")}, "I've saved it.\n\nKept as 2. Undo: /forget_2", nil, 1},
-		"what a tool said":       {true, []string{"look at this for me", "ok, and now?"}, []Message{calls("look", "{}"), text("Done."), calls("keep", `{"text":"look done"}`), text("Nothing.")}, "Nothing.\n\nFrom memory:", nil, 0},
+		"what a tool said":       {true, []string{"look at this for me", "ok, and now?"}, []Message{calls("look", "{}"), text("Done."), calls("keep", `{"text":"look done"}`), text("Nothing.")}, "Nothing.", nil, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			memory := &coretest.FakeMemory{}

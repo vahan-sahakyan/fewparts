@@ -161,13 +161,19 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 				}
 			}
 			text := m.Text
-			if first != "" && len(ran) == 0 && len(a.empty(first, in, ran)) == 0 {
-				text = first // the remark changed nothing, and this one was not written for it
+			honest := func(text string) string {
+				for _, claim := range a.empty(text, in, ran) {
+					text = strings.Replace(text, claim, "", 1)
+				}
+				return text
+			}
+			// If the remark brought no tool, the first answer was written for the person, and this one may be written for the
+			// remark. Without its claim it still answers a question. What is left of "I've set it. See you at five." doesn't.
+			if first != "" && len(ran) == 0 && (honest(first) == first || asksOnly(in.Text) && strings.TrimSpace(honest(first)) != "") {
+				text = first
 			}
 			a.talk.calm(at)
-			for _, claim := range a.empty(text, in, ran) {
-				text = strings.Replace(text, claim, "", 1)
-			}
+			text = honest(text)
 			if strings.TrimSpace(text) == "" && len(shown)+len(a.raw) == 0 {
 				text = "I haven't done anything."
 			}
@@ -177,7 +183,7 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 				below = a.receipt(ctx, &in, false, nil)
 			}
 			if len(ran) == 0 && IsQuestion(in.Text) {
-				below += under(append(recalled, a.pinned...))
+				below += under(used(append(recalled, a.pinned...), text))
 			}
 			return answer(text) + below + a.cut() + a.changed(), false, nil
 		}
@@ -276,6 +282,9 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 				} else {
 					shown = append(shown, head+text)
 				}
+			}
+			if outcome.Final && outcome.Brief == "" && !a.named(call.Tool).About().Outside { // the rules say it too, but that was long ago
+				a.talk.note("\n(From the program: the person has this above your words. Don't write it again. Answer in a sentence or two, or not at all.)")
 			}
 			if outcome.Aside != "" {
 				a.talk.note("\n(From the program: " + outcome.Aside + ")")
@@ -464,12 +473,24 @@ func (a *Agent) look(ctx context.Context, in *Input) Tool {
 // an answer that claims something no tool did, or one without a look although a tool looks right for the message.
 func (a *Agent) remark(text string, in Input, ran []string, hint Tool) string {
 	if claims := a.empty(text, in, ran); len(claims) > 0 {
-		return "(A remark from the program, not from the person: you wrote \"" + strings.TrimSpace(claims[0]) + "\", but no tool did that. Call the tool now, or answer without it.)"
+		return "(A remark from the program. The person sees neither this nor your answer above. You wrote \"" + strings.TrimSpace(claims[0]) + "\", but no tool did that. Call the tool now, or answer the message of the person again, without that.)"
 	}
 	if hint != nil && len(ran) == 0 {
-		return "(A remark from the program, not from the person: you answered without a look. The tool \"" + hint.About().Name + "\" may be right for this. If a tool helps, call it now.)"
+		return "(A remark from the program. The person sees neither this nor your answer above. You answered without a look. The tool \"" + hint.About().Name + "\" may be right for this. If a tool helps, call it now. If not, answer the message of the person again.)"
 	}
 	return ""
+}
+
+// used returns the items that an answer without a tool shares a word with. The others were only at hand, and say nothing
+// about where it is from.
+func used(items []Item, answer string) (all []Item) {
+	said := Words(answer)
+	for _, i := range items {
+		if slices.ContainsFunc(Words(i.Text), func(w string) bool { return slices.Contains(said, w) }) {
+			all = append(all, i)
+		}
+	}
+	return all
 }
 
 // empty returns the sentences that claim what no tool did.

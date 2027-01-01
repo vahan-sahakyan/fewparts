@@ -61,6 +61,7 @@ func Number(v float64) string {
 // a tool said.
 type Seen struct {
 	Text  string
+	Tool  string // that said it. Empty for the person and for memory
 	Asked string // what the model wrote to get it. A tool can repeat that, and then it is the model's own again
 }
 
@@ -87,7 +88,7 @@ func (t *talk) seen(but string) (all []Seen) {
 				c := calls[m.ID]
 				_, text, _ := strings.Cut(m.Text, "\n") // the first line repeats the call
 				if c.Tool != but {
-					all = append(all, Seen{Text: text, Asked: string(c.Args)})
+					all = append(all, Seen{Text: text, Tool: c.Tool, Asked: string(c.Args)})
 				}
 			}
 		}

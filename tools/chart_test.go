@@ -50,7 +50,17 @@ func TestChartNumbers(t *testing.T) {
 		"part of a name":          {[]string{"sda1 and v2.7.9"}, "x,y\na,1\nb,9", "", "here: 1, 9."},
 		"units that don't fit":    {[]string{"a 5km\nb 3kg"}, "x,y\na,5km\nb,3kg", "", "different units"},
 		"one has no unit":         {[]string{"a 5M\nb 3"}, "x,y\na,5M\nb,3", "", "3 has no unit"},
-		"a comma in a number":     {[]string{"a 1,234\nb 5"}, "x,y\na,1,234\nb,5", "", "3 cells in place of 2"},
+		"a comma in a number":     {[]string{"a 1,234\nb 5"}, "x,y\na,1,234\nb,5", "", "T\na: 1,234\nb: 5"},
+		"a comma too many":        {[]string{"a 1\nb 5"}, "x,y\na,1,23\nb,5", "", "3 cells in place of 2"},
+		"a currency behind":       {[]string{"a for 13 200 $\nb for 15 500 $"}, "x,y\na,13200$\nb,15 500 $", "", "T ($)\na: 13,200\nb: 15,500"},
+		"a currency in front":     {[]string{"a for $13,200\nb for $15,500"}, "x,y\na,$13,200\nb,\"$15,500\"", "", "T ($)\na: 13,200\nb: 15,500"},
+		"a currency, no header":   {[]string{"a for $13,200\nb for $15,500"}, "a,$13,200\nb,$15,500", "", "T ($)\na: 13,200\nb: 15,500"},
+		"spaces in numbers":       {[]string{"a has 76 000\nb has 1 215 500"}, "x,y\na,76 000\nb,1215500", "", "T\na: 76,000\nb: 1,215,500"},
+		"narrow spaces":           {[]string{"a has 76\u202f000\nb has 15\u00a0500"}, "x,y\na,76000\nb,15\u00a0500", "", "T\na: 76,000\nb: 15,500"},
+		"another currency":        {[]string{"a for $13,200\nb for $15,500"}, "x,y\na,€13,200\nb,€15,500", "", "here: €13,200, €15,500."},
+		"two currencies":          {[]string{"a for $13,200\nb for €15,500"}, "x,y\na,$13,200\nb,€15,500", "", "different units"},
+		"a part of a spaced one":  {[]string{"a for 13 200 $\nb for 15 500 $"}, "x,y\na,3200\nb,5500", "", "here: 3200, 5500."},
+		"two swapped prices":      {[]string{"a for 13 200 $\nb for 15 500 $"}, "x,y\na,15500\nb,13200", "", "beside another name"},
 		"the same name twice":     {[]string{"a 1\na 2"}, "x,y\na,1\na,2", "", "two rows have the name"},
 		"a single one":            {[]string{"a 1"}, "x,y\na,1", "", "at least 2 rows"},
 		"too many":                {nil, "x,y" + many(21), "", "only 20 fit"},
@@ -74,6 +84,45 @@ func TestChartNumbers(t *testing.T) {
 		o, err := Chart{}.Run(t.Context(), c)
 		if err != nil || o.Chart == nil || o.Chart.Words() != tc.want {
 			t.Errorf("%s: got %+v, %v, want %q", name, o.Chart, err, tc.want)
+		}
+	}
+}
+
+// What a command prints in columns stays apart, also if the second number has three digits. With a currency it is one.
+func TestChartColumns(t *testing.T) {
+	for _, tc := range []struct {
+		tool, text, data, want string
+	}{
+		{"run", "a 15 500\nb 17 300", "x,y\na,15 500\nb,17 300", "nobody wrote or printed these numbers here: 15 500, 17 300."},
+		{"run", "a 15 500\nb 17 300", "x,y\na,500\nb,300", "T\na: 500\nb: 300"},
+		{"run", "a 15 500 $\nb 17 300 $", "x,y\na,15500\nb,17300", "T ($)\na: 15,500\nb: 17,300"},
+		{"read", "> a 15 500\n> b 17 300", "x,y\na,15500\nb,17300", "T\na: 15,500\nb: 17,300"},
+	} {
+		c := draws("bars", "T", tc.data, "")
+		c.Seen = []core.Seen{{Text: tc.text, Tool: tc.tool}}
+		chart, err := Chart{}.chart(c)
+		got := chart.Words()
+		if err != nil {
+			got = err.Error()
+		}
+		if !strings.HasPrefix(got, tc.want) {
+			t.Errorf("%s %q: got %q, want %q", tc.tool, tc.text, got, tc.want)
+		}
+	}
+}
+
+// Two ads, each with its number in many links and its price on a line of its own. All spellings that a model tried.
+func TestChartOfAds(t *testing.T) {
+	ad := func(id, title, price, other string) core.Seen {
+		at := "https://cars.example/offer/" + id
+		return core.Seen{Tool: "read", Text: "> Lada 2022 for sale - " + title + ", Yerevan\n> - [Hy](" + at + ") [Ru](" + at + "?a=1) [En](" + at + "?b=2&c=3)\n> [Share](https://share.example/?n=1&t=Lada- C 300&u=" + at +
+			")\n>\n> " + price + "\n> " + other + "\n> [Button: " + id + "] December 29, 2026\n> Mileage 58,000 mi"}
+	}
+	for _, data := range []string{"3245524,13200$\n3243607,15500$", "3245524,13200\n3243607,15500", "3245524,13 200 $\n3243607,15 500 $", "ad,price\n3245524,$13,200\n3243607,$15,500"} {
+		c := draws("bars", "Prices", data, "")
+		c.Seen = []core.Seen{{Text: "read cars.example/offer/3245524 and cars.example/offer/3243607"}, ad("3245524", "13 200 $", "$13,200", "5 010 000 ֏ • €11,900"), ad("3243607", "15 500 $", "$15,500", "5 880 000 ֏ • €14,000")}
+		if chart, err := (Chart{}).chart(c); err != nil || chart.Words() != "Prices ($)\n3245524: 13,200\n3243607: 15,500" {
+			t.Errorf("%q: got %q, %v", data, chart.Words(), err)
 		}
 	}
 }

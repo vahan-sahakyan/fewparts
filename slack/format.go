@@ -3,6 +3,8 @@ package slack
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -101,6 +103,44 @@ func without(blocks []json.RawMessage) (all []any) {
 func encode(blocks []any) string {
 	text, _ := json.Marshal(blocks)
 	return string(text)
+}
+
+// Slack takes every message that begins with / for a command of its own, and never sends it here. So commands begin
+// with ! here, for the person and in what they get to read. Everybody else only knows the /.
+const sign = "!"
+
+// commands are the words that can stand behind it. An exclamation like "!important" is none.
+func commands(a *core.Agent) []string {
+	all := []string{"new", "yes"}
+	for _, tool := range a.Choices() {
+		all = append(all, tool.About().Name)
+	}
+	return all
+}
+
+var (
+	typed = regexp.MustCompile(`^` + sign + `([a-z]+)(?:[_\s]|$)`)
+	shown = regexp.MustCompile(`(^|[^\w/.~-])/([a-z]+)([^\w/.:-]|[._]|$)`)
+)
+
+func slashed(text string, a *core.Agent) string {
+	if m := typed.FindStringSubmatch(text); m != nil && slices.Contains(commands(a), m[1]) {
+		return "/" + strings.TrimPrefix(text, sign)
+	}
+	return text
+}
+
+// typable puts the sign in place of the / of every command that a text names, and leaves paths alone, and what only says where
+// something is from, like "From /find:".
+func typable(text string, a *core.Agent) string {
+	names := commands(a)
+	return shown.ReplaceAllStringFunc(text, func(found string) string {
+		m := shown.FindStringSubmatch(found)
+		if !slices.Contains(names, m[2]) {
+			return found
+		}
+		return m[1] + sign + m[2] + m[3]
+	})
 }
 
 // escape is for the text of a message. Otherwise <!channel> in an answer would call everybody.

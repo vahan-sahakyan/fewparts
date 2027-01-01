@@ -78,7 +78,7 @@ If Slack was connected before, stop the service first, or the code may reach the
 | in the channel | begins a conversation, and answers in the thread of your message |
 | in a thread | goes on there, and knows what was said there, also days later |
 | to the app directly | the same: each message begins a conversation, and its thread goes on |
-| a command, with a space in front: ` /find lamp` | as in Telegram. Without the space, Slack takes it for a command of its own and says so |
+| a command, with `!` in place of `/`: `!find lamp` | as in Telegram. Slack takes what begins with `/` for a command of its own, and never sends it here. So all texts show `!` in Slack |
 
 Questions have buttons, and so has what can be taken back. A press counts once, and only for the question above it. Typing works as well.
 What a command said is folded up below the answer.

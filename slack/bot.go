@@ -245,7 +245,7 @@ func (b Bot) handle(ctx context.Context, j job, now state) error {
 	if j.edited {
 		return b.say(ctx, j.to, "I don't follow edits. Send it again as a new message.")
 	}
-	in := core.Input{Text: strings.TrimSpace(strings.TrimPrefix(j.text, "@"+now.me)), At: j.at, Talk: j.to.talk(), Key: outside + ":" + j.key}
+	in := core.Input{Text: slashed(strings.TrimSpace(strings.TrimPrefix(j.text, "@"+now.me)), b.Agent), At: j.at, Talk: j.to.talk(), Key: outside + ":" + j.key}
 	b.Agent.Kept = func(ctx context.Context) error { return b.Client.react(ctx, "add", "writing_hand", j.to.channel, j.id) }
 	if p := j.press; p != nil {
 		question, text, _ := strings.Cut(p.Value, ":")
@@ -282,10 +282,16 @@ func (b Bot) handle(ctx context.Context, j job, now state) error {
 		delete(now.asked, in.Talk)
 	}
 	buttons := actions(answer.Choices)
-	id, blocks, err := b.show(ctx, j.to, answer.Parts(buttons != nil), buttons)
+	parts := answer.Parts(buttons != nil)
+	for i, p := range parts {
+		if p.Kind != core.Printed { // that one is as it was printed
+			parts[i].Text = typable(p.Text, b.Agent)
+		}
+	}
+	id, blocks, err := b.show(ctx, j.to, parts, buttons)
 	if refused(err) {
 		log.Print(err, ", so it goes without buttons and blocks")
-		return b.say(ctx, j.to, answer.Text)
+		return b.say(ctx, j.to, typable(answer.Text, b.Agent))
 	}
 	if err == nil && buttons != nil && answer.Choices[0].To != "" {
 		now.asked[in.Talk] = asked{answer.Choices[0].To, id, blocks}

@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -22,8 +23,12 @@ const (
 // The person gets that answer, and below it, word for word, what the tools said.
 // gone means that the model failed before any tool ran, so another one can start over with the message.
 // After a tool ran nobody starts over, or it could run twice.
-func (a *Agent) drive(ctx context.Context, in Input) (_ string, gone bool, err error) {
-	hint := a.look(ctx, &in)
+// With yes, the message is the person's yes to a call that waited. That one runs first, exactly as they saw it.
+func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone bool, err error) {
+	var hint Tool
+	if yes == nil {
+		hint = a.look(ctx, &in)
+	}
 	recalled, err := a.recall(ctx, in)
 	if err != nil {
 		return "", false, err
@@ -85,7 +90,14 @@ func (a *Agent) drive(ctx context.Context, in Input) (_ string, gone bool, err e
 		a.talk.fit(a.room(100) - size)
 		// Whoever asks the same again goes in circles. Then it has to answer, and also when it has looked long enough.
 		p := Prompt{System: a.system(), Messages: a.talk.messages(), Tools: offered, Answer: !news || step == maxSteps-1}
-		m, err := a.next(limited, p)
+		var m Message
+		var err error
+		if approved := step == 0 && yes != nil; approved {
+			m.Calls = []Call{yes.call}
+			m.Calls[0].ID = fmt.Sprintf("yes%06d", len(a.talk.turns)) // its first one belongs to the question
+		} else {
+			m, err = a.next(limited, p)
+		}
 		if err != nil {
 			if ctx.Err() != nil {
 				return "", false, ctx.Err()
@@ -155,10 +167,13 @@ func (a *Agent) drive(ctx context.Context, in Input) (_ string, gone bool, err e
 
 		news = false
 		for i, call := range m.Calls {
-			call.By, call.Text, call.At, call.Key = ByModel, in.Text, in.At, in.Key
+			approved := step == 0 && yes != nil
 			same := call.Tool + " " + string(call.Args)
-			if call.Key != "" {
-				call.Key += ":" + same // so that two calls are two things, also if the message comes again
+			if !approved {
+				call.By, call.Text, call.At, call.Key = ByModel, in.Text, in.At, in.Key
+				if call.Key != "" {
+					call.Key += ":" + same // so that two calls are two things, also if the message comes again
+				}
 			}
 			if text, ok := done[same]; ok { // here again, because a small model doesn't look for it further up
 				a.called(call, "skipped", "It is the same call again.")
@@ -180,7 +195,13 @@ func (a *Agent) drive(ctx context.Context, in Input) (_ string, gone bool, err e
 				}
 				keeps = true
 			}
-			outcome, bad, err := a.try(ctx, call, in)
+			var outcome Outcome
+			var bad, err error
+			if approved {
+				outcome, err = a.run(ctx, yes.tool, call)
+			} else {
+				outcome, bad, err = a.try(ctx, call, in)
+			}
 			if err != nil {
 				return "", false, err
 			}
@@ -215,13 +236,16 @@ func (a *Agent) drive(ctx context.Context, in Input) (_ string, gone bool, err e
 				last = outcome
 			}
 			if outcome.Final {
-				shown = append(shown, "From /"+call.Tool+":\n"+outcome.Text)
+				shown = append(shown, "From /"+call.Tool+":\n"+cmp.Or(outcome.Brief, outcome.Text))
 			}
 			if tool := a.named(call.Tool); tool.About().Outside {
 				a.talk.turns[len(a.talk.turns)-1].outside = true
 			}
 			if tell(outcome.Text); call.Tool != "more" {
 				a.long = outcome.Text
+			}
+			if outcome.Brief != "" {
+				a.talk.note("\n(From the program: the person sees only a part of this below your answer. Say what matters in the rest.)")
 			}
 		}
 	}

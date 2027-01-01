@@ -132,6 +132,12 @@ const (
 // Fitter is a Tool that can tell from the message alone that it is not meant, when nobody named it.
 type Fitter interface{ Fits(text string) bool }
 
+// Allower is a Tool whose exact call the person can allow for good, with "always" in place of "yes".
+type Allower interface {
+	Allowed(context.Context, Call) bool
+	Allow(context.Context, Call) error
+}
+
 // Call is one use of a tool.
 type Call struct {
 	ID   string // from the model, if it asked for the call
@@ -164,8 +170,9 @@ func (u Unclear) Error() string { return string(u) }
 type Outcome struct {
 	Text  string
 	Final bool
-	Saved int64 // the ID of an item that this put into memory, if any
-	Gone  Item  // what this took out of memory, if anything
+	Brief string // what the person gets in place of a long Text, if a model called the tool and read all of it
+	Saved int64  // the ID of an item that this put into memory, if any
+	Gone  Item   // what this took out of memory, if anything
 
 	Unclear bool // nothing was done, and Text is a question. The answer goes to Check again, in Call.More
 }

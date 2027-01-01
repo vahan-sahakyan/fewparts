@@ -122,6 +122,35 @@ func say(t *testing.T, text string) string {
 	return strings.TrimSpace(string(got))
 }
 
+// Commands are off until somebody switches them on and says as whom. This program's own user is no answer to that.
+func TestCommandsSettings(t *testing.T) {
+	for _, name := range []string{"FEWPARTS_CHECKS", "EMBED_URL", "TELEGRAM_TOKEN", "DRIVER_URL", "MODEL_URL", "LOG_DAYS", "HANDS", "HANDS_KEY", "COMMANDS"} {
+		t.Setenv(name, "")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("FEWPARTS_DB", filepath.Join(home, "memory.db"))
+	os.WriteFile(filepath.Join(home, "ssh"), []byte("#!/bin/sh\nfor last; do :; done\necho \"[$last]\"\n"), 0o755) // this ssh only shows what it got
+	t.Setenv("PATH", home+":"+os.Getenv("PATH"))
+	t.Setenv("HANDS", "lab@127.0.0.1")
+	if got := say(t, "/run id"); !strings.HasPrefix(got, "I don't know /run.") {
+		t.Errorf("got %q", got)
+	}
+	t.Setenv("COMMANDS", "on")
+	if got := say(t, "/run id -u"); got != "[LC_ALL=C.UTF-8 'timeout' '-k' '2' '60.0' 'bash' '-c' 'id -u']" {
+		t.Errorf("got %q", got)
+	}
+	for _, hands := range []string{"", "here", "lab", "-oProxyCommand=x@y"} {
+		t.Setenv("HANDS", hands)
+		if err := run(t.Context(), []string{"say", "hi"}); err == nil || !strings.Contains(err.Error(), "COMMANDS needs HANDS") {
+			t.Errorf("HANDS=%s: got %v", hands, err)
+		}
+	}
+	if err := run(t.Context(), []string{"backup", filepath.Join(home, "backups")}); err != nil {
+		t.Errorf("no backup because of a mistake elsewhere: %v", err)
+	}
+}
+
 // What the person forgets is in no file any more. Only the backups keep it, until they are too old.
 func TestConversations(t *testing.T) {
 	for _, name := range []string{"FEWPARTS_CHECKS", "EMBED_URL", "TELEGRAM_TOKEN", "KEEP_SAID", "DRIVER_URL", "MODEL_URL", "LOG_DAYS"} {

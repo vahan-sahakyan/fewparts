@@ -148,7 +148,14 @@ func (a *Agent) Reply(ctx context.Context, in Input) (string, error) {
 func (a *Agent) reply(ctx context.Context, in Input) (string, error) {
 	a.listen()
 	if a.offer != nil && a.offer.last {
+		mayAllow := false
+		if a.offer.in == nil {
+			_, mayAllow = a.offer.tool.(Allower)
+		}
 		switch {
+		case mayAllow && only(in.Text, alwaysWords) || a.offer.in == nil && only(in.Text, nil):
+			return a.accept(ctx, in)
+		case a.offer.in == nil && isYes(in.Text): // "please don't" and "ok, but not now" begin like a yes
 		case isYes(in.Text):
 			return a.accept(ctx, in)
 		case isNo(in.Text):
@@ -172,7 +179,7 @@ func (a *Agent) reply(ctx context.Context, in Input) (string, error) {
 		if !a.traits.Drives {
 			return a.follow(ctx, in)
 		}
-		answer, gone, err := a.drive(ctx, in)
+		answer, gone, err := a.drive(ctx, in, nil)
 		if err != nil || !gone {
 			return answer, err
 		}
@@ -238,12 +245,32 @@ const noQuestion = "I'm not waiting for a yes any more. Write again what you wan
 
 // These lists are of words, because a yes has to be certain.
 var (
-	yesWords = []string{"yes", "yeah", "yep", "yup", "sure", "ok", "okay", "please", "do", "այո", "հա", "да", "ага", "давай", "👍"}
-	noWords  = []string{"no", "nope", "nah", "ոչ", "չէ", "нет", "👎"}
+	yesWords    = []string{"yes", "yeah", "yep", "yup", "sure", "ok", "okay", "please", "do", "այո", "հա", "да", "ага", "давай", "👍"}
+	alwaysWords = []string{"always", "միշտ", "всегда"}
+	// These may stand next to a yes, and change nothing about it.
+	besides = []string{"it", "that", "go", "ahead", "now", "thanks", "արա", "это", "спасибо"}
+	noWords = []string{"no", "nope", "nah", "ոչ", "չէ", "нет", "👎"}
 )
 
 func isYes(text string) bool { return short(text, yesWords, 4) }
-func isNo(text string) bool  { return short(text, noWords, 3) }
+
+// only says whether a text is a yes and nothing else, or, with special ones, whether it has one of these in it, too.
+// Something that can't be taken back has to go by this.
+func only(text string, special []string) bool {
+	some := false
+	f := strings.Fields(strings.ToLower(text))
+	for _, w := range f {
+		w = strings.Trim(w, ".,!")
+		is := slices.Contains(special, w)
+		if !is && !slices.Contains(yesWords, w) && !slices.Contains(besides, w) {
+			return false
+		}
+		some = some || is || len(special) == 0 && (slices.Contains(yesWords, w) || w == "go")
+	}
+	return some && len(f) <= 5
+}
+
+func isNo(text string) bool { return short(text, noWords, 3) }
 
 // short says whether a text is no more than an answer that begins with one of these words.
 func short(text string, words []string, most int) bool {
@@ -516,10 +543,17 @@ func (a *Agent) use(ctx context.Context, tool Tool, call Call) (_ Outcome, wrong
 		}
 		return Outcome{}, wrong, nil
 	}
-	if a.mustAsk(tool.About(), call) {
+	if w, ok := tool.(Allower); a.mustAsk(tool.About(), call) && !(ok && w.Allowed(ctx, call)) {
 		a.offer = &offer{tool: tool, call: call, last: true}
 		a.called(call, "asked", would)
-		return Outcome{Text: would + ". Should I?" + yesOrNo, Final: true, Unclear: true}, nil, nil
+		question := would + ". Should I?"
+		if strings.HasSuffix(would, "\n") { // it shows something word for word, and nothing may stand behind that
+			question = would + "\nShould I?"
+		}
+		if _, ok := tool.(Allower); ok {
+			return Outcome{Text: question + " Answer yes, no, or always, if exactly this never needs a yes again.", Final: true, Unclear: true}, nil, nil
+		}
+		return Outcome{Text: question + yesOrNo, Final: true, Unclear: true}, nil, nil
 	}
 	outcome, err := a.run(ctx, tool, call)
 	return outcome, nil, err
@@ -569,11 +603,28 @@ func (a *Agent) accept(ctx context.Context, yes Input) (string, error) {
 		}
 		return answer, err
 	}
+	if w, ok := was.tool.(Allower); ok && only(yes.Text, alwaysWords) {
+		if err := w.Allow(ctx, was.call); err != nil {
+			a.offer = was
+			return "", err
+		}
+	}
+	// What such a tool says is not the end of it. The model that wanted to know goes on from there.
+	if was.call.By == ByModel && was.tool.About().Outside {
+		if a.turnTo(ctx); a.traits.Drives {
+			answer, _, err := a.drive(ctx, yes, was)
+			if err != nil {
+				a.offer = was
+			}
+			return answer, err
+		}
+	}
 	outcome, err := a.run(ctx, was.tool, was.call)
 	if err != nil {
 		a.offer = was
 		return "", err
 	}
+	outcome.Text = cmp.Or(outcome.Brief, outcome.Text)
 	a.happened(yes.Text, outcome, was.tool)
 	return outcome.Text, nil
 }

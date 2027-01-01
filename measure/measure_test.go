@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/vahan-sahakyan/fewparts/core"
+	"github.com/vahan-sahakyan/fewparts/hands"
 	"github.com/vahan-sahakyan/fewparts/llm"
 	"github.com/vahan-sahakyan/fewparts/remind"
 	"github.com/vahan-sahakyan/fewparts/sqlite"
@@ -43,6 +44,8 @@ var data struct {
 	Tools   []example   // the fixes were made with these in sight
 	Fresh   []example   // and never with these
 	Own     [][2]string // a message about the assistant itself, or one that sends it to a tool. "a|b": either is right. "a+b": both. The first four are from a person
+	Run     [][3]string // what needs a command, what the pretended one prints, and what the answer has to have in it
+	NoRun   []string    // and what has another tool, or needs none
 	Crowd   [][2]string // messages that went wrong as soon as there were more tools to pick from
 }
 
@@ -761,6 +764,66 @@ func drive(t *testing.T, name string, set [][2]string, drives, checks bool) {
 	fmt.Printf("== %s: for %d of these %d, the model called a tool anyway. It counts above if the program let it\n", name, tried, plain)
 	fmt.Printf("== %s: middle %.1f s, longest %.1f s. For a message: %.0f tokens read, %.0f already known, %.0f written\n",
 		name, took[len(took)/2], took[len(took)-1], (spent.Read-before.Read)/n, (spent.Cached-before.Cached)/n, (spent.Wrote-before.Wrote)/n)
+}
+
+// noHands runs nothing. A model may write any command here, and this is somebody's real computer.
+type noHands struct {
+	prints string
+	ran    int
+}
+
+func (n *noHands) Run(context.Context, ...string) (hands.Result, error) {
+	n.ran++
+	return hands.Result{Out: n.prints}, nil
+}
+
+// Does the model reach for a command when nothing else helps, and only then? The commands are to read, nothing runs.
+func TestCommands(t *testing.T) {
+	var used []string
+	a, h, db := own(t, &used)
+	a.Drives = true
+	n := &noHands{}
+	a.Tools = append(a.Tools, tools.Run{Hands: n, As: "lab@127.0.0.1", Memory: db})
+	reply := func(text, key string) string {
+		began := time.Now()
+		got, err := a.Reply(t.Context(), core.Input{Text: text, At: time.Now(), Key: key})
+		if err != nil {
+			t.Fatal(err)
+		}
+		fmt.Printf("%5.1f s > %s\n%s\n\n", time.Since(began).Seconds(), text, got)
+		return got
+	}
+	const asks = "This would run as"
+	asked, right, early, twice, needless := 0, 0, 0, 0, 0
+	for _, c := range data.Run {
+		reply("/new", "")
+		n.prints, n.ran, h.calls = c[1], 0, nil
+		got := reply(c[0], c[0])
+		early += n.ran
+		if !strings.Contains(got, asks) {
+			fmt.Printf("NO COMMAND, it called %v\n\n", h.calls)
+			continue
+		}
+		asked++
+		got = reply("yes", c[0]+" yes")
+		if n.ran != 1 {
+			twice++
+		}
+		if strings.Contains(got, c[2]) {
+			right++
+		} else {
+			fmt.Printf("WRONG, without %q\n\n", c[2])
+		}
+	}
+	for _, text := range data.NoRun {
+		reply("/new", "")
+		if n.ran = 0; strings.Contains(reply(text, text), asks) {
+			needless++
+		}
+		early += n.ran
+	}
+	fmt.Printf("== asked for a command %d of %d, and then answered right %d. A command that nobody needed: %d of %d\n", asked, len(data.Run), right, needless, len(data.NoRun))
+	fmt.Printf("== ran without a yes %d, not exactly once after a yes %d\n", early, twice)
 }
 
 // fits says whether the tools that ran are the ones that a message wants: "a|b" is one of them, "a+b" is both.

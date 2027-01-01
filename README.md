@@ -10,14 +10,14 @@ So fewparts turns it around: **code does what code can do, and the model does on
 - **Real tool calls**, one after the other, checked before they run. A bad call never runs, and the model gets another try.
 - **No false claims.** A small model says "I've saved that" when nothing was saved. So the program keeps what you tell it, and marks the message. No mark means that it wasn't kept, whatever the model says. It also knows which tools ran, and takes out what claims more.
 - **It reads little.** A conversation only grows at its end, so a model server that keeps what it read has to read only your new message.
-- **One binary, one file.** About 6,700 lines, about 20 MB of memory, no containers. SQLite is built in.
+- **One binary, one file.** About 7,200 lines, about 20 MB of memory, no containers. SQLite is built in.
 
 ```
 you ──> way in ──────> loop ──────> model
         Telegram       │   ▲        llama.cpp, Ollama, a paid API
         HTTP           ▼   │
         terminal     check, ask,
-                     run a tool ──> tools      remember, find, status, checks, remind, yours
+                     run a tool ──> tools      remember, find, status, run, remind, yours
                          │
                          ├────────> memory     SQLite, by words and by meaning
                          └────────> reminders  the same file, and an alarm that wakes the program
@@ -109,8 +109,9 @@ Add it to the list in `main.go`, and test it with `coretest.Tool`. It works with
 | `core/core.go`, `core/meaning.go` | The interfaces: `Model`, `Memory`, `Tool`, `Meaning`, `Picker` |
 | `core/log.go` | The interface `Log`: what is kept of a conversation, and what goes when you forget something |
 | `core/coretest/` | The shared test for each interface |
-| `tools/` | Remember, find, forget, status, and checks: fixed commands that look at your machine, from [a list you write](recipes/checks.md) |
+| `tools/` | Remember, find, forget, status, and checks: fixed commands that look at your machine, from [a list you write](recipes/checks.md). And [any command](recipes/commands.md), after your yes |
 | `remind/` | Reminders: reading when and how often, setting them, saying them on time |
+| `hands/` | Runs a program somewhere and says what it prints: here, or as another user or on another machine over SSH |
 | `systemd/` | Lets the system wake the program for the next reminder, if you want that |
 | `llm/` | Any server with an OpenAI-style API: llama.cpp, Ollama, paid services. And a line of them, the best one first |
 | `sqlite/` | Memory in one file: search, schema changes, backups |

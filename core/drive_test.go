@@ -730,3 +730,93 @@ func TestWanted(t *testing.T) {
 		}
 	}
 }
+
+// draws is a tool that draws, if its data is right.
+type draws struct{ *tool }
+
+func (d draws) Check(_ context.Context, c Call) (string, error) {
+	if strings.Contains(string(c.Args), "bad") {
+		return "", errors.New("that is no number")
+	}
+	return "Draw", nil
+}
+
+func (d draws) Run(context.Context, Call) (Outcome, error) {
+	return Outcome{Text: "Drawn.", Chart: &Chart{Title: "Prices", Names: []string{""}, Rows: []Row{{"a", []float64{1}}, {"b", []float64{2}}}}}, nil
+}
+
+// helps takes every message for a question about the program itself.
+type helps struct{ half }
+
+func (helps) Pick(_ context.Context, _ string, tools []Tool) (Tool, bool, error) {
+	return tools[len(tools)-1], true, nil
+}
+
+func (helps) Weigh(context.Context, string, []Tool) (Weight, error) { return Weight{}, nil }
+
+func drawer(t *testing.T, saw *Prompt, lines ...Message) *Agent {
+	args := json.RawMessage(`{"type":"object","properties":{"data":{"type":"string"}},"required":["data"]}`)
+	return &Agent{Memory: &coretest.FakeMemory{}, Drives: true, Model: driver(t, saw, lines...), Tools: []Tool{draws{&tool{about: About{Name: "chart", What: "Draw.", Does: Looks, Args: args, Verbs: []string{"drawn"}}}}}}
+}
+
+// Nobody gets to see a picture that only the model wrote. The rest of that answer stays.
+func TestPictures(t *testing.T) {
+	const fake = "The prices are 1 and 2.\n\n### Bar chart:\n![Bar chart](chart?kind=bars&data=a,1;b,2)\n\n### Advice\nTake a."
+	const rest = "The prices are 1 and 2.\n\n### Advice\nTake a."
+	const none = "\n\n(There is no picture here, because no tool has drawn one.)"
+	const chart = "\n\nPrices\na: 1\nb: 2"
+	good, bad := calls("chart", `{"data":"good"}`), calls("chart", `{"data":"bad"}`)
+	for name, tc := range map[string]struct {
+		model []Message
+		want  string
+	}{
+		"draws after the remark": {[]Message{text(fake), good, text("ok")}, rest + chart},
+		"draws at once":          {[]Message{good, text(fake)}, rest + chart},
+		"can't draw":             {[]Message{text(fake), text("ok")}, rest + none},
+		"draws the second time":  {[]Message{text(fake), bad, good, text("ok")}, rest + chart},
+		"draws wrong":            {[]Message{text(fake), calls("chart", `{"data":"bad1"}`), calls("chart", `{"data":"bad2"}`), calls("chart", `{"data":"bad3"}`)}, rest + none + "\n\nI could not do that: that is no number."},
+		"from the web":           {[]Message{text("See ![a barn](https://example.com/a.png)."), text("ok")}, "See [a barn](https://example.com/a.png)." + none},
+		"only an example":        {[]Message{text("Write it like this:\n```\n![text](file.png)\n```")}, "Write it like this:\n```\n![text](file.png)\n```"},
+	} {
+		var saw Prompt
+		if got := say(t, drawer(t, &saw, tc.model...), "read them and draw a chart"); got != tc.want {
+			t.Errorf("%s: got %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
+// The Picker finds help in "can you make it possible?", because it knows nothing of what was before. Then the program
+// must not lead the model away from what it is at.
+func TestGoesOn(t *testing.T) {
+	var saw Prompt
+	bad := func(n string) Message { return calls("chart", `{"data":"bad`+n+`"}`) }
+	for name, tc := range map[string]struct {
+		model []Message
+		last  string
+	}{
+		"called it wrong again": {[]Message{bad("1"), bad("2"), bad("3"), bad("4"), text("I can't."), calls("chart", `{"data":"good"}`), text("There it is.")}, "There it is.\n\nPrices\na: 1\nb: 2"},
+		"only talked":           {[]Message{bad("1"), bad("2"), bad("3"), text("I can't."), calls("chart", `{"data":"good"}`), text("There it is.")}, "There it is.\n\nPrices\na: 1\nb: 2"},
+		"stays with it":         {[]Message{bad("1"), bad("2"), bad("3"), bad("4"), text("I can't."), text("No.")}, "I can't."},
+	} {
+		a := drawer(t, &saw, tc.model...)
+		a.Pick = helps{}
+		remarks, model := "", a.Model
+		a.Model = coretest.FakeModel(func(p Prompt) (Message, error) {
+			if last := p.Messages[len(p.Messages)-1]; last.Role == FromPerson && strings.HasPrefix(last.Text, "(A remark") {
+				remarks += last.Text
+			}
+			return model.Next(t.Context(), p)
+		})
+		say(t, a, "draw them")
+		if got := say(t, a, "can you make it possible?"); got != tc.last || !strings.Contains(remarks, `"chart"`) || strings.Contains(remarks, `"help"`) {
+			t.Errorf("%s: got %q after %q, want %q", name, got, remarks, tc.last)
+		}
+	}
+	// Without all that, it is a question about the program.
+	a := drawer(t, &saw, text("Hello."), text("Much."), calls("help", "{}"), text("That."))
+	say(t, a, "hello there")
+	a.Pick = helps{}
+	if got := say(t, a, "what can you do?"); !strings.HasPrefix(got, "From /help:") {
+		t.Errorf("got %q", got)
+	}
+}

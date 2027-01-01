@@ -31,6 +31,13 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 	var hint Tool
 	if yes == nil {
 		hint = a.look(ctx, &in)
+		// The Picker knows only this message. "Can you make it possible?" after a call that failed is no question about what
+		// the program can do, but about that call.
+		if _, ok := hint.(help); ok {
+			if name := a.talk.tried(); a.named(name) != nil {
+				hint = a.named(name)
+			}
+		}
 	}
 	recalled, err := a.recall(ctx, in)
 	if err != nil {
@@ -72,13 +79,21 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 		return a.talk.end(strings.Join(all, "\n\n"))
 	}
 	first, at, wrong := "", 0, 0 // the answer that got a remark from the program, and where that stands
+	var refused Tool             // the last one that the model called in a wrong way
+	kept := ""                   // what stays of the first answer, if only its picture was wrong
+	undrawn := func() string {
+		if kept == "" || slices.ContainsFunc(a.raw, func(o output) bool { return o.chart != nil }) {
+			return kept
+		}
+		return kept + "\n\n(There is no picture here, because no tool has drawn one.)"
+	}
 	// end is for whatever the model didn't write itself. Every call needs a result, or some servers refuse the conversation.
 	end := func(text string, open []Call) string {
 		for _, call := range open {
 			a.result(call, "Not run.", false)
 		}
 		a.talk.calm(at)
-		text = strings.TrimSpace(text)
+		text = strings.TrimSpace(undrawn() + "\n\n" + text)
 		if text != "" {
 			a.talk.add(Message{Role: FromModel, Text: clean(text)})
 		}
@@ -157,7 +172,15 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 		a.talk.add(m)
 		if len(m.Calls) == 0 {
 			if at == 0 && !p.Answer {
-				if remark := a.remark(m.Text, in, ran, hint, facts); remark != "" {
+				remark := ""
+				drawn := slices.ContainsFunc(a.raw, func(o output) bool { return o.chart != nil })
+				if picture(m.Text) && !drawn && len(a.empty(m.Text, in, ran)) == 0 {
+					kept = cmp.Or(unpictured(m.Text), "(The answer was only a picture.)")
+					remark = "(A remark from the program. You wrote a picture into your answer, but nobody can see that. Only a tool can show one. The person gets the rest of your answer as it is, so don't write it again. If a tool can draw the picture, call it now. If not, write only \"ok\".)"
+				} else {
+					remark = a.remark(m.Text, in, ran, hint, refused, facts)
+				}
+				if remark != "" {
 					// One more try. A remark is no word of the person, so it doesn't stay in the conversation.
 					first, at = m.Text, len(a.talk.turns[len(a.talk.turns)-1].messages)
 					a.talk.add(Message{Role: FromPerson, Text: remark})
@@ -166,13 +189,16 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 					continue
 				}
 			}
-			text := m.Text
 			honest := func(text string) string {
 				for _, claim := range a.empty(text, in, ran) {
 					text = strings.Replace(text, claim, "", 1)
 				}
-				return text
+				return unpictured(text)
 			}
+			if kept != "" {
+				m.Text, first = undrawn(), ""
+			}
+			text := m.Text
 			// If the remark brought no tool, the first answer was written for the person, and this one may be written for the
 			// remark. Without its claim it still answers a question. What is left of "I've set it. See you at five." doesn't.
 			if first != "" && len(ran) == 0 && (honest(first) == first || asksOnly(in.Text) && strings.TrimSpace(honest(first)) != "") {
@@ -265,8 +291,13 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 				continue
 			case bad != nil:
 				tell("This call is wrong: "+bad.Error()+".", false)
+				refused = a.named(call.Tool)
 				if wrong++; wrong == maxWrong {
-					return end("I could not do that: "+bad.Error()+".", m.Calls[i+1:]) + receipt(), false, nil
+					text := "I could not do that: " + bad.Error() + "."
+					if first != "" && kept == "" && len(ran) == 0 && len(a.empty(first, in, ran)) == 0 {
+						text = first // it was for the person, and nothing better came
+					}
+					return end(text, m.Calls[i+1:]) + receipt(), false, nil
 				}
 				continue
 			}
@@ -491,15 +522,65 @@ func (a *Agent) look(ctx context.Context, in *Input) Tool {
 // remark is what the program says to an answer that can't stand like this. It goes by what ran, and by the tools:
 // an answer that claims something no tool did, or one without a look although a tool looks right for the message. If it is
 // from a line that stood beside the message, the program has looked already.
-func (a *Agent) remark(text string, in Input, ran []string, hint Tool, facts []Fact) string {
+func (a *Agent) remark(text string, in Input, ran []string, hint, refused Tool, facts []Fact) string {
 	if claims := a.empty(text, in, ran); len(claims) > 0 {
 		return "(A remark from the program. The person sees neither this nor your answer above. You wrote \"" + strings.TrimSpace(claims[0]) + "\", but no tool did that. Call the tool now, or answer the message of the person again, without that.)"
+	}
+	if hint != nil && refused != nil && len(ran) == 0 { // it did look for a tool, and doesn't need another one
+		return "(A remark from the program. The person sees neither this nor your answer above. Your call of the tool \"" + refused.About().Name + "\" was wrong, and nothing was done. If you can put it right, call it again. If not, answer the message of the person again.)"
 	}
 	if hint != nil && len(ran) == 0 && len(uses(text, in.Text, facts)) == 0 {
 		return "(A remark from the program. The person sees neither this nor your answer above. You answered without a look. The tool \"" + hint.About().Name + "\" may be right for this. If a tool helps, call it now. If not, answer the message of the person again.)"
 	}
 	return ""
 }
+
+var image = regexp.MustCompile(`!\[([^\]\n]*)\]\(([^)\n]*)\)`)
+
+// lines of an answer that aren't code. In code, a picture is an example of how one writes it.
+func plainLines(text string, each func(line string) string) string {
+	all, code := strings.Split(text, "\n"), false
+	for i, line := range all {
+		if strings.HasPrefix(strings.TrimSpace(line), "```") {
+			code = !code
+		} else if !code && !strings.Contains(line, "`![") {
+			all[i] = each(line)
+		}
+	}
+	return strings.Join(all, "\n")
+}
+
+func picture(text string) (found bool) {
+	plainLines(text, func(line string) string { found = found || image.MatchString(line); return line })
+	return found
+}
+
+// unpictured takes the pictures out of an answer. No model can draw there, and a messenger would show their words as if
+// there were one. A heading that had nothing else below it goes too. What leads to the web stays as a link.
+func unpictured(text string) string {
+	if !picture(text) {
+		return text
+	}
+	const gone = "\x00"
+	text = plainLines(text, func(line string) string {
+		if !image.MatchString(line) {
+			return line
+		}
+		line = image.ReplaceAllStringFunc(line, func(found string) string {
+			if m := image.FindStringSubmatch(found); m[1] != "" && (strings.HasPrefix(m[2], "https://") || strings.HasPrefix(m[2], "http://")) {
+				return found[1:]
+			}
+			return ""
+		})
+		if strings.TrimSpace(line) == "" {
+			return gone
+		}
+		return line
+	})
+	return strings.TrimSpace(strings.ReplaceAll(headless.ReplaceAllString(text, "\n"), gone, ""))
+}
+
+var headless = regexp.MustCompile(`(?:^|\n)#+ [^\n]*\n\s*\x00\s*(?:\n|$)`)
 
 // copied says whether an answer is mostly a list that the person already has above it. A model that writes one again
 // gives the entries other numbers, and then "forget 4" means another one. Who picks a few out of many, or adds them up, does

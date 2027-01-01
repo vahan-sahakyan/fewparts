@@ -519,7 +519,7 @@ func (a *Agent) converse(ctx context.Context, in Input, refused Tool) (_ string,
 	}
 	a.talk.add(Message{Role: FromModel, Text: m.Text})
 	kept := a.keep(ctx, &in, a.id)
-	text := a.honest(m.Text, in, len(recalled) > 0, refused)
+	text := unpictured(a.honest(m.Text, in, len(recalled) > 0, refused))
 	receipt := a.receipt(ctx, &in, kept, refused)
 	if !IsQuestion(in.Text) {
 		recalled = nil // below a question they show where the answer is from

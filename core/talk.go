@@ -58,6 +58,19 @@ func (t *talk) outside() bool {
 // reading says whether the model got such a text for the message that it is at.
 func (t *talk) reading() bool { return len(t.turns) > 0 && t.turns[len(t.turns)-1].outside }
 
+// tried is the tool that the model called for the last message, if nothing came of that. It is empty otherwise.
+func (t *talk) tried() (name string) {
+	if len(t.turns) == 0 || t.turns[len(t.turns)-1].done {
+		return ""
+	}
+	for _, m := range t.turns[len(t.turns)-1].messages {
+		for _, c := range m.Calls {
+			name = c.Tool
+		}
+	}
+	return name
+}
+
 // drop takes the last turn away.
 func (t *talk) drop() {
 	t.turns = t.turns[:len(t.turns)-1]

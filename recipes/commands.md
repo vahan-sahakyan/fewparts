@@ -31,6 +31,22 @@ In Telegram, these are three buttons.
 - `/run df -h` runs at once, because you typed it.
 - The model knows from the system who runs its commands, and that your home folder is closed to that user. So "nothing found" comes with a word about what it couldn't see.
 
+## Looking without a yes
+
+With `READ_FREELY=on`, a command that only looks runs at once. Nobody has to tell from its words that it only looks: it runs where it can do nothing else.
+
+- The model says for each command whether it has to change something. If it says yes, you are asked as before. If it says no, or says nothing, the command runs shut in by [bubblewrap](https://github.com/containers/bubblewrap) (`apt install bubblewrap`), on a kernel that lets users without rights do that.
+- **In there,** every file system is read-only, `/run` with the sockets of the services is closed, and no program can open a socket, so it reaches no network, no port on this machine and no service. It sees other processes, but can't stop them. `/dev/shm` is empty, for files in between, and is gone afterwards.
+- **A wrong word of the model is no danger.** The command fails, the model reads why, and then you are asked for the real run. That one begins from the start, and nothing is half done.
+- You see each command above what it printed.
+- The program tries all of this at every start, as the user that runs the commands: writing, connecting, stopping others, getting out. If one of them works, or bubblewrap isn't there, every command needs a yes, and the log says why. `fewparts hands` shows it.
+- What you have allowed with **always**, and what you type after `/run`, runs for real.
+
+**What it doesn't stop:** it reads all that its user can read, also how other programs were started. It can use the processor for 60 seconds. A mistake in the kernel could open the wall.
+And what you said yes to can change the files in the home of that user, such as `.bashrc`, which SSH runs before every command, outside of the wall. So give that user a shell that reads none (`chsh -s /bin/sh lab`), and set `PermitUserRC no` for it.
+
+**What it gives up:** "which port is open?" works, because that is a file in `/proc`. But `systemctl`, `journalctl` from a service, `curl` and `git pull` ask first.
+
 ## Limits
 
 | | |

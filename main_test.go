@@ -138,7 +138,7 @@ func TestCommandsSettings(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 	t.Setenv("COMMANDS", "on")
-	if got := say(t, "/run id -u"); got != "[LC_ALL=C.UTF-8 'timeout' '-k' '2' '60.0' 'bash' '-c' 'id -u']" {
+	if got := say(t, "/run id -u"); got != "[LC_ALL=C.UTF-8 'timeout' '-k' '2' '60.0' 'bash' '--norc' '-c' 'id -u']" {
 		t.Errorf("got %q", got)
 	}
 	me, err := user.Current()

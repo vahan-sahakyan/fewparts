@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -81,7 +82,7 @@ func TestAsksForEach(t *testing.T) {
 				}
 			}
 			for i := range tc.ran {
-				tc.ran[i] = "bash|-c|" + tc.ran[i]
+				tc.ran[i] = "bash|--norc|-c|" + tc.ran[i]
 			}
 			if got != tc.last || !slices.Equal(h.ran, tc.ran) || n != len(tc.model) {
 				t.Errorf("got %q\nran %q, and the model answered %d times", got, h.ran, n)
@@ -147,14 +148,14 @@ func TestFindUser(t *testing.T) {
 	home := filepath.Join(t.TempDir(), "ani")
 	name, _ := exec.Command("id", "-un").Output()
 	open := FindUser(t.Context(), hands.Local{}, "ani", home)
-	if open.Name != strings.TrimSpace(string(name)) || open.Groups == "" || open.Owner != "ani" || open.Closed != "" || open.unseen() != "" {
+	if open.Name != strings.TrimSpace(string(name)) || open.Groups == "" || open.Owner != "ani" || len(open.Closed) != 0 || open.unseen() != "" {
 		t.Errorf("without that folder: %+v", open)
 	}
-	closed := FindUser(t.Context(), &pretend{says: hands.Result{Out: "lab\nlab lamps\nclosed\n"}}, "ani", home)
-	if want := (User{Name: "lab", Groups: "lab lamps", Owner: "ani", Closed: home}); closed != want {
+	closed := FindUser(t.Context(), &pretend{says: hands.Result{Out: "lab\nlab lamps\n" + home + "\n"}}, "ani", home)
+	if want := (User{Name: "lab", Groups: "lab lamps", Owner: "ani", Closed: []string{home}}); !reflect.DeepEqual(closed, want) {
 		t.Errorf("got %+v, want %+v", closed, want)
 	}
-	if got := FindUser(t.Context(), &pretend{err: errors.New("no way")}, "ani", home); got != (User{}) {
+	if got := FindUser(t.Context(), &pretend{err: errors.New("no way")}, "ani", home); got.Name != "" {
 		t.Errorf("out of reach: %+v", got)
 	}
 	about := Run{User: closed}.About()
@@ -222,4 +223,61 @@ type broken struct{ *coretest.FakeMemory }
 
 func (*broken) Search(context.Context, string, int, ...string) ([]core.Item, error) {
 	return nil, errors.New("the disk is gone")
+}
+
+// What only looks runs at once, and nowhere else than where it can do no more. Everything else asks as before.
+func TestReadsFreely(t *testing.T) {
+	look := func(command string, changes bool) core.Message {
+		args, _ := json.Marshal(map[string]any{"command": command, "changes": changes})
+		return core.Message{Role: core.FromModel, Calls: []core.Call{{ID: "c", Tool: "run", Args: args}}}
+	}
+	for name, tc := range map[string]struct {
+		say        []string
+		model      []core.Message
+		want       string
+		free, real []string
+	}{
+		"looks":        {[]string{"how many lamps?"}, []core.Message{look("ls lamps", false), says("Three.")}, "$ ls lamps\n3 lamps", []string{"ls lamps"}, nil},
+		"changes":      {[]string{"throw them away"}, []core.Message{look("rm lamps", true)}, "This would run as lab@here:\n\nrm lamps\n\nShould I?", nil, nil},
+		"and a yes":    {[]string{"throw them away", "yes"}, []core.Message{look("rm lamps", true), says("Gone.")}, "Gone.", nil, []string{"rm lamps"}},
+		"tries first":  {[]string{"throw them away"}, []core.Message{look("rm lamps", false), look("rm lamps", true)}, "Should I?", []string{"rm lamps"}, nil},
+		"allowed":      {[]string{"throw them away", "always", "again"}, []core.Message{look("rm lamps", true), says("Gone."), look("rm lamps", false), says("Gone again.")}, "Gone again.", nil, []string{"rm lamps", "rm lamps"}},
+		"by hand":      {[]string{"/run rm lamps"}, nil, "3 lamps", nil, []string{"rm lamps"}},
+		"no such word": {[]string{"how many lamps?"}, []core.Message{wants("ls lamps"), says("Three.")}, "Three.", []string{"ls lamps"}, nil},
+	} {
+		free, real, m := &pretend{says: hands.Result{Out: "3 lamps\n"}}, &pretend{says: hands.Result{Out: "3 lamps\n"}}, &coretest.FakeMemory{}
+		n, read := 0, ""
+		a := &core.Agent{Memory: m, Drives: true, Tools: []core.Tool{Run{Hands: real, Reading: free, As: "lab@here", Memory: m}}, Model: coretest.FakeModel(func(p core.Prompt) (core.Message, error) {
+			read = p.Messages[len(p.Messages)-1].Text
+			n++
+			return tc.model[n-1], nil
+		})}
+		got := ""
+		for i, s := range tc.say {
+			got, _ = a.Reply(t.Context(), core.Input{Text: s, Key: fmt.Sprint(i)})
+		}
+		for _, all := range [][]string{tc.free, tc.real} {
+			for i := range all {
+				all[i] = "bash|--norc|-c|" + all[i]
+			}
+		}
+		if !strings.Contains(got, tc.want) || !slices.Equal(free.ran, tc.free) || !slices.Equal(real.ran, tc.real) {
+			t.Errorf("%s: got %q, free %q, real %q", name, got, free.ran, real.ran)
+		}
+		if name == "looks" && (!strings.Contains(read, "Nothing could be changed in this run") || strings.Contains(got, "Nothing could be changed")) {
+			t.Errorf("the model read %q, and the person %q", read, got)
+		}
+	}
+	r := Run{As: "lab@here", User: User{Name: "lab", Groups: "lab", Owner: "ani", Closed: []string{"/home/ani/.ssh"}}}
+	if got := r.Introduce(); !strings.HasSuffix(got, "Each needs your yes. lab can't look into /home/ani/.ssh.") || strings.Contains(string(r.About().Args), "changes") {
+		t.Errorf("it says of itself %q", got)
+	}
+	r.Reading = &pretend{}
+	if got := r.Introduce(); !strings.Contains(got, "Those that only look run at once") || !json.Valid(r.About().Args) || !strings.Contains(string(r.About().Args), `"changes"`) {
+		t.Errorf("it says of itself %q", got)
+	}
+	a := &core.Agent{Memory: &coretest.FakeMemory{}, Tools: []core.Tool{r}}
+	if got, _ := a.Reply(t.Context(), core.Input{Text: "/help"}); !strings.Contains(got, r.Introduce()) {
+		t.Errorf("help says %q", got)
+	}
 }

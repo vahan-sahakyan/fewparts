@@ -262,6 +262,9 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 			if outcome.Final {
 				shown = append(shown, "From /"+call.Tool+":\n"+cmp.Or(outcome.Brief, outcome.Text))
 			}
+			if outcome.Aside != "" {
+				a.talk.note("\n(From the program: " + outcome.Aside + ")")
+			}
 			if outcome.Brief != "" {
 				a.talk.note("\n(From the program: the person sees only a part of this. Say what matters in the rest.)")
 			}

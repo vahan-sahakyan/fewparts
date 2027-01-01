@@ -374,7 +374,7 @@ func (a *Agent) Clash() error {
 type help struct{ a *Agent }
 
 func (help) About() About {
-	return About{Name: "help", Does: Looks, What: "Tell what I am, which model answers, what is in memory, and list my tools.",
+	return About{Name: "help", Does: Looks, What: "Tell what I am, what I may do, which model answers, what is in memory, and list my tools.",
 		Examples: []string{"what can you do?", "which tools can you use?", "show me your commands", "what are your features?", "how can you help me?"},
 		Others:   []string{"I need tools to fix the sink", "what can I do about a cold?", "can you help me write a letter?"}}
 }
@@ -393,6 +393,11 @@ func (a *Agent) help(ctx context.Context) string {
 	}
 	if s, ok := a.Model.(Switch); ok {
 		text += strings.Join(s.Lines(ctx), "\n") + "\n"
+	}
+	for _, tool := range a.Tools {
+		if i, ok := tool.(Introducer); ok {
+			text += i.Introduce() + "\n"
+		}
 	}
 	if count := Count(ctx, a.Memory); count != "" {
 		text += count + "\n"

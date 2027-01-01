@@ -290,7 +290,7 @@ func (b Bot) handle(ctx context.Context, j job, now state) error {
 	if err == nil && buttons != nil && answer.Choices[0].To != "" {
 		now.asked[in.Talk] = asked{answer.Choices[0].To, id, blocks}
 	}
-	return ctx.Err()
+	return b.charts(ctx, j.to, answer.Charts)
 }
 
 // alone says whether only the owner and the bot are in a channel. What a command prints is for no one else.

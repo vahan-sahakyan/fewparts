@@ -83,6 +83,8 @@ If Slack was connected before, stop the service first, or the code may reach the
 Questions have buttons, and so has what can be taken back. A press counts once, and only for the question above it. Typing works as well.
 What a command said is folded up below the answer.
 
+A [chart](https://docs.slack.dev/reference/block-kit/blocks/data-visualization-block) is drawn by Slack itself, so the app needs no right to upload files. It takes 20 rows, and names of 20 characters. Longer ones lose their middle. If Slack refuses a chart, the numbers come in words.
+
 A reminder comes back to the thread where you set it. If that one is gone, or somebody else has come into the channel, it comes to you directly. If Telegram is connected too, each reminder goes to the one where you set it.
 
 ## Who gets an answer
@@ -111,7 +113,7 @@ Slack wants to hear within three seconds that a message has arrived, and no mode
 
 Against a stand-in for Slack that sends again what nobody confirmed: threads apart and after a restart, strangers, bots and public channels, a third member who comes in after the question, two fingers on one button, old buttons, cut connections, errors and "too many requests", a deleted thread, pairing, and that no token is in a log or an error.
 
-**Not tested:** Slack itself. Above all how the folded output and the model's Markdown look there. If Slack refuses an answer with buttons and blocks, it comes as plain text.
+**Not tested:** Slack itself. Above all how the folded output, a chart and the model's Markdown look there. If Slack refuses an answer with buttons and blocks, it comes as plain text.
 
 ## Switch when
 

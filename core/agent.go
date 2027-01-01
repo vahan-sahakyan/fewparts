@@ -447,6 +447,7 @@ func (a *Agent) start(ctx context.Context, tool Tool, in Input, by By) (string, 
 	a.happened(ctx, in.said(), outcome, tool)
 	if wrong == nil && !outcome.Unclear {
 		a.printed("", outcome.Text, tool)
+		a.charted(outcome)
 	}
 	return outcome.Text, nil
 }
@@ -454,7 +455,13 @@ func (a *Agent) start(ctx context.Context, tool Tool, in Input, by By) (string, 
 // printed notes what of an answer is from outside.
 func (a *Agent) printed(head, text string, by Tool) {
 	if by.About().Outside {
-		a.raw = append(a.raw, output{head, text})
+		a.raw = append(a.raw, output{head: head, text: text})
+	}
+}
+
+func (a *Agent) charted(o Outcome) {
+	if o.Chart != nil {
+		a.raw = append(a.raw, output{text: o.Chart.Words(), chart: o.Chart})
 	}
 }
 
@@ -579,7 +586,13 @@ func asksOnly(text string) bool {
 
 // use checks a call and runs it, or asks first. wrong is what is wrong with the call.
 func (a *Agent) use(ctx context.Context, tool Tool, call Call) (_ Outcome, wrong, err error) {
-	call.Talk = a.id
+	call.Talk, call.Seen = a.id, nil
+	if call.By == ByModel {
+		call.Seen = a.talk.seen(call.Tool)
+		for _, i := range a.pinned {
+			call.Seen = append(call.Seen, Seen{Text: i.Text})
+		}
+	}
 	would, wrong := tool.Check(ctx, call)
 	if wrong != nil {
 		if ctx.Err() != nil {

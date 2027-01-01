@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"mime/multipart"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -54,7 +55,7 @@ var web = http.Client{CheckRedirect: func(*http.Request, []*http.Request) error 
 func (c Client) once(ctx context.Context, slowest time.Duration, method string, in, out any) error {
 	ctx, cancel := context.WithTimeout(ctx, slowest)
 	defer cancel()
-	body, err := json.Marshal(in)
+	body, kind, err := encode(in)
 	if err != nil {
 		return err
 	}
@@ -62,7 +63,7 @@ func (c Client) once(ctx context.Context, slowest time.Duration, method string, 
 	if err != nil {
 		return errors.New("telegram: bad address") // err has the address in it
 	}
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Type", kind)
 	res, err := web.Do(req)
 	if err != nil {
 		var withAddress *url.Error
@@ -91,6 +92,34 @@ func (c Client) once(ctx context.Context, slowest time.Duration, method string, 
 		return nil
 	}
 	return json.Unmarshal(answer.Result, out)
+}
+
+// photo is the one thing that JSON can't take along.
+type photo struct {
+	picture []byte
+	with    map[string]any
+}
+
+func encode(in any) (body []byte, kind string, err error) {
+	p, ok := in.(photo)
+	if !ok {
+		body, err = json.Marshal(in)
+		return body, "application/json", err
+	}
+	var b bytes.Buffer
+	form := multipart.NewWriter(&b)
+	for name, value := range p.with {
+		if err := form.WriteField(name, fmt.Sprint(value)); err != nil {
+			return nil, "", err
+		}
+	}
+	part, err := form.CreateFormFile("photo", "chart.png")
+	if err != nil {
+		return nil, "", err
+	}
+	part.Write(p.picture) // into memory, so it can't fail
+	err = form.Close()    // it writes the end
+	return b.Bytes(), form.FormDataContentType(), err
 }
 
 var second = time.Second // shorter in tests
@@ -308,6 +337,11 @@ func (c Client) show(ctx context.Context, chat int64, to place, text string, mar
 		}
 	}
 	return last, nil
+}
+
+// photo sends a picture.
+func (c Client) photo(ctx context.Context, chat int64, to place, picture []byte) error {
+	return c.call(ctx, 60*time.Second, "sendPhoto", photo{picture, to.in(chat, map[string]any{})}, nil)
 }
 
 // split cuts a text into pieces that Telegram takes.

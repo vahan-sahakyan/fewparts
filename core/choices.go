@@ -9,6 +9,7 @@ import (
 type Answer struct {
 	Text    string   // all of it, for a way in that has nothing but text
 	Choices []Choice // what the person can answer to it, for a way in that has buttons or a menu. They may always type instead
+	Charts  []Chart  // for a way in that can show them. Text has them in words, and Parts leaves those out
 	typed   string   // the part of Text that says how to type what Choices offers
 	spoken
 }
@@ -20,7 +21,10 @@ type spoken struct {
 }
 
 // output is what a tool said about the world outside, see About.Outside.
-type output struct{ head, text string }
+type output struct {
+	head, text string
+	chart      *Chart // text says the same as this
+}
 
 // Part is a piece of an answer, for a way in that can show more than plain text.
 type Part struct {
@@ -37,7 +41,7 @@ const (
 	Printed             // from a command, a file or whatever else a tool has read
 )
 
-// Parts is the whole Text, or the Short one, in pieces.
+// Parts is the whole Text, or the Short one, in pieces, without what the Charts show.
 func (a Answer) Parts(short bool) (all []Part) {
 	rest, words, raw := a.Text, a.words, a.raw
 	if short {
@@ -61,6 +65,11 @@ func (a Answer) Parts(short bool) (all []Part) {
 			add(rest[:w], Plain)
 			add(words, Written)
 			rest, words = rest[w+len(words):], ""
+		case o >= 0 && raw[0].chart != nil:
+			add(strings.TrimRight(rest[:o], "\n"), Plain)
+			if rest, raw = rest[o+len(raw[0].text):], raw[1:]; len(all) == 0 {
+				rest = strings.TrimLeft(rest, "\n")
+			}
 		case o >= 0:
 			o += len(raw[0].head)
 			add(rest[:o], Plain)
@@ -106,6 +115,11 @@ const (
 // choices finds out what the person can answer to a text.
 func (a *Agent) choices(text string) Answer {
 	answer := Answer{Text: text, spoken: a.spoken}
+	for _, o := range a.raw {
+		if o.chart != nil {
+			answer.Charts = append(answer.Charts, *o.chart)
+		}
+	}
 	switch o := a.offer; {
 	case o != nil && o.id == "": // it is new, so the text asks for it
 		o.id = rand.Text()

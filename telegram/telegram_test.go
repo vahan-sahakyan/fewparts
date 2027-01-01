@@ -15,6 +15,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -161,6 +162,23 @@ func (f *fakeTelegram) work(w http.ResponseWriter, r *http.Request, method strin
 		id := int64(9001 + len(f.topics))
 		f.topics[id] = in.Name
 		return map[string]any{"message_thread_id": id, "name": in.Name, "icon_color": 7322096}
+	case "sendPhoto":
+		file, _, err := r.FormFile("photo")
+		if err != nil {
+			f.t.Error(err)
+			return nil
+		}
+		var got bytes.Buffer
+		got.ReadFrom(file)
+		chat, _ := strconv.ParseInt(r.FormValue("chat_id"), 10, 64)
+		topic, _ := strconv.ParseInt(r.FormValue("message_thread_id"), 10, 64)
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if !f.exists(w, topic) {
+			return nil
+		}
+		f.sent = append(f.sent, sent{Chat: chat, Topic: topic, Text: "picture: " + got.String()})
+		return message{ID: int64(len(f.sent))}
 	case "sendChatAction":
 		var in sent
 		json.NewDecoder(r.Body).Decode(&in)
@@ -374,10 +392,55 @@ func (f *fakeTelegram) start(a *core.Agent) (stop func()) {
 	ctx, cancel := context.WithCancel(f.t.Context())
 	done := make(chan struct{})
 	go func() {
-		Bot{Client: f.client(), Agent: a, Owner: owner}.Run(ctx)
+		Bot{Client: f.client(), Agent: a, Owner: owner, Draw: sketch}.Run(ctx)
 		close(done)
 	}()
 	return func() { cancel(); <-done }
+}
+
+func sketch(c core.Chart) ([]byte, error) {
+	if c.Rows[0].Label == "ա" {
+		return nil, errors.New("no such letter")
+	}
+	return []byte(c.Rows[0].Label), nil
+}
+
+// A chart comes as a picture, and in words where that doesn't work. Nobody gets both.
+func TestChart(t *testing.T) {
+	f := newFake(t)
+	a := agent(&coretest.FakeMemory{}, nil)
+	a.Tools = append(a.Tools, tools.Chart{})
+	defer f.start(a)()
+	refuse := func(w http.ResponseWriter, method string) (bool, bool) {
+		if method == "sendPhoto" {
+			w.WriteHeader(400)
+			w.Write([]byte(`{"ok":false,"error_code":400,"description":"Bad Request: PHOTO_INVALID_DIMENSIONS"}`))
+		}
+		return method == "sendPhoto", false
+	}
+	for _, step := range []struct {
+		write, want string
+		trouble     func(http.ResponseWriter, string) (bool, bool)
+	}{{"/chart a,1\nb,2", "picture: a", nil}, {"/chart ա,1\nb,2", "Chart\nա: 1\nb: 2", nil}, {"/chart a,1\nb,2", "Chart\na: 1\nb: 2", refuse}} {
+		before := len(f.replies())
+		f.setTrouble(step.trouble)
+		f.write(step.write)
+		f.settled()
+		if got := f.replies()[before:]; len(got) != 1 || got[0] != step.want {
+			t.Errorf("%q: got %q, want %q", step.write, got, step.want)
+		}
+	}
+	f.setTrouble(nil)
+	f.mu.Lock()
+	f.on, f.topics = true, map[int64]string{5: "garden"}
+	f.mu.Unlock()
+	f.inTopic(5, "/chart a,1\nb,2")
+	f.settled()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if last := f.sent[len(f.sent)-1]; last.Topic != 5 || last.Text != "picture: a" {
+		t.Errorf("in a topic: %+v", last)
+	}
 }
 
 // agent has a memory, the tools for it, and a model if there is one.

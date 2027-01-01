@@ -68,7 +68,7 @@ func TestTwoModels(t *testing.T) {
 		}))
 	}
 	strong := server("strong.gguf", func(last map[string]any, tools int) map[string]any {
-		if tools != 6 { // remember, find, forget, status, help and more
+		if tools != 7 { // remember, find, forget, status, chart, help and more
 			t.Errorf("the strong model got %d tools", tools)
 		}
 		if last["role"] != "tool" {

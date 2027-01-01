@@ -269,6 +269,7 @@ func allTools(db *sqlite.DB, conversations core.Log, checks []tools.Check, model
 		tools.Find{Memory: db, Kinds: []string{core.Note, core.Pinned, core.Said}},
 		tools.Forget{Memory: db, Log: conversations, Talks: db},
 		tools.Status{Checks: checks, Models: models},
+		tools.Chart{},
 	}
 	for _, c := range checks {
 		all = append(all, c)

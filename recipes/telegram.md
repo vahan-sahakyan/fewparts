@@ -64,6 +64,8 @@ after an answer, a newer question, `/new` or a restart, an old button does nothi
 
 What a command said is folded up below the answer: tap it to read all of it. If the model has nothing to add, you get the output alone. Code, bold words and headings of the model look like that, and not like stars and backticks.
 
+Ask for a chart of something, and it comes as a picture below the answer. Every number in it stands in the conversation: you wrote it, it was in memory, or a tool printed it. `/chart` draws what you type behind it, a name and a number in each line: `Monday,5`. The font has Latin, Greek and Cyrillic letters. With others, the numbers come in words.
+
 Tell the model who it is, and set your time zone, in `~/.config/fewparts.env`:
 
 ```sh
@@ -89,8 +91,8 @@ A reminder is marked as done only after it was sent, so in the worst moment for 
 
 | | |
 |---|---|
-| Dependencies | none |
-| Binary | 0.2 MB of 11.9 MB |
+| Dependencies | none for the messages. For pictures, [`golang.org/x/image`](https://pkg.go.dev/golang.org/x/image) from the makers of Go, with the font in it |
+| Binary | 0.2 MB of 11.9 MB, and 0.9 MB more for pictures |
 | Memory of the whole program, with the bot working | 19 MB |
 
 ## What happened when it broke
@@ -107,7 +109,7 @@ Against a stand-in for Telegram, over HTTPS:
 | A model that took long | "typing" until the answer, and a message after 20 seconds |
 | The token | in no log and no error message |
 
-**Not tested:** Telegram itself, topics above all, and several days without a restart.
+**Not tested:** Telegram itself, topics and pictures above all, and several days without a restart.
 
 Good to know:
 
@@ -130,7 +132,7 @@ Good to know:
 
 1. receives messages, and lets through only yours,
 2. keeps one `*core.Agent` and calls its `Reply` with the text, the time, a key that stays the same when a message is delivered again, and a name for the conversation. The name can be anything, as long as it begins with the messenger's own.
-   If it has buttons or a menu, it calls `Answer` in place of `Reply`, and shows its `Choices`,
+   If it has buttons or a menu, it calls `Answer` in place of `Reply`, and shows its `Choices` and `Charts`,
 3. sends the reply, and tells the messenger that the message is done only after that, if it allows it,
 4. gives `remind.Worker` a function that sends a text to a conversation and returns an error if it did not arrive, if you want reminders there.
 

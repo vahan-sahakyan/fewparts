@@ -333,6 +333,7 @@ func (a *Agent) named(name string) Tool {
 
 // toKeep settles whose words a tool saves that Keeps them. A model may choose something from earlier in the conversation,
 // word for word. About this message there is nothing to choose, and what stands nowhere is the model's own, or from memory.
+// What the program keeps by itself is for this conversation, and what the person wants kept is for all of them.
 // If the call is not to be made, instead is what the model gets to know.
 func (a *Agent) toKeep(ctx context.Context, tool Tool, call Call, in *Input, hint Tool, marked *bool) (_ Call, instead string) {
 	started := Started(in.Text, a.Tools)
@@ -340,6 +341,7 @@ func (a *Agent) toKeep(ctx context.Context, tool Tool, call Call, in *Input, hin
 	case started != nil && started.About().Name == call.Tool: // "remember that ...": the person chose the tool
 	case a.talk.has(own):
 		return call, ""
+	case a.Keep && set(call.Args, "asked") && Offers(tool, in.Text): // in words that no start covers, so it is for every conversation
 	case !in.tells():
 		return call, "There is nothing to keep in this message, and nothing was saved. Just answer it."
 	case a.Keep && hint != nil: // it sounds like something to do. If nothing comes of it, the program keeps it at the end

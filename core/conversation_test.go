@@ -68,6 +68,55 @@ func TestConversationsApart(t *testing.T) {
 	}
 }
 
+// What was only said belongs to its conversation. What somebody wanted kept is for all of them.
+func TestSaidInOne(t *testing.T) {
+	kept := &tool{final: true, about: About{Name: "keep", What: "Keep.", Does: Adds, Keeps: true, Offer: "Keep it?",
+		Args: json.RawMessage(`{"type":"object","properties":{"text":{"type":"string"},"asked":{"type":"boolean"}}}`)}}
+	for _, drives := range []bool{false, true} {
+		memory := &coretest.FakeMemory{}
+		memory.Save(t.Context(), Item{Kind: Note, Text: "The pump is in the shed"})
+		memory.Save(t.Context(), Item{Kind: Said, Text: "the hose is new"}) // from before there were several conversations
+		keep := fitting{whole{saves{kept, memory}}}
+		var saw string
+		var next []Message
+		a := &Agent{Memory: memory, Keep: true, Drives: drives, Tools: []Tool{keep}, Model: coretest.FakeModel(func(p Prompt) (Message, error) {
+			saw = chat(p)
+			if len(next) > 0 {
+				m := next[0]
+				next = next[1:]
+				return m, nil
+			}
+			return text("Fine."), nil
+		})}
+		in(t, a, "a", "I want to grow tomatoes")
+		for talk, has := range map[string]bool{"a": true, "b": false, "": false} {
+			in(t, a, talk, "/new") // or it is in front of the model anyway
+			if got := in(t, a, talk, "what about the tomatoes, the pump and the hose?"); strings.Contains(saw+got, "want to grow tomatoes") != has ||
+				!strings.Contains(saw, "in the shed") || !strings.Contains(saw, "hose is new") {
+				t.Errorf("drives %v, in %q: the answer is %q, the model saw\n%s", drives, talk, got, saw)
+			}
+		}
+		if !drives {
+			continue
+		}
+		next = []Message{calls("keep", `{"asked":true}`)}
+		if got := in(t, a, "a", "put this down for me: the plumber comes on the 12th"); !strings.HasPrefix(got, "From /keep:") {
+			t.Errorf("got %q", got)
+		}
+		in(t, a, "b", "when does the plumber come?")
+		if !strings.Contains(saw, "comes on the 12th") {
+			t.Errorf("b doesn't have what was kept for all: %s", saw)
+		}
+		if all, _ := memory.List(t.Context(), Said); len(all) != 2 {
+			t.Errorf("it is there twice: %v", all)
+		}
+	}
+}
+
+type fitting struct{ whole }
+
+func (fitting) Fits(text string) bool { return !IsQuestion(text) }
+
 var clock = regexp.MustCompile(`It is [A-Z][^)]*`)
 
 // A program that is restarted after every message gives the model exactly the same to read as one that runs on
@@ -154,14 +203,15 @@ func TestForgetReachesTalks(t *testing.T) {
 		return &Agent{Memory: memory, Talks: talks, Keep: true, Room: 1500, Model: model, Tools: []Tool{removesAll{forget, memory, talks}}}
 	}
 	a, other = start(), start()
-	in(t, a, "x", "the safe code is on the red note") // 1
-	in(t, a, "x", "I like green tea")                 // 2
-	for range 12 {                                    // until the first ones are out of view
+	memory.Save(t.Context(), Item{Kind: Said, Text: "the safe code is on the red note"}) // 1, for every conversation
+	in(t, a, "x", "the safe code is on the red note")
+	in(t, a, "x", "I like green tea")
+	for range 12 { // until the first ones are out of view
 		in(t, a, "x", strings.Repeat("filler ", 12)+"?")
 	}
 	in(t, a, "y", "how are you?")
 	in(t, other, "z", "where is the safe code?")
-	in(t, a, "y", "the fern needs water") // 3
+	in(t, a, "y", "the fern needs water")
 	there := func(text string) (ids []string) {
 		all, _ := talks.Talks(t.Context())
 		for _, id := range all {

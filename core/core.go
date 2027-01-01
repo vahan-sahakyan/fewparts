@@ -31,6 +31,10 @@ type Item struct {
 	At   time.Time
 	Key  string // optional. The same Key again saves nothing new, so a caller may repeat itself after a crash
 
+	// Talk is the conversation that it belongs to: only there it comes up by itself, and elsewhere somebody has to search
+	// for it. It is for what was only Said. An item without one is for every conversation.
+	Talk string
+
 	Near float64 // only from Search: how near it is to the question, see core.Near. 0 if nobody knows
 }
 

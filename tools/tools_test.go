@@ -35,6 +35,19 @@ func TestMemoryTools(t *testing.T) {
 			t.Errorf("%q: got %q, want %q", step.text, got.Text, step.want)
 		}
 	}
+	// A search goes through all conversations, and says what is from another one.
+	m.Save(t.Context(), core.Item{Kind: core.Said, Text: "the ladder is red", At: at, Talk: "a"})
+	for talk, want := range map[string]string{"a": "You said: the ladder is red", "b": "You said in another conversation: the ladder is red"} {
+		if got := coretest.Tool(t, Find{m, []string{core.Said}}, core.Call{Text: "ladder", Talk: talk}).Text; got != "[4] 2026-01-02  "+want {
+			t.Errorf("in %s: got %q", talk, got)
+		}
+	}
+	// What one conversation has is not kept for all of them yet, but what somebody saved is.
+	for text, fine := range map[string]bool{"the ladder is red": true, "the lamp is upstairs": false} {
+		if _, err := (Remember{m}).Check(t.Context(), core.Call{Text: text, By: core.ByModel}); (err == nil) != fine {
+			t.Errorf("%q: %v", text, err)
+		}
+	}
 	if pinned, _ := m.List(t.Context(), core.Pinned); len(pinned) != 1 || pinned[0].Text != "Remember me" {
 		t.Errorf("pinned: %v", pinned)
 	}

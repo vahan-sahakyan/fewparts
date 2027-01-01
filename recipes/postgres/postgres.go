@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS reminders (
 	key    text   UNIQUE
 );
 ALTER TABLE reminders ADD COLUMN IF NOT EXISTS talk text NOT NULL DEFAULT '';
+ALTER TABLE items ADD COLUMN IF NOT EXISTS talk text NOT NULL DEFAULT '';
 CREATE TABLE IF NOT EXISTS talks (
 	id    text        PRIMARY KEY,
 	state bytea       NOT NULL,
@@ -56,12 +57,12 @@ func (d *DB) Close()                         { d.pool.Close() }
 func (d *DB) Ping(ctx context.Context) error { return d.pool.Ping(ctx) }
 
 func (d *DB) Save(ctx context.Context, i core.Item) (id int64, err error) {
-	err = d.pool.QueryRow(ctx, `INSERT INTO items (kind, text, at, key) VALUES ($1, $2, $3, NULLIF($4, ''))
-		ON CONFLICT (key) DO UPDATE SET key = EXCLUDED.key RETURNING id`, i.Kind, i.Text, i.At, i.Key).Scan(&id)
+	err = d.pool.QueryRow(ctx, `INSERT INTO items (kind, text, at, talk, key) VALUES ($1, $2, $3, $4, NULLIF($5, ''))
+		ON CONFLICT (key) DO UPDATE SET key = EXCLUDED.key RETURNING id`, i.Kind, i.Text, i.At, i.Talk, i.Key).Scan(&id)
 	return id, err
 }
 
-const columns = "id, kind, text, at, coalesce(key, ''), 0::float8" // the last one is Near: this search has no closeness
+const columns = "id, kind, text, at, coalesce(key, ''), talk, 0::float8" // the last one is Near: this search has no closeness
 
 func (d *DB) Search(ctx context.Context, question string, limit int, kinds ...string) ([]core.Item, error) {
 	return d.query(ctx, `SELECT `+columns+` FROM items, websearch_to_tsquery('english', $1) q

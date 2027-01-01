@@ -25,7 +25,7 @@ func (Remember) About() core.About {
 		Name:   "remember",
 		Does:   core.Adds,
 		What:   "Keep something that the person wants to find again later.",
-		Args:   json.RawMessage(`{"type":"object","properties":{"text":{"type":"string","description":"Something from earlier in this conversation, word for word. Leave it out to keep the person's last message"}}}`),
+		Args:   json.RawMessage(`{"type":"object","properties":{"text":{"type":"string","description":"Something from earlier in this conversation, word for word. Leave it out to keep the person's last message"},"asked":{"type":"boolean","description":"true if the person wants it kept, in whatever words. Then every conversation has it"}}}`),
 		Starts: []string{"remember that", "remember to", "remember", "հիշիր, որ", "հիշիր որ", "հիշիր", "запомни, что", "запомни что", "запомни"},
 		Examples: []string{"don't let me forget that the lamp is in the attic", "note this down: the code is on the box",
 			"write down that I paid the plumber", "keep in mind that they close early", "save this for later", "add this to my notes",
@@ -59,7 +59,7 @@ func (r Remember) Check(ctx context.Context, c core.Call) (string, error) {
 				return "", err
 			}
 			for _, i := range all {
-				if strings.EqualFold(strings.TrimSpace(i.Text), text) {
+				if i.Talk == "" && strings.EqualFold(strings.TrimSpace(i.Text), text) { // one conversation alone is not enough
 					return "", fmt.Errorf("it is in memory already, as %d", i.ID)
 				}
 			}
@@ -121,7 +121,7 @@ func (Find) About() core.About {
 	return core.About{
 		Name: "find",
 		Does: core.Looks,
-		What: "Look into memory: count and list everything, or search, like /find lamp.",
+		What: "Look into memory, from all conversations: count and list it, or search, like /find lamp.",
 		Args: json.RawMessage(`{"type":"object","properties":{
 			"words":{"type":"string","description":"What to search for. Leave it out to list everything"},
 			"pinned":{"type":"boolean","description":"true: only what goes along with every conversation"},
@@ -201,6 +201,11 @@ func (f Find) Run(ctx context.Context, c core.Call) (core.Outcome, error) {
 	})
 	if len(found) == 0 {
 		return core.Outcome{Text: "Nothing in memory about that.", Final: true}, nil
+	}
+	for n, i := range found {
+		if i.Kind == core.Said && i.Elsewhere(c.Talk) {
+			found[n].Kind, found[n].Text = "", "You said in another conversation: "+i.Text
+		}
 	}
 	from, to := min(len(found), (q.Page-1)*page), min(len(found), q.Page*page)
 	text := ""

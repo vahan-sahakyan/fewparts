@@ -41,7 +41,7 @@ func Memory(t *testing.T, m core.Memory) {
 		return found
 	}
 
-	key := save(core.Item{Text: "The spare key is under the flowerpot", At: at})
+	key := save(core.Item{Text: "The spare key is under the flowerpot", At: at, Talk: "a/1"})
 	router := save(core.Item{Text: "The router is behind the TV", Kind: core.Pinned, At: at.Add(time.Hour)})
 	first := save(core.Item{Text: "The TV is on loan", Kind: core.Pinned, At: at})
 
@@ -51,7 +51,7 @@ func Memory(t *testing.T, m core.Memory) {
 			t.Fatalf("search %q: got %v, want only item %d", q, got, key)
 		}
 	}
-	if got := search("flowerpot", 5, core.Note)[0]; got.Text != "The spare key is under the flowerpot" || got.Kind != core.Note || !got.At.Equal(at) {
+	if got := search("flowerpot", 5, core.Note)[0]; got.Text != "The spare key is under the flowerpot" || got.Kind != core.Note || !got.At.Equal(at) || got.Talk != "a/1" {
 		t.Fatalf("the item came back changed: %+v", got)
 	}
 
@@ -69,7 +69,7 @@ func Memory(t *testing.T, m core.Memory) {
 	if got := search("key router", 5, core.Note, core.Pinned); len(got) != 2 {
 		t.Fatalf("two kinds: got %v, want 2 items", got)
 	}
-	if got, err := m.List(ctx, core.Pinned); err != nil || len(got) != 2 || got[0].ID != first || got[1].ID != router {
+	if got, err := m.List(ctx, core.Pinned); err != nil || len(got) != 2 || got[0].ID != first || got[1].ID != router || got[0].Talk != "" {
 		t.Fatalf("list: got %v, %v, want items %d and %d, oldest first", got, err, first, router)
 	}
 

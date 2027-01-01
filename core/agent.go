@@ -504,7 +504,7 @@ func (a *Agent) keep(ctx context.Context, in *Input) bool {
 	}
 	saved := in.kept == 0
 	if saved {
-		i := Item{Kind: Said, Text: in.Text, At: in.At}
+		i := Item{Kind: Said, Talk: a.id, Text: in.Text, At: in.At}
 		if in.Key != "" {
 			i.Key = "said:" + in.Key
 		}
@@ -712,15 +712,19 @@ func cutStart(text string, starts []string) (rest string, ok bool) {
 	return "", false
 }
 
-// recall finds what may help with a message. What was only said some time ago has to fit better than
+// recall finds what may help with a message: what was saved for every conversation, and what was said in this one.
+// What was only said some time ago has to fit better than
 // a note: nearer than any tool, and nearer than small talk is. Otherwise "is the server too warm?" gets last week's
 // hot bus, and a small model makes an answer of it.
 func (a *Agent) recall(ctx context.Context, in Input) ([]Item, error) {
-	found, err := a.Memory.Search(ctx, in.Text, 3*maxRecall, Note, Said)
+	found, err := a.Memory.Search(ctx, in.Text, 200, Note, Said) // many, because most of them can be from other conversations
 	if err != nil {
 		return nil, err
 	}
 	found = slices.DeleteFunc(found, func(i Item) bool {
+		if i.Elsewhere(a.id) {
+			return true
+		}
 		if i.Near == 0 { // found by its words
 			return i.Kind == Said && !IsQuestion(in.Text)
 		}
@@ -780,6 +784,9 @@ func list(items []Item) string {
 	}
 	return strings.Join(lines, "\n")
 }
+
+// Elsewhere says whether an item belongs to another conversation than this one.
+func (i Item) Elsewhere(talk string) bool { return i.Talk != "" && i.Talk != talk }
 
 func (i Item) String() string {
 	text := i.Text

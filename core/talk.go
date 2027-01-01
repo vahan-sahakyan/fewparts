@@ -302,8 +302,8 @@ func (a *Agent) system() string {
 	text := rules
 	if a.traits.Drives {
 		text = driving
-		if a.Keep {
-			text += "\n- What the person tells you is kept by the program, without a tool."
+		if i := slices.IndexFunc(a.Tools, func(t Tool) bool { return t.About().Keeps }); a.Keep && i >= 0 {
+			text += "\n- What the person tells you is kept for this conversation by the program, without a tool. Call " + a.Tools[i].About().Name + " only if they want something kept."
 		}
 		if len(a.pinned) > 0 { // they are true all the time, so they don't belong to any message
 			// Without their days, because those say nothing about now, and the model takes them for something that happened.

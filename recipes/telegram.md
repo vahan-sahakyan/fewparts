@@ -23,7 +23,7 @@ The token and your account number are now in `~/.config/fewparts.env`, which onl
 
 ## A topic for each conversation
 
-You can have several conversations, each with a context of its own, and come back to one days later. What is in memory, the reminders and the tools are the same in all of them.
+You can have several conversations, each with a context of its own, and come back to one days later. What you only tell in one stays in it. What you save, with "remember ..." or in other words, is for all of them, and so are the reminders and the tools. A search goes through everything, and says what is from another conversation.
 
 1. In **@BotFather**, open its app with the button next to the text field, choose your bot, and switch on **Threaded mode** in its settings. Let users create topics too, if it asks.
 2. That is all. The program looks for itself, and needs no restart.

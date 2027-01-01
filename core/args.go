@@ -26,6 +26,14 @@ func argument(args json.RawMessage, name string) string {
 	return strings.TrimSpace(text)
 }
 
+// set says whether a model set an argument to true.
+func set(args json.RawMessage, name string) bool {
+	var got map[string]any
+	json.Unmarshal(args, &got)
+	yes, _ := got[name].(bool)
+	return yes
+}
+
 // fits checks the arguments of a call. A server may promise that they fit, but not every server does.
 func fits(want, args json.RawMessage) error {
 	if len(want) == 0 { // the tool doesn't read them

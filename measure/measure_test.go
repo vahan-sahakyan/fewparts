@@ -1139,7 +1139,8 @@ func TestReal(t *testing.T) {
 func TestSwitch(t *testing.T) {
 	var used string
 	a, _ := agent(t, &used)
-	a.Drives, a.Talks = os.Getenv("TOOL_CALLS") == "on", memory(t)
+	give(t, a, os.Getenv("TOOL_CALLS") == "on")
+	a.Talks = memory(t)
 	say := func(talk, text string) (took, read float64) {
 		before, began := spent, time.Now()
 		if _, err := a.Reply(t.Context(), core.Input{Text: text, At: began, Talk: talk}); err != nil {

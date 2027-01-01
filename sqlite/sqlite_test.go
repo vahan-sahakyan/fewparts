@@ -53,7 +53,7 @@ func TestThereAndBack(t *testing.T) {
 		{Kind: "reminder", Text: "call mom", At: at, Key: "telegram:1"},
 		{Kind: "reminded", Text: "drink water", At: at.Add(-2 * time.Hour), Key: "reminded:1"},
 	} {
-		if _, err := old.Save(t.Context(), i); err != nil {
+		if _, err := old.db.Exec("INSERT INTO items (kind, text, at, key) VALUES (?, ?, ?, ?)", i.Kind, i.Text, i.At.Unix(), i.Key); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -61,6 +61,9 @@ func TestThereAndBack(t *testing.T) {
 
 	migrations = all
 	db := openTest(t, path)
+	if notes, err := db.Search(t.Context(), "lamp", 5, core.Note); err != nil || len(notes) != 1 || notes[0].Talk != "" {
+		t.Errorf("after the change: %v, %v", notes, err)
+	}
 	got, err := db.Reminders(t.Context())
 	if err != nil || len(got) != 2 || got[0].ID != 2 || got[0].Text != "call mom" || !got[0].At.Equal(at) || !got[0].Last.IsZero() ||
 		got[1].Text != "drink water" || !got[1].At.IsZero() || !got[1].Last.Equal(at.Add(-2*time.Hour)) {
@@ -87,8 +90,12 @@ func TestThereAndBack(t *testing.T) {
 	if err != nil || back != 3 || tables != 0 {
 		t.Errorf("back: %d times, %d tables, %v", back, tables, err)
 	}
-	if notes, err := old.List(t.Context(), core.Note); err != nil || len(notes) != 1 {
-		t.Errorf("back: %v, %v", notes, err)
+	var notes int // the older program searches and saves like this
+	if _, err := old.db.Exec("INSERT INTO items (kind, text, at) VALUES ('note', 'another lamp', 1)"); err != nil {
+		t.Error(err)
+	}
+	if err := old.db.QueryRow("SELECT count(*) FROM items_fts f JOIN items i ON i.id = f.rowid WHERE items_fts MATCH 'lamp' AND i.kind = 'note'").Scan(&notes); err != nil || notes != 2 {
+		t.Errorf("back: %d notes, %v", notes, err)
 	}
 	old.Close()
 	migrations = all

@@ -607,7 +607,7 @@ func agent(t *testing.T, used *string) (*core.Agent, *heard) {
 	db := memory(t)
 	h := &heard{Model: model(t)}
 	a := &core.Agent{Memory: db, Model: h, About: os.Getenv("MODEL_ABOUT"), Tools: []core.Tool{tools.Remember{Memory: db}, tools.Pin{Memory: db},
-		tools.Find{Memory: db, Kinds: []string{core.Note, core.Pinned, core.Said}}, tools.Forget{Memory: db}, tools.Status{}, remind.Remind{Store: db}, remind.List{Store: db}, remind.Cancel{Store: db}}}
+		tools.Find{Memory: db, Kinds: []string{core.Note, core.Pinned, core.Said}}, tools.Forget{Memory: db}, tools.Status{}, remind.Remind{Store: db}, remind.List{Store: db}, remind.Cancel{Store: db}, tools.Chart{}}}
 	a.Tools = append(a.Tools, checks(t)...)
 	if used != nil {
 		for i, tool := range a.Tools {

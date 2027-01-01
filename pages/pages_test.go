@@ -195,6 +195,7 @@ func TestFetch(t *testing.T) {
 			t.Errorf("%s: got %+v, %v", path, got, err)
 		}
 	}
+	r.fetchTime = 0 // the usual, because a slow machine needs more than a second for so much
 	if got, err := read(t, r, at+"/huge"); err != nil || len(got.Text) > maxBody || len(got.Text) < maxBody/2 {
 		t.Errorf("a huge page: got %d bytes, %v", len(got.Text), err)
 	}

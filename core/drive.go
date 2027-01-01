@@ -48,6 +48,7 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 
 	var ran []string            // the tools that did something
 	var shown []string          // what they said, for the person
+	var looked []Source         // and where they looked, if the person doesn't see it
 	var last Outcome            // the newest thing that was saved
 	done := map[string]string{} // what the model got for each call
 	marked := false             // the program has kept the message, because the model wanted to
@@ -189,6 +190,10 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 			if len(ran) == 0 && IsQuestion(in.Text) {
 				below += under(used(append(recalled, a.pinned...), text))
 			}
+			if len(ran) == 0 {
+				below += where("Something about this stands in", a.known(text))
+			}
+			below += where("I looked into", looked)
 			return answer(text) + below + a.cut() + a.changed(), false, nil
 		}
 
@@ -282,6 +287,7 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 			if tool := a.named(call.Tool); tool.About().Outside {
 				a.talk.turns[len(a.talk.turns)-1].outside = true
 			}
+			looked = append(looked, outcome.Source)
 			tell(outcome.Text, outcome.Final)
 			if call.Tool != "more" {
 				a.long = outcome.Text
@@ -307,6 +313,26 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 		}
 	}
 	return end(fmt.Sprintf("I stopped after %d steps without an answer. Try to ask in another way.", maxSteps), nil) + receipt(), false, nil
+}
+
+// where puts places together, each one once.
+func where(lead string, all []Source) (text string) {
+	for len(all) > 0 {
+		in := all[0].In
+		var what []string
+		for _, s := range all {
+			for _, w := range s.What {
+				if s.In == in && !slices.Contains(what, w) {
+					what = append(what, w)
+				}
+			}
+		}
+		if len(what) > 0 {
+			text += "\n\n(" + lead + " " + in + ": " + strings.Join(what, "; ") + ".)"
+		}
+		all = slices.DeleteFunc(slices.Clone(all), func(s Source) bool { return s.In == in })
+	}
+	return text
 }
 
 // result puts what came of a call into the conversation, and returns it as the model reads it. It says which call it

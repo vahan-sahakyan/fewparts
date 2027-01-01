@@ -343,7 +343,47 @@ func (a *Agent) system() string {
 	if a.traits.Name != "" {
 		text += "\nYou are the model " + a.traits.Name + "."
 	}
-	return strings.TrimSpace(text + "\n" + a.About)
+	text = strings.TrimSpace(text + "\n" + a.About)
+	if a.traits.Drives { // at the end, because whatever stands behind something that changes has to be read again
+		for _, tool := range a.Tools {
+			if k, ok := tool.(Knowing); ok {
+				if about, facts := k.Known(); len(facts) > 0 {
+					text += "\n" + about
+					for _, f := range facts {
+						text += "\n- " + clean(f.Text)
+					}
+				}
+			}
+		}
+	}
+	return text
+}
+
+// known returns where facts stand that an answer is about, if the model had them from the start. It goes by words: at least
+// half of a fact has to be in the answer. So it can miss one, and it doesn't say that the answer is right.
+func (a *Agent) known(answer string) (sources []Source) {
+	said := Words(answer)
+	for _, tool := range a.Tools {
+		k, ok := tool.(Knowing)
+		if !ok {
+			continue
+		}
+		_, facts := k.Known()
+		for _, f := range facts {
+			words, in := Words(f.Text), 0
+			slices.Sort(words)
+			words = slices.Compact(words)
+			for _, w := range words {
+				if slices.Contains(said, w) {
+					in++
+				}
+			}
+			if in > 2 && 2*in >= len(words) {
+				sources = append(sources, f.Source)
+			}
+		}
+	}
+	return sources
 }
 
 // calendar is for this month and the next. A model can read a weekday, but it can't count one. It stands with the rules,

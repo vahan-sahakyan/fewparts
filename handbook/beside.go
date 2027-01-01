@@ -3,13 +3,10 @@ package handbook
 import (
 	"cmp"
 	"context"
-	"log"
 	"math"
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
-	"time"
 	"unicode/utf8"
 
 	"github.com/vahan-sahakyan/fewparts/core"
@@ -23,7 +20,6 @@ const (
 	leastName = 0.3  // and if it is the name of something
 	maxBefore = 300  // bytes of a message or an answer before
 	nextBest  = 0.5  // of what the best line has, for another one to come along
-	waitNear  = 5 * time.Second
 )
 
 // What stands around the lines, for the model.
@@ -114,25 +110,21 @@ func (x index) weigh(word string) float64 {
 
 // subject is what a message is about.
 type subject struct {
-	own   []string   // the words that say so
-	all   [][]string // the same, and if it goes on from there, what the person said before, and what they got
-	asks  bool
-	here  bool   // the person says that they mean this place
-	whole string // the message, and the one that it goes on from
+	own  []string   // the words that say so
+	all  [][]string // the same, and if it goes on from there, what the person said before, and what they got
+	asks bool
+	here bool // the person says that they mean this place
 }
 
 func (x index) subject(text string, before []string) subject {
-	s := subject{own: core.Stems(text), asks: asks.MatchString(text), whole: text}
+	s := subject{own: core.Stems(text), asks: asks.MatchString(text)}
 	alone := !us.MatchString(text)
 	s.here = slices.Contains(core.Words(text), "here") && (alone || len(s.own) > 0)
 	s.all = [][]string{s.own}
 	if s.asks && len(s.own) < 3 && (back.MatchString(text) || len(s.own) == 0 && alone) {
-		for i, t := range before {
+		for _, t := range before {
 			// What stands nowhere was no subject then, and is none now.
 			s.all = append(s.all, slices.DeleteFunc(core.Stems(x.spelled(short(t, maxBefore))), func(w string) bool { return x.has[w] == 0 }))
-			if i == 0 {
-				s.whole = t + "\n" + text
-			}
 		}
 	}
 	return s
@@ -173,20 +165,16 @@ func (x index) part(words []string, l line, asks bool) (fits float64, good bool)
 	return fits, n > 1 && fits >= leastBoth || n > 0 && fits >= least
 }
 
-// best returns the lines that have enough of a subject, the best one first. near is from Near.lines. What was said before
-// decides only if the message alone finds nothing. Otherwise it only helps to choose.
-func (x index) best(s subject, near []float64) (facts []core.Fact) {
+// best returns the lines that have enough of a subject, the best one first. What was said before decides only if the message alone finds nothing. Otherwise it only helps to choose.
+func (x index) best(s subject) (facts []core.Fact) {
 	type hit struct {
 		line
 		fits float64
 	}
 	var hits []hit
 	for i := 0; i < len(s.all) && len(hits) == 0; i++ {
-		for k, l := range x.lines {
+		for _, l := range x.lines {
 			fits, good := x.part(s.all[i], l, s.asks)
-			if near != nil && near[k] > 0 {
-				good, fits = true, fits+near[k]
-			}
 			if !good {
 				continue
 			}
@@ -224,7 +212,7 @@ func (x index) nowhere(text string) string {
 
 // Beside finds the lines that fit a message, in all pages. It goes by how much of the message a line has, and a word that
 // nobody has written down counts against it. So small talk gets nothing.
-func (h Handbook) Beside(ctx context.Context, text string, before ...string) core.Beside {
+func (h Handbook) Beside(_ context.Context, text string, before ...string) core.Beside {
 	pages, _, _ := read(h.Dir)
 	x := look(pages)
 	text = x.spelled(text)
@@ -240,11 +228,7 @@ func (h Handbook) Beside(ctx context.Context, text string, before ...string) cor
 		}
 		return core.Beside{Lead: whole, Facts: known, Tail: topics + strings.Join(names, ", ") + "." + aside}
 	}
-	var near []float64
-	if s.asks {
-		near = h.Near.lines(ctx, s.whole, x.lines)
-	}
-	if facts := x.best(s, near); len(facts) > 0 {
+	if facts := x.best(s); len(facts) > 0 {
 		return core.Beside{Lead: fitting, Facts: fill(facts), Tail: open1st + x.nowhere(text) + aside}
 	}
 	if !s.asks || len(s.own) == 0 {
@@ -304,86 +288,4 @@ func short(text string, most int) string {
 		most--
 	}
 	return text[:most] + "..."
-}
-
-// Near finds lines that mean the same as a message and have other words.
-type Near struct {
-	Meaning core.Meaning
-	Keeps   core.Meaning // makes the vectors of the lines, for example out of a file. No message goes there. If it is nil, Meaning makes them
-	Least   float64      // how near a line has to be. It also has to be nearer than small talk is
-
-	mu    sync.Mutex
-	known map[string][]float32
-}
-
-// lines says how near each line is, and 0 if that isn't near enough. It is nil if nobody can tell, because words are enough
-// for an answer.
-func (n *Near) lines(ctx context.Context, text string, lines []line) []float64 {
-	if n == nil {
-		return nil
-	}
-	ctx, stop := context.WithTimeout(ctx, waitNear)
-	defer stop()
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	var texts []string
-	for _, l := range lines {
-		texts = append(texts, l.page.Name+": "+l.text)
-	}
-	err := n.learn(ctx, core.Text, texts)
-	if err == nil {
-		err = n.learn(ctx, core.Question, core.SmallTalk())
-	}
-	var message [][]float32
-	if err == nil {
-		message, err = n.Meaning.Vectors(ctx, core.Question, text)
-	}
-	if err != nil {
-		log.Print("the handbook is searched by words only: ", err)
-		return nil
-	}
-	least := n.Least
-	for _, t := range core.SmallTalk() {
-		least = max(least, core.Near(message[0], n.known[t]))
-	}
-	all := make([]float64, len(lines))
-	for i, t := range texts {
-		if near := core.Near(message[0], n.known[t]); near > least {
-			all[i] = near
-		}
-	}
-	return all
-}
-
-// learn gets the vectors that are missing, a few at a time, so that the next message goes on from there if the time is up.
-func (n *Near) learn(ctx context.Context, kind core.TextKind, texts []string) error {
-	if n.known == nil {
-		n.known = map[string][]float32{}
-	}
-	from := n.Keeps
-	if from == nil {
-		from = n.Meaning
-	}
-	missing := slices.DeleteFunc(slices.Clone(texts), func(t string) bool { return n.known[t] != nil })
-	for some := range slices.Chunk(missing, 8) {
-		vectors, err := from.Vectors(ctx, kind, some...)
-		if err != nil {
-			return err
-		}
-		for i, t := range some {
-			n.known[t] = vectors[i]
-		}
-	}
-	return nil
-}
-
-// Warm gets the vectors of all lines, so that the first message need not wait for them.
-func (h Handbook) Warm(ctx context.Context) {
-	pages, _, _ := read(h.Dir)
-	lines := look(pages).lines
-	for range 1 + len(lines)/8 { // a slow server needs more than one try
-		if ctx.Err() != nil || h.Near.lines(ctx, "hello", lines) != nil {
-			return
-		}
-	}
 }

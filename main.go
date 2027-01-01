@@ -176,9 +176,6 @@ func run(ctx context.Context, args []string) error {
 		return err
 	}
 	book := handbook.Handbook{Dir: os.Getenv("HANDBOOK")}
-	if pick != nil {
-		book.Near = &handbook.Near{Meaning: db.Meaning, Keeps: db.Keeping(db.Meaning), Least: db.Least}
-	}
 	worker := remind.NewWorker(db, remind.NewTimer(), nil) // the bots give it a voice
 	// Every way in gets an agent of its own. Those that serve keep their conversations over a restart.
 	newAgent := func() *core.Agent {
@@ -252,7 +249,6 @@ func run(ctx context.Context, args []string) error {
 				if err := pick.Warm(ctx, newAgent().Choices()); err != nil && ctx.Err() == nil {
 					log.Print("examples for the tools: ", err)
 				}
-				book.Warm(ctx)
 			}()
 		}
 		if os.Getenv("REMIND_ALARM") == "systemd" {

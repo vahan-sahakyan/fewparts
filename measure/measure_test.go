@@ -713,10 +713,6 @@ func (l looks) Check(ctx context.Context, c core.Call) (string, error) {
 // that it is Knowing, and the model would get nothing beside a message.
 func reading(dir string, used *[]string) core.Tool {
 	book := handbook.Handbook{Dir: dir}
-	if m := meaning(); m != nil {
-		book.Near = &handbook.Near{Meaning: m, Least: least("EMBED_LEAST")}
-		book.Warm(context.Background())
-	}
 	return struct {
 		looks
 		core.Knowing

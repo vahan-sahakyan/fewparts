@@ -63,9 +63,10 @@ So the model doesn't have to decide to look, and the program does it the same wa
 | is small talk, or about something else | nothing |
 
 **How well a line fits** is how much of the message it has. A word counts for more the fewer lines have it, and one that no page has counts against all of them. Endings don't matter, so "copied" finds "copies". The first line of a page counts half for each of its lines. There is no list of questions. There are two short lists of words: those that say nothing about a subject, like "know" and "tell", and those that mean the whole place, like "server" and "lab".
-With [a model for meanings](local-model.md), a line that shares no word with the question is found as well, if it is at least as near as `EMBED_LEAST` and nearer than small talk. Without one, words have to do, and only English ones lose their endings.
 
-With the example pages and words alone, 17 of 267 messages about other things got something. Most of them were questions about how the server is right now. A word with two meanings fools it: "can you play music?" gets the line about playing back a backup. So the model is told to leave aside what doesn't fit.
+The search goes by words, and only English ones lose their endings. A model for meanings isn't asked: on a small server, one line takes it about a second. So use the words in a page that somebody would ask with.
+
+With the example pages, 17 of 267 messages about other things got something. Most of them were questions about how the server is right now. A word with two meanings fools it: "can you play music?" gets the line about playing back a backup. So the model is told to leave aside what doesn't fit.
 
 **From the start of every conversation,** only the list of all first lines, with the tool, at most 3,000 bytes. The lines with `+` don't stand there any more:
 

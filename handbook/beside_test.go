@@ -1,13 +1,11 @@
 package handbook
 
 import (
-	"errors"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/vahan-sahakyan/fewparts/core"
-	"github.com/vahan-sahakyan/fewparts/core/coretest"
 )
 
 // farm is a handbook about something that no other test and no example is about.
@@ -125,31 +123,5 @@ func TestBesideIsSmall(t *testing.T) {
 		if size == 0 || size > maxBeside || len(b.Lead+b.Tail) > 900 {
 			t.Errorf("%q: %d bytes, and %d around them", question, size, len(b.Lead+b.Tail))
 		}
-	}
-}
-
-// With a model for meanings, a line needs no word of the question. If that one is gone, the words still do.
-func TestNear(t *testing.T) {
-	h := Handbook{Dir: write(t, map[string]string{"shed.md": "Use when it is about the garden.\n\n- It is locked.\n- The roses are red."})}
-	ask := func(text string) []string { return lines(h.Beside(t.Context(), text).Facts) }
-	if got := ask("any key?"); got != nil {
-		t.Errorf("by words: %q", got)
-	}
-	fake, keeps := &coretest.FakeMeaning{}, &coretest.FakeMeaning{}
-	h.Near = &Near{Meaning: fake, Keeps: keeps, Least: 0.4}
-	h.Warm(t.Context())
-	made := keeps.Calls
-	if got := ask("any key?"); !slices.Equal(got, []string{"shed: It is locked."}) {
-		t.Errorf("by meaning: %q", got)
-	}
-	if got := ask("a joke, thanks?"); got != nil {
-		t.Errorf("small talk: %q", got)
-	}
-	if fake.Calls != 3 || keeps.Calls != made { // one for each message
-		t.Errorf("%d and %d calls after %d", fake.Calls, keeps.Calls, made)
-	}
-	fake.Err = errors.New("stopped")
-	if got := ask("are the roses red?"); !slices.Equal(got, []string{"shed: The roses are red."}) {
-		t.Errorf("without the model for meanings: %q", got)
 	}
 }

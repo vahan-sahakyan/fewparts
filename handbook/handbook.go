@@ -30,10 +30,7 @@ import (
 // Its pages are not from Outside, see core.About: they are as much the owner's as the settings are. That holds because
 // nobody else can write them, so a folder or a page that everybody may write to stays closed. And whatever a page says,
 // a tool that changes something still asks the person.
-type Handbook struct {
-	Dir  string
-	Near *Near // finds lines by their meaning, too. If it is nil, they are found by their words alone
-}
+type Handbook struct{ Dir string }
 
 // Page is one topic.
 type Page struct {

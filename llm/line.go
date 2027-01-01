@@ -174,23 +174,27 @@ func (p place) Next(ctx context.Context, prompt core.Prompt) (core.Message, erro
 		}()
 	}
 	m, err := p.line.Servers[p.i].Client.Next(working, prompt)
-	if err != nil && ctx.Err() == nil && more {
+	if err != nil && ctx.Err() == nil && !errors.Is(err, core.ErrNoAnswer) {
 		if cause := context.Cause(working); cause != nil {
 			err = cause
 		}
-		log.Printf("model %s: %v. It rests for %v", p.line.name(p.i), err, rest)
-		p.line.mu.Lock()
-		if p.line.rests == nil {
-			p.line.rests = map[int]time.Time{}
-		}
-		p.line.rests[p.i] = time.Now().Add(rest)
-		p.line.mu.Unlock()
-	} else if err == nil { // a second try with the same message can work
-		p.line.mu.Lock()
-		delete(p.line.rests, p.i)
-		p.line.mu.Unlock()
+		p.Rest(err)
 	}
 	return m, err
+}
+
+// Rest lets the next one in the line take over for a while. It implements core.Resting.
+func (p place) Rest(why error) {
+	if p.i == len(p.line.Servers)-1 {
+		return // nobody is there to take over
+	}
+	log.Printf("model %s: %v. It rests for %v", p.line.name(p.i), why, rest)
+	p.line.mu.Lock()
+	defer p.line.mu.Unlock()
+	if p.line.rests == nil {
+		p.line.rests = map[int]time.Time{}
+	}
+	p.line.rests[p.i] = time.Now().Add(rest)
 }
 
 // Room is how many bytes a server with a context of so many tokens can read, see core.Agent. Some tokens stay free for the answer.

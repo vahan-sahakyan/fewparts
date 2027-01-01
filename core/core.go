@@ -20,7 +20,8 @@ var (
 	ErrTooLong  = fmt.Errorf("the text is longer than %d characters", MaxText)
 	ErrNotFound = errors.New("it is not in memory")
 	ErrChanged  = errors.New("somebody else has changed it")
-	ErrNoAnswer = errors.New("the model wrote no answer") // it is there, but it only thought, for example
+	ErrNoAnswer = errors.New("the model wrote no answer") // it is there, but has nothing to say, for example
+	ErrNoRoom   = fmt.Errorf("%w: it used up its room with thinking", ErrNoAnswer)
 )
 
 // Item is one thing in memory.
@@ -94,6 +95,10 @@ type Switch interface {
 	Now(ctx context.Context) (Model, Traits) // the best one that is there
 	Lines(ctx context.Context) []string      // all of them, one line each, for the person
 }
+
+// Resting may be a Model that a Switch gives. If nothing comes from it, whoever asked says so, and the next one takes
+// over for a while. Writing nothing is no fault by itself: there may be nothing to add to what a tool has said.
+type Resting interface{ Rest(why error) }
 
 // Tool is something the harness can do. Every implementation must pass coretest.Tool.
 type Tool interface {

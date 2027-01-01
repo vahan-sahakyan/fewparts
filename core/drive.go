@@ -102,10 +102,15 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 			if ctx.Err() != nil {
 				return "", false, ctx.Err()
 			}
+			if errors.Is(err, ErrNoAnswer) && len(shown) > 0 && (at > 0 || !errors.Is(err, ErrNoRoom)) {
+				return end("", nil) + receipt() + a.cut() + a.changed(), false, nil // the tool has said it all
+			}
 			log.Print("model: ", err)
-			if errors.Is(err, ErrNoAnswer) && at == 0 && limited.Err() == nil {
-				// It has thought until there was no room left. Most of the time, a nudge is enough.
-				const remark = "(A remark from the program, not from the person: you used up your room with thinking, and wrote no answer. Answer now, or call a tool, and think only briefly.)"
+			if errors.Is(err, ErrNoAnswer) && at == 0 && limited.Err() == nil { // most of the time, a nudge is enough
+				remark := "(A remark from the program, not from the person: you wrote no answer. Answer now, or call a tool.)"
+				if errors.Is(err, ErrNoRoom) {
+					remark = "(A remark from the program, not from the person: you used up your room with thinking, and wrote no answer. Answer now, or call a tool, and think only briefly.)"
+				}
 				at = len(a.talk.turns[len(a.talk.turns)-1].messages) + 1
 				a.talk.add(Message{Role: FromModel, Text: "(No answer.)"})
 				a.talk.add(Message{Role: FromPerson, Text: remark})
@@ -113,11 +118,9 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 				a.step(Step{Remark: remark})
 				continue
 			}
-			if errors.Is(err, ErrNoAnswer) && len(shown) > 0 {
-				return end("", nil) + receipt() + a.cut() + a.changed(), false, nil // it has nothing to add, also after the nudge
-			}
 			if len(ran) == 0 && !marked {
 				a.talk.drop()
+				a.rest(err)
 				return "", true, nil
 			}
 			text := "I can't finish this answer, because the model stopped."

@@ -53,7 +53,7 @@ func driver(t *testing.T, saw *Prompt, lines ...Message) Model {
 		m := lines[0]
 		lines = lines[1:]
 		if m.Text == "THINK" {
-			return Message{}, fmt.Errorf("server: %w", ErrNoAnswer)
+			return Message{}, fmt.Errorf("server: %w", ErrNoRoom)
 		}
 		if m.Text == "FAIL" {
 			return Message{}, errors.New("no connection")
@@ -113,6 +113,8 @@ func TestDrive(t *testing.T) {
 		"only thinks at first":   {[]string{"wake me at 7", "what now then?"}, []Message{text("THINK"), calls("wake", `{"when":"7"}`), text("Set."), text("Sleep.")}, "", want{"Sleep.", "wake", 0}},
 		"thinks after a tool":    {[]string{"what is there?"}, []Message{calls("look", "{}"), text("THINK"), text("Lamps.")}, "", want{"From /look:\nlook done\n\nLamps.", "look", 0}},
 		"only thinks after one":  {[]string{"what is there?"}, []Message{calls("look", "{}"), text("THINK"), text("THINK")}, "", want{"From /look:\nlook done", "look", 0}},
+		"has nothing to add":     {[]string{"what is there?", "and now?"}, []Message{calls("look", "{}"), {}, text("Lamps.")}, "", want{"Lamps.", "look", 0}},
+		"says nothing at first":  {[]string{"hello there"}, []Message{{}, text("Hello.")}, "", want{"Hello.", "", 0}},
 		"only thinks, all along": {[]string{"hello there"}, []Message{text("THINK"), text("THINK"), text("THINK"), text("THINK"), text("THINK"), text("THINK")}, "", want{noAnswer, "", 0}},
 		"needs more":             {[]string{"tell me later"}, []Message{calls("late", "{}")}, "", want{"When exactly?", "", 0}},
 		"gets more":              {[]string{"tell me later", "at nine"}, []Message{calls("late", "{}")}, "", want{"late done", "late", 0}},

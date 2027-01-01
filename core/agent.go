@@ -459,6 +459,13 @@ func (a *Agent) happened(ctx context.Context, said string, o Outcome, by Tool) {
 	a.talk.turns[len(a.talk.turns)-1].outside = by.About().Outside
 }
 
+// rest lets another model take over from one that wrote nothing. If a server failed, it does that by itself.
+func (a *Agent) rest(why error) {
+	if r, ok := a.with.(Resting); ok && errors.Is(why, ErrNoAnswer) {
+		r.Rest(why)
+	}
+}
+
 // converse lets a model that doesn't drive answer a message that is for no tool.
 // refused is a tool that the person did not want for this message.
 func (a *Agent) converse(ctx context.Context, in Input, refused Tool) (_ string, err error) {

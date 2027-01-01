@@ -120,16 +120,16 @@ func TestLine(t *testing.T) {
 	big.slow.Store(false)
 	now("big-Q4")
 
-	// It only thinks. If a second try with the same message works, it gets the next one too.
+	// It writes nothing. That is no fault, until whoever asked has enough of it.
 	big.mute.Store(true)
 	if _, err := m.Next(t.Context(), hello); !errors.Is(err, core.ErrNoAnswer) {
 		t.Errorf("got %v", err)
 	}
-	now("small")
+	m = now("big-Q4")
 	big.mute.Store(false)
-	if _, err := m.Next(t.Context(), hello); err != nil {
-		t.Error(err)
-	}
+	m.(core.Resting).Rest(core.ErrNoAnswer)
+	now("small")
+	time.Sleep(rest)
 	now("big-Q4")
 
 	big.asleep.Store(true)

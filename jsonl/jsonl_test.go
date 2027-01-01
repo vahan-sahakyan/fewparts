@@ -3,6 +3,7 @@ package jsonl
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -92,6 +93,20 @@ func TestDays(t *testing.T) {
 	}
 }
 
+func TestForever(t *testing.T) {
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	f := &Files{Dir: t.TempDir(), Days: Forever, now: func() time.Time { return now }}
+	for range 5 {
+		if err := f.Write(core.Entry{Said: "hi"}); err != nil {
+			t.Fatal(err)
+		}
+		now = now.AddDate(20, 0, 0)
+	}
+	if all := read(t, f); len(all) != 5 {
+		t.Errorf("%d of 5 are left", len(all))
+	}
+}
+
 func TestAfterACrash(t *testing.T) {
 	f := &Files{Dir: t.TempDir(), Days: 30}
 	path := filepath.Join(f.Dir, time.Now().Format(time.DateOnly)+ending)
@@ -158,4 +173,40 @@ func TestTogether(t *testing.T) {
 	if got := read(t, f); len(got) != 2*each {
 		t.Errorf("%d lines are left, want %d", len(got), 2*each)
 	}
+}
+
+// Years of conversations: 30 messages a day, with what the tools said.
+func BenchmarkYears(b *testing.B) {
+	day := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	f := &Files{Dir: b.TempDir(), Days: 365000, now: func() time.Time { return day }}
+	for n := range 3 * 365 {
+		var text []byte
+		for i := range 30 {
+			line, _ := json.Marshal(core.Entry{At: day, Talk: fmt.Sprintf("talk %d", n), Number: i + 1, Sees: 1, Said: fmt.Sprintf("What about number %d of %d?", i, n), Items: []int64{int64(n + 10), 7000},
+				Steps: []core.Step{{Tool: "find", How: "ran", Said: strings.Repeat("The lamp on the shelf is \"new\", and nobody knows it.\n", 60)}}, Answer: strings.Repeat("It is a nice day for a walk. ", 10)})
+			text = append(append(text, line...), '\n')
+		}
+		if err := os.WriteFile(filepath.Join(f.Dir, day.Format(time.DateOnly)+ending), text, 0o600); err != nil {
+			b.Fatal(err)
+		}
+		day = day.AddDate(0, 0, 1)
+	}
+	id := int64(500)
+	b.Run("forget", func(b *testing.B) {
+		b.ReportAllocs()
+		for range b.N {
+			id++
+			if gone, err := f.Forget(core.Item{ID: id, Text: "the spare key is under the flowerpot in front of the house"}); err != nil || gone != 30 {
+				b.Fatal(gone, err)
+			}
+		}
+	})
+	b.Run("write", func(b *testing.B) {
+		for range b.N {
+			day = day.AddDate(0, 0, 1) // the first one of a day looks for old files
+			if err := f.Write(core.Entry{Said: "hi"}); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
 }

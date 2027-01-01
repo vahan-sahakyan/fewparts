@@ -124,6 +124,7 @@ type account struct {
 	ID       int64  `json:"id"`
 	Name     string `json:"first_name"`
 	Username string `json:"username"`
+	Topics   bool   `json:"has_topics_enabled"` // only getMe tells
 }
 
 type message struct {
@@ -132,9 +133,17 @@ type message struct {
 	Chat struct {
 		ID int64 `json:"id"` // in a private chat, the same as From.ID
 	} `json:"chat"`
-	Date int64    `json:"date"`
-	Text string   `json:"text"` // empty in a message with buttons that Telegram doesn't give out any more
-	Keys keyboard `json:"reply_markup"`
+	Date    int64    `json:"date"`
+	Text    string   `json:"text"` // empty in a message with buttons that Telegram doesn't give out any more
+	Keys    keyboard `json:"reply_markup"`
+	Thread  int64    `json:"message_thread_id"`
+	InTopic bool     `json:"is_topic_message"`
+
+	// Telegram tells about topics in messages, too. Nobody wrote those.
+	Created  *struct{} `json:"forum_topic_created"`
+	Changed  *struct{} `json:"forum_topic_edited"`
+	Closed   *struct{} `json:"forum_topic_closed"`
+	Reopened *struct{} `json:"forum_topic_reopened"`
 }
 
 // keyboard is what stands under a message: rows of buttons.
@@ -153,6 +162,63 @@ type press struct {
 	From    account  `json:"from"`
 	Message *message `json:"message"` // the one with the button, so it is from the bot
 	Data    string   `json:"data"`
+}
+
+func (m message) aboutTopic() bool {
+	return m.Created != nil || m.Changed != nil || m.Closed != nil || m.Reopened != nil
+}
+
+func (m message) topic() int64 {
+	if !m.InTopic {
+		return 0
+	}
+	return m.Thread
+}
+
+// place is where in the chat a message goes.
+type place struct {
+	topic   int64 // 0 means outside of any
+	answers int64 // a message that stands somewhere else, to show what this is about. 0 means none
+}
+
+func (p place) in(chat int64, more map[string]any) map[string]any {
+	more["chat_id"] = chat
+	if p.topic != 0 {
+		more["message_thread_id"] = p.topic
+	}
+	return more
+}
+
+// notThere is how Telegram refuses a message to a topic that the person has deleted, among other things.
+func notThere(err error) bool {
+	var no refusal
+	return errors.As(err, &no) && no.Code == http.StatusBadRequest
+}
+
+// me says what the bot is right now. The person can switch topics on and off at any time.
+func (c Client) me(ctx context.Context) (bot account) {
+	if err := c.once(ctx, 5*time.Second, "getMe", nil, &bot); err != nil && ctx.Err() == nil {
+		log.Print(err)
+	}
+	return bot
+}
+
+const maxName = 40 // characters of a topic's name. Telegram takes 128, but a list on a phone shows few
+
+// open makes a topic for a text. It returns 0 if that doesn't work, and then the chat is one conversation as before.
+func (c Client) open(ctx context.Context, chat int64, text string) int64 {
+	var new struct {
+		Topic int64 `json:"message_thread_id"`
+	}
+	name := split(strings.Join(strings.Fields(text), " "), maxName)[0]
+	if err := c.once(ctx, 10*time.Second, "createForumTopic", map[string]any{"chat_id": chat, "name": name}, &new); err != nil && ctx.Err() == nil {
+		log.Print("no topic: ", err)
+	}
+	return new.Topic
+}
+
+func (c Client) typing(ctx context.Context, chat int64, to place) {
+	c.once(ctx, 3*time.Second, "sendChatAction", to.in(chat, map[string]any{"action": "typing"}), nil)
 }
 
 type update struct {
@@ -210,13 +276,16 @@ var noPreview = map[string]bool{"is_disabled": true}
 
 // send cuts a long text into several messages, and returns the last one, which gets the buttons.
 // Telegram asks for at most one a second in a chat.
-func (c Client) send(ctx context.Context, chat int64, text string, rows ...[]button) (last message, err error) {
+func (c Client) send(ctx context.Context, chat int64, to place, text string, rows ...[]button) (last message, err error) {
 	parts := split(text, maxText)
 	for i, part := range parts {
 		if i > 0 {
 			sleep(ctx, second)
 		}
-		in := map[string]any{"chat_id": chat, "text": part, "link_preview_options": noPreview}
+		in := to.in(chat, map[string]any{"text": part, "link_preview_options": noPreview})
+		if i == 0 && to.answers != 0 {
+			in["reply_parameters"] = map[string]any{"message_id": to.answers, "allow_sending_without_reply": true}
+		}
 		if i == len(parts)-1 && len(rows) > 0 {
 			in["reply_markup"] = keyboard{Rows: rows}
 		}

@@ -19,7 +19,8 @@ func TestContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	defer db.pool.Exec(t.Context(), "DROP TABLE items, reminders")
+	defer db.pool.Exec(t.Context(), "DROP TABLE items, reminders, talks")
 	coretest.Memory(t, db)
 	remindtest.Store(t, db)
+	coretest.Talks(t, db)
 }

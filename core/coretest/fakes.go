@@ -1,6 +1,7 @@
 package coretest
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"math"
@@ -90,6 +91,45 @@ func (f *FakeLog) Entries() []core.Entry {
 	return slices.Clone(f.entries)
 }
 
+// FakeTalks keeps conversations in a map. It is for tests, and it passes Talks too.
+type FakeTalks struct {
+	mu     sync.Mutex
+	states map[string][]byte
+	ids    []string // the newest first
+}
+
+func (f *FakeTalks) Talk(_ context.Context, id string) ([]byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.states[id], nil
+}
+
+func (f *FakeTalks) SaveTalk(ctx context.Context, id string, was, state []byte) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if !bytes.Equal(f.states[id], was) {
+		return core.ErrChanged
+	}
+	f.ids = slices.DeleteFunc(f.ids, func(old string) bool { return old == id })
+	if delete(f.states, id); state == nil {
+		return nil
+	}
+	if f.states == nil {
+		f.states = map[string][]byte{}
+	}
+	f.states[id], f.ids = state, append([]string{id}, f.ids...)
+	return nil
+}
+
+func (f *FakeTalks) Talks(context.Context) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.ids), nil
+}
+
 // FakeModel answers with a function.
 type FakeModel func(p core.Prompt) (core.Message, error)
 
@@ -104,7 +144,7 @@ type FakeMeaning struct {
 
 var same = [][]string{{"key", "locked", "door"}, {"cat", "vet", "sick"}, {"server", "machine", "disk"}, {"remind", "alarm", "tomorrow"}, {"hi", "thanks", "joke"}}
 
-func (f *FakeMeaning) ID() string { return "fake" + f.Name }
+func (f *FakeMeaning) ID(core.TextKind) string { return "fake" + f.Name }
 
 func (f *FakeMeaning) Vectors(ctx context.Context, _ core.TextKind, texts ...string) ([][]float32, error) {
 	f.Calls++

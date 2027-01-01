@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -31,6 +32,10 @@ func TestContract(t *testing.T) {
 	coretest.Memory(t, openTest(t, filepath.Join(t.TempDir(), "odd name?#%", "notes.db")))
 }
 
+func TestTalks(t *testing.T) {
+	coretest.Talks(t, openTest(t, filepath.Join(t.TempDir(), "notes.db")))
+}
+
 func TestReminders(t *testing.T) {
 	remindtest.Store(t, openTest(t, filepath.Join(t.TempDir(), "notes.db")))
 }
@@ -48,7 +53,7 @@ func TestThereAndBack(t *testing.T) {
 		{Kind: "reminder", Text: "call mom", At: at, Key: "telegram:1"},
 		{Kind: "reminded", Text: "drink water", At: at.Add(-2 * time.Hour), Key: "reminded:1"},
 	} {
-		if _, err := old.Save(t.Context(), i); err != nil {
+		if _, err := old.db.Exec("INSERT INTO items (kind, text, at, key) VALUES (?, ?, ?, ?)", i.Kind, i.Text, i.At.Unix(), i.Key); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -56,6 +61,9 @@ func TestThereAndBack(t *testing.T) {
 
 	migrations = all
 	db := openTest(t, path)
+	if notes, err := db.Search(t.Context(), "lamp", 5, core.Note); err != nil || len(notes) != 1 || notes[0].Talk != "" {
+		t.Errorf("after the change: %v, %v", notes, err)
+	}
 	got, err := db.Reminders(t.Context())
 	if err != nil || len(got) != 2 || got[0].ID != 2 || got[0].Text != "call mom" || !got[0].At.Equal(at) || !got[0].Last.IsZero() ||
 		got[1].Text != "drink water" || !got[1].At.IsZero() || !got[1].Last.Equal(at.Add(-2*time.Hour)) {
@@ -70,25 +78,28 @@ func TestThereAndBack(t *testing.T) {
 	if id, err := db.AddReminder(t.Context(), remind.Reminder{Text: "stretch", At: at, Repeat: "0 9 * * *"}); err != nil || id <= 3 {
 		t.Errorf("the next number: %d, %v", id, err)
 	}
-	r := got[0]
-	r.Last = at // one that came and is set again
-	db.ChangeReminder(t.Context(), r)
 	db.Close()
 
 	if err := Back(t.Context(), path); err != nil {
 		t.Fatal(err)
 	}
-	migrations = all[:4]
+	migrations = all[:5]
 	old = openTest(t, path)
-	set, _ := old.List(t.Context(), "reminder")
-	came, _ := old.List(t.Context(), "reminded")
-	notes, _ := old.List(t.Context(), core.Note)
-	if len(set) != 2 || len(came) != 2 || len(notes) != 1 {
-		t.Errorf("back: set %v, came %v, notes %v", set, came, notes)
+	var back, tables int
+	err = old.db.QueryRow(`SELECT (SELECT count(at) + count(last) FROM reminders), (SELECT count(*) FROM sqlite_master WHERE name IN ('talks', 'examples'))`).Scan(&back, &tables)
+	if err != nil || back != 3 || tables != 0 {
+		t.Errorf("back: %d times, %d tables, %v", back, tables, err)
+	}
+	var notes int // the older program searches and saves like this
+	if _, err := old.db.Exec("INSERT INTO items (kind, text, at) VALUES ('note', 'another lamp', 1)"); err != nil {
+		t.Error(err)
+	}
+	if err := old.db.QueryRow("SELECT count(*) FROM items_fts f JOIN items i ON i.id = f.rowid WHERE items_fts MATCH 'lamp' AND i.kind = 'note'").Scan(&notes); err != nil || notes != 2 {
+		t.Errorf("back: %d notes, %v", notes, err)
 	}
 	old.Close()
 	migrations = all
-	if again, err := openTest(t, path).Reminders(t.Context()); err != nil || len(again) != 4 {
+	if again, err := openTest(t, path).Reminders(t.Context()); err != nil || len(again) != 3 {
 		t.Errorf("there again: %v, %v", again, err)
 	}
 }
@@ -276,7 +287,7 @@ func BenchmarkMeaning(b *testing.B) {
 // wide makes vectors as long as those of a real model.
 type wide struct{}
 
-func (wide) ID() string { return "wide" }
+func (wide) ID(core.TextKind) string { return "wide" }
 func (wide) Vectors(_ context.Context, _ core.TextKind, texts ...string) (all [][]float32, _ error) {
 	for i := range texts {
 		v := make([]float32, 768)
@@ -284,4 +295,61 @@ func (wide) Vectors(_ context.Context, _ core.TextKind, texts ...string) (all []
 		all = append(all, v)
 	}
 	return all, nil
+}
+
+// The examples of the tools are made once, and not again after a restart.
+func TestKeeping(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "notes.db")
+	db := openTest(t, path)
+	coretest.Meaning(t, db.Keeping(&coretest.FakeMeaning{}))
+	first, again := &counts{}, &counts{}
+	pick := &core.ByMeaning{Meaning: first, Examples: db.Keeping(first)}
+	if err := pick.Warm(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	db = openTest(t, path)
+	pick = &core.ByMeaning{Meaning: again, Examples: db.Keeping(again)}
+	if err := pick.Warm(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if first.texts < 20 || again.texts > 2 {
+		t.Errorf("%d texts for the first start, and %d for the second", first.texts, again.texts)
+	}
+	other := &counts{FakeMeaning: coretest.FakeMeaning{Name: "another"}}
+	v, err := db.Keeping(other).Vectors(t.Context(), core.Question, "thank you very much", "new", "thank you very much")
+	if err != nil || other.texts != 3 || core.Near(v[0], v[2]) < 0.99 || core.Near(v[0], v[1]) > 0.5 {
+		t.Errorf("another model made %d of 3, %v", other.texts, err)
+	}
+}
+
+type counts struct {
+	coretest.FakeMeaning
+	texts int
+}
+
+func (c *counts) Vectors(ctx context.Context, kind core.TextKind, texts ...string) ([][]float32, error) {
+	c.texts += len(texts)
+	return c.FakeMeaning.Vectors(ctx, kind, texts...)
+}
+
+// What was deleted is not in the file any more either.
+func TestReallyGone(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "notes.db")
+	db := openTest(t, path)
+	const secret = "behind the green door"
+	id, err := db.Save(t.Context(), core.Item{Kind: core.Note, Text: secret, At: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	long := []byte(strings.Repeat(secret+" ", 1000))
+	db.SaveTalk(t.Context(), "a", nil, long)
+	db.SaveTalk(t.Context(), "a", long, []byte("short"))
+	if err := db.Delete(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	if raw, err := os.ReadFile(path); err != nil || strings.Contains(string(raw), secret) {
+		t.Errorf("it is still in the file, %v", err)
+	}
 }

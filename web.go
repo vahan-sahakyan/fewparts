@@ -8,20 +8,19 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"sync"
 	"time"
 
 	"github.com/vahan-sahakyan/fewparts/core"
 )
 
-// handler is the way in for other programs. They share one conversation.
+// handler is the way in for other programs. Each can have conversations of its own.
 func handler(a *core.Agent, token string, ping func(context.Context) error) http.Handler {
 	api := http.NewServeMux()
-	var one sync.Mutex // an agent handles one message at a time
 	api.HandleFunc("POST /say", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			Text string `json:"text"`
-			Key  string `json:"key"` // send the same one again after a lost connection
+			Talk string `json:"talk"` // any name for a conversation. Without one, there is one for all
+			Key  string `json:"key"`  // send the same one again after a lost connection
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&in); err != nil {
 			http.Error(w, "bad JSON: "+err.Error(), http.StatusBadRequest)
@@ -30,9 +29,7 @@ func handler(a *core.Agent, token string, ping func(context.Context) error) http
 		if in.Key != "" {
 			in.Key = "http:" + in.Key
 		}
-		one.Lock()
-		defer one.Unlock()
-		reply, err := a.Reply(r.Context(), core.Input{Text: in.Text, At: time.Now(), Key: in.Key})
+		reply, err := a.Reply(r.Context(), core.Input{Text: in.Text, At: time.Now(), Key: in.Key, Talk: "http/" + in.Talk})
 		write(w, map[string]string{"reply": reply}, err)
 	})
 

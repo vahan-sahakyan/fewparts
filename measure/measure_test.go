@@ -1046,11 +1046,11 @@ func TestReal(t *testing.T) {
 	check("the reminder is set, without a yes", strings.HasPrefix(set, "I'll remind you today at ") && strings.Contains(set, "drink a cup of water"))
 	ctx, stop := context.WithTimeout(t.Context(), 5*time.Second)
 	came := 0
-	remind.NewWorker(db, remind.NewTimer(), func(_ context.Context, text string) error {
+	remind.NewWorker(db, remind.NewTimer(), func(_ context.Context, talk, text string) (string, error) {
 		came++
 		fmt.Printf("\n%s\n", text)
-		a.Told(text)
-		return nil
+		a.Told(talk, text)
+		return talk, nil
 	}).Run(ctx)
 	stop()
 	check("it came once", came == 1)
@@ -1132,6 +1132,38 @@ func TestReal(t *testing.T) {
 		check("it is saved, or the program says that it isn't", inMemory(text) == strings.Contains(reply, "Saved as ") && inMemory(text) != strings.Contains(reply, "I haven't saved this."))
 	}
 	fmt.Printf("\n== real: %d of %d\n", passed, all)
+}
+
+// What does it cost to go from one conversation to another? A server with one slot forgets the one that it had read,
+// unless it keeps some more in memory: --cache-ram.
+func TestSwitch(t *testing.T) {
+	var used string
+	a, _ := agent(t, &used)
+	give(t, a, os.Getenv("TOOL_CALLS") == "on")
+	a.Talks = memory(t)
+	say := func(talk, text string) (took, read float64) {
+		before, began := spent, time.Now()
+		if _, err := a.Reply(t.Context(), core.Input{Text: text, At: began, Talk: talk}); err != nil {
+			t.Fatal(err)
+		}
+		return time.Since(began).Seconds(), spent.Read - before.Read
+	}
+	about := map[string][]string{
+		"garden": {"I want to grow tomatoes on my balcony.", "It gets sun only in the morning.", "Which pot size do they need?", "My brother grows peppers next to his.", "What could go wrong?", "Tell me more about the water."},
+		"trip":   {"We plan a week in the mountains in May.", "My mother can't walk far.", "What should we pack?", "We will go by car, about four hours.", "What could we do when it rains?", "Tell me more about the first idea."},
+	}
+	for _, talk := range []string{"garden", "trip"} {
+		for _, text := range about[talk] {
+			took, read := say(talk, text)
+			fmt.Printf("%-7s goes on:      %5.1f s, %4.0f tokens read\n", talk, took, read)
+		}
+	}
+	for range 3 {
+		for _, talk := range []string{"garden", "trip"} {
+			took, read := say(talk, "And what would you do first?")
+			fmt.Printf("%-7s after a switch: %3.1f s, %4.0f tokens read\n", talk, took, read)
+		}
+	}
 }
 
 // One conversation, for you to judge. The numbers show whether the server reads old messages again:

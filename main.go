@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -18,6 +19,7 @@ import (
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -58,7 +60,7 @@ settings, from the environment:
   EMBED_UNSURE    how much farther it may be and still get a question like "Should I save that?" (0)
   TOOL_CALLS      on: the model at MODEL_URL calls the tools itself, too. off, the default: the program picks them
   KEEP_SAID       off: keep only what you save, and say so. Otherwise what you tell the bot is kept, and a later conversation can find it
-  LOG_DAYS        keep whole conversations for so many days, to look up why an answer was bad, see recipes/conversations.md. Empty: keep none
+  LOG_DAYS        keep whole conversations for so many days, or forever, to look up why an answer was bad, see recipes/conversations.md. Empty: keep none
   REMIND_ALARM    systemd: the system wakes the program for the next reminder. Empty: the program does it itself
   FEWPARTS_CHECKS the looks at this machine that it may take, see recipes/checks.md (~/.config/fewparts-checks.json, if there is one)
   COMMANDS        on: it may run any command there, after your yes to each, see recipes/commands.md. Empty: none. It needs HANDS
@@ -149,14 +151,14 @@ func run(ctx context.Context, args []string) error {
 		if err != nil {
 			return fmt.Errorf("EMBED_UNSURE: %w", err)
 		}
-		pick = &core.ByMeaning{Meaning: db.Meaning, Least: leastTool, Margin: margin, Unsure: unsure}
+		pick = &core.ByMeaning{Meaning: db.Meaning, Examples: db.Keeping(db.Meaning), Least: leastTool, Margin: margin, Unsure: unsure}
 	}
 	conversations, err := keepConversations(filepath.Join(filepath.Dir(path), "conversations"))
 	if err != nil {
 		return err
 	}
 	worker := remind.NewWorker(db, remind.NewTimer(), nil) // the bot gives it a voice
-	// Every way in gets an agent of its own, which is a conversation of its own.
+	// Every way in gets an agent of its own. Those that serve keep their conversations over a restart.
 	newAgent := func() *core.Agent {
 		a := &core.Agent{
 			Memory:  db,
@@ -221,12 +223,14 @@ func run(ctx context.Context, args []string) error {
 				worker.Alarm = alarm
 			}
 		}
-		stopBot, err := startBot(ctx, newAgent(), worker)
+		bot, api := newAgent(), newAgent()
+		bot.Talks, api.Talks = db, db
+		stopBot, err := startBot(ctx, bot, worker)
 		if err != nil {
 			return err
 		}
 		defer stopBot()
-		return serve(ctx, env("FEWPARTS_ADDR", "127.0.0.1:8080"), handler(newAgent(), token, db.Ping), timeout)
+		return serve(ctx, env("FEWPARTS_ADDR", "127.0.0.1:8080"), handler(api, token, db.Ping), timeout)
 	default:
 		return errUsage
 	}
@@ -238,7 +242,7 @@ func allTools(db *sqlite.DB, conversations core.Log, checks []tools.Check, model
 		tools.Remember{Memory: db},
 		tools.Pin{Memory: db},
 		tools.Find{Memory: db, Kinds: []string{core.Note, core.Pinned, core.Said}},
-		tools.Forget{Memory: db, Log: conversations},
+		tools.Forget{Memory: db, Log: conversations, Talks: db},
 		tools.Status{Checks: checks, Models: models},
 	}
 	for _, c := range checks {
@@ -255,10 +259,12 @@ func reminders(db *sqlite.DB, changed func()) []core.Tool {
 // forget what the person forgets.
 func keepConversations(dir string) (core.Log, error) {
 	days := 0
-	if text := os.Getenv("LOG_DAYS"); text != "" {
+	if text := os.Getenv("LOG_DAYS"); text == "forever" {
+		days = jsonl.Forever
+	} else if text != "" {
 		var err error
 		if days, err = strconv.Atoi(text); err != nil || days < 0 {
-			return nil, errors.New("LOG_DAYS must be a number of days")
+			return nil, errors.New("LOG_DAYS must be a number of days, or forever")
 		}
 	}
 	if _, err := os.Stat(dir); days == 0 && errors.Is(err, os.ErrNotExist) {
@@ -348,8 +354,9 @@ func pickModels() (line *llm.Line, slowest time.Duration, err error) {
 	return line, slowest, nil
 }
 
-// version is the first part of the commit that this program was built from.
-func version() string {
+// version is the first part of the commit that this program was built from. If the build didn't know that,
+// it is a number that no other build has.
+var version = sync.OnceValue(func() string {
 	if info, ok := debug.ReadBuildInfo(); ok {
 		for _, s := range info.Settings {
 			if s.Key == "vcs.revision" {
@@ -357,8 +364,17 @@ func version() string {
 			}
 		}
 	}
+	hash := sha256.New()
+	if path, err := os.Executable(); err == nil {
+		if f, err := os.Open(path); err == nil {
+			defer f.Close()
+			if _, err := io.Copy(hash, f); err == nil {
+				return fmt.Sprintf("build-%x", hash.Sum(nil)[:4])
+			}
+		}
+	}
 	return "unknown"
-}
+})
 
 // self says what runs here, from what the program finds out about itself.
 func self() string {

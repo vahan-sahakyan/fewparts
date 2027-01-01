@@ -37,7 +37,7 @@ func TestLogsAll(t *testing.T) {
 		Model: named{driver(t, &saw, text("I've set it."), calls("wake", "{}", "fly", "seven"), calls("wake", `{"when":"7"}`), text("Good night."), text("It was blue.")), Traits{Name: "big", Drives: true}}}
 
 	say(t, a, "wake me at 7")
-	a.Told("Reminder: wake up")
+	a.Told("", "Reminder: wake up")
 	say(t, a, "is the lamp still blue?")
 	say(t, a, "/look")
 	all := l.Entries()
@@ -111,19 +111,19 @@ func TestLogsTalks(t *testing.T) {
 	say(t, a, "/new")
 	say(t, a, "two")
 	fail = true
-	say(t, a, "three") // the conversation is given up
+	say(t, a, "three")
 	fail = false
 	for range 12 {
 		say(t, a, "a long one "+strings.Repeat("x", 100))
 	}
 	all := l.Entries()
-	if all[0].Talk != all[1].Talk || all[1].Talk == all[2].Talk || all[2].Talk != all[3].Talk || all[3].Talk == all[4].Talk {
+	if all[0].Talk != all[1].Talk || all[1].Talk == all[2].Talk || all[2].Talk != all[3].Talk || all[3].Talk != all[4].Talk {
 		t.Errorf("the conversations are mixed up: %+v", all[:5])
 	}
 	if s := all[3].Steps; len(s) != 1 || s[0].Failed != "no connection" {
 		t.Errorf("got %+v", s)
 	}
-	if last := all[len(all)-1]; last.Number != 12 || last.Sees < 2 || last.Sees > 12 { // the first ones didn't fit any more
+	if last := all[len(all)-1]; last.Number != 14 || last.Sees < 4 || last.Sees > 14 { // the first ones didn't fit any more
 		t.Errorf("message %d still sees %d", last.Number, last.Sees)
 	}
 

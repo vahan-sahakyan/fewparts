@@ -41,7 +41,7 @@ func Memory(t *testing.T, m core.Memory) {
 		return found
 	}
 
-	key := save(core.Item{Text: "The spare key is under the flowerpot", At: at})
+	key := save(core.Item{Text: "The spare key is under the flowerpot", At: at, Talk: "a/1"})
 	router := save(core.Item{Text: "The router is behind the TV", Kind: core.Pinned, At: at.Add(time.Hour)})
 	first := save(core.Item{Text: "The TV is on loan", Kind: core.Pinned, At: at})
 
@@ -51,7 +51,7 @@ func Memory(t *testing.T, m core.Memory) {
 			t.Fatalf("search %q: got %v, want only item %d", q, got, key)
 		}
 	}
-	if got := search("flowerpot", 5, core.Note)[0]; got.Text != "The spare key is under the flowerpot" || got.Kind != core.Note || !got.At.Equal(at) {
+	if got := search("flowerpot", 5, core.Note)[0]; got.Text != "The spare key is under the flowerpot" || got.Kind != core.Note || !got.At.Equal(at) || got.Talk != "a/1" {
 		t.Fatalf("the item came back changed: %+v", got)
 	}
 
@@ -69,7 +69,7 @@ func Memory(t *testing.T, m core.Memory) {
 	if got := search("key router", 5, core.Note, core.Pinned); len(got) != 2 {
 		t.Fatalf("two kinds: got %v, want 2 items", got)
 	}
-	if got, err := m.List(ctx, core.Pinned); err != nil || len(got) != 2 || got[0].ID != first || got[1].ID != router {
+	if got, err := m.List(ctx, core.Pinned); err != nil || len(got) != 2 || got[0].ID != first || got[1].ID != router || got[0].Talk != "" {
 		t.Fatalf("list: got %v, %v, want items %d and %d, oldest first", got, err, first, router)
 	}
 
@@ -162,6 +162,58 @@ func Log(t *testing.T, l core.Log, read func() []core.Entry) {
 	forget(long, 1, "one", "three", "five", "six", "eight", "nine", "twelve")
 }
 
+// Talks checks an empty core.Talks.
+func Talks(t *testing.T, s core.Talks) {
+	t.Helper()
+	ctx := t.Context()
+	is := func(id, want string) {
+		t.Helper()
+		if got, err := s.Talk(ctx, id); err != nil || string(got) != want || want == "" && got != nil {
+			t.Errorf("%q: got %q, %v, want %q", id, got, err, want)
+		}
+	}
+	save := func(id, was, state string, want error) {
+		t.Helper()
+		bytes := func(text string) []byte {
+			if text == "" {
+				return nil
+			}
+			return []byte(text)
+		}
+		if err := s.SaveTalk(ctx, id, bytes(was), bytes(state)); !errors.Is(err, want) {
+			t.Errorf("save %q in the place of %q: got %v, want %v", state, was, err, want)
+		}
+	}
+	is("a", "")
+	save("a", "", "", nil)
+	save("a", "", "one'; \x00 --", nil)
+	save("b/2", "", "other", nil)
+	is("a", "one'; \x00 --")
+	save("a", "one'; \x00 --", "two", nil)
+	is("a", "two")
+	is("b/2", "other")
+	if ids, err := s.Talks(ctx); err != nil || !slices.Equal(ids, []string{"a", "b/2"}) {
+		t.Errorf("got %q, %v, want the newest first", ids, err)
+	}
+	// Who doesn't know what is there must not change it, or a conversation that has forgotten something remembers it again.
+	save("a", "", "three", core.ErrChanged)
+	save("a", "one", "three", core.ErrChanged)
+	save("a", "one", "", core.ErrChanged)
+	is("a", "two")
+	save("a", "two", "", nil)
+	is("a", "")
+	save("a", "two", "three", core.ErrChanged)
+	is("a", "")
+	if ids, err := s.Talks(ctx); err != nil || !slices.Equal(ids, []string{"b/2"}) {
+		t.Errorf("got %q, %v", ids, err)
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := s.SaveTalk(ctx, "c", nil, []byte("x")); err == nil {
+		t.Error("a cancelled call must return an error")
+	}
+}
+
 // Model checks a core.Model that is reachable and working.
 func Model(t *testing.T, m core.Model) {
 	t.Helper()
@@ -205,10 +257,10 @@ func Model(t *testing.T, m core.Model) {
 // Meaning checks a core.Meaning that is reachable and working.
 func Meaning(t *testing.T, m core.Meaning) {
 	t.Helper()
-	if m.ID() == "" {
-		t.Error("the ID is empty")
-	}
 	for _, kind := range []core.TextKind{core.Text, core.Question} {
+		if m.ID(kind) == "" {
+			t.Error("the ID is empty")
+		}
 		texts := []string{"The key to the door", "I am locked out", "A recipe for soup", "The key to the door"}
 		v, err := m.Vectors(t.Context(), kind, texts...)
 		if err != nil || len(v) != len(texts) {

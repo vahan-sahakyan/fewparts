@@ -39,21 +39,21 @@ func Store(t *testing.T, s remind.Store) {
 		t.Fatalf("a new store has %v", got)
 	}
 	once := add(remind.Reminder{Text: "say 'hi'; --", At: at, Key: "a"})
-	often := add(remind.Reminder{Text: "water", At: at.Add(time.Hour), Repeat: "0 9 * * *"})
+	often := add(remind.Reminder{Text: "water", At: at.Add(time.Hour), Repeat: "0 9 * * *", Talk: "garden"})
 	if once == often || once <= 0 || add(remind.Reminder{Text: "again", At: at, Key: "a"}) != once || add(remind.Reminder{Text: "no key", At: at}) == often {
 		t.Fatal("the same key has to give the same ID, and nothing else may")
 	}
 	got := all()
-	if len(got) != 3 || got[0].Text != "say 'hi'; --" || !got[0].At.Equal(at) || !got[0].Last.IsZero() || got[0].Repeat != "" || got[1].Repeat != "0 9 * * *" {
+	if len(got) != 3 || got[0].Text != "say 'hi'; --" || !got[0].At.Equal(at) || !got[0].Last.IsZero() || got[0].Repeat != "" || got[1].Repeat != "0 9 * * *" || got[0].Talk != "" || got[1].Talk != "garden" {
 		t.Fatalf("got %+v", got)
 	}
 
 	over := got[0]
-	over.Last, over.At = at.Add(time.Minute), time.Time{}
+	over.Last, over.At, over.Talk = at.Add(time.Minute), time.Time{}, "kitchen"
 	if err := s.ChangeReminder(ctx, over); err != nil {
 		t.Fatal(err)
 	}
-	if got := all()[0]; !got.At.IsZero() || !got.Last.Equal(at.Add(time.Minute)) || got.Text != over.Text {
+	if got := all()[0]; !got.At.IsZero() || !got.Last.Equal(at.Add(time.Minute)) || got.Text != over.Text || got.Talk != "kitchen" {
 		t.Errorf("one that is over: got %+v", got)
 	}
 	if add(remind.Reminder{Text: "again", At: at, Key: "a"}) != once || !all()[0].At.IsZero() {
@@ -164,7 +164,7 @@ func (f *FakeStore) ChangeReminder(_ context.Context, r remind.Reminder) error {
 	}
 	for i, old := range f.all {
 		if old.ID == r.ID {
-			f.all[i].At, f.all[i].Repeat, f.all[i].Last = r.At, r.Repeat, r.Last
+			f.all[i].At, f.all[i].Repeat, f.all[i].Last, f.all[i].Talk = r.At, r.Repeat, r.Last, r.Talk
 			return nil
 		}
 	}

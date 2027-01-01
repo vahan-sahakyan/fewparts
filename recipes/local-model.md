@@ -51,7 +51,7 @@ The program cuts what it sends to fit `MODEL_CONTEXT`, 2,048 tokens unless you s
 Check the connection from the repository: `MODEL_URL=http://127.0.0.1:8081/v1 go test -v ./llm`
 
 The unit changes defaults that hurt here: a short context (`-c 2048`), one request at a time (`-np 1`),
-no second prompt cache (`--cache-ram 0`), and the two that matter for reading less:
+little memory for other conversations (`--cache-ram 128`, see below), and the two that matter for reading less:
 
 ## Read less
 
@@ -74,6 +74,19 @@ A small model would copy the one and believe the other. The next message then re
 
 The unit does not let the model unload when it is idle. That would free about 700 MiB, and the next message would read the whole conversation again:
 in a count like the one above, 908 tokens instead of 63. If you need the memory more, add `--sleep-idle-seconds 300`.
+
+### Several conversations
+
+With one slot, the server has read one conversation. When you change to another, it reads that one from its beginning, and again when you come back.
+`--cache-ram 128` lets it put the last ones aside, in 128 MiB at most. The same count, with two conversations of 7 to 9 messages:
+
+| | Read for the first message after a change |
+|---|---|
+| `--cache-ram 0` | the whole conversation, 751 to 978 tokens |
+| `--cache-ram 128` | the new message, 54 tokens |
+
+llama.cpp puts a conversation aside only if the next one shares less than half of it. The list of tools is the same in all of them, so for a model that calls tools
+a short conversation is read again, and only a long one is put aside. `go test -v -run Switch ./measure` measures it on your machine.
 
 ## A second model, for meanings
 

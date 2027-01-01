@@ -28,11 +28,24 @@ func TestMemoryTools(t *testing.T) {
 		{Pin{m}, "Remember me", "Saved as 3. Undo: /forget_3"},
 		{Find{m, []string{core.Note}}, "lamp", "[1] 2026-01-02  The lamp is upstairs\n[2] 2026-01-02  Don't let me forget the lamp oil"},
 		{Find{m, []string{core.Note}}, "nothing", "Nothing in memory about that."},
-		{Forget{m, nil}, "2", "Forgotten: 2."},
-		{Forget{m, nil}, "99", "There is no 99 in memory."},
+		{Forget{Memory: m}, "2", "Forgotten: 2."},
+		{Forget{Memory: m}, "99", "There is no 99 in memory."},
 	} {
 		if got := coretest.Tool(t, step.tool, core.Call{Text: step.text, At: at, Key: step.text}); got.Text != step.want {
 			t.Errorf("%q: got %q, want %q", step.text, got.Text, step.want)
+		}
+	}
+	// A search goes through all conversations, and says what is from another one.
+	m.Save(t.Context(), core.Item{Kind: core.Said, Text: "the ladder is red", At: at, Talk: "a"})
+	for talk, want := range map[string]string{"a": "You said: the ladder is red", "b": "You said in another conversation: the ladder is red"} {
+		if got := coretest.Tool(t, Find{m, []string{core.Said}}, core.Call{Text: "ladder", Talk: talk}).Text; got != "[4] 2026-01-02  "+want {
+			t.Errorf("in %s: got %q", talk, got)
+		}
+	}
+	// What one conversation has is not kept for all of them yet, but what somebody saved is.
+	for text, fine := range map[string]bool{"the ladder is red": true, "the lamp is upstairs": false} {
+		if _, err := (Remember{m}).Check(t.Context(), core.Call{Text: text, By: core.ByModel}); (err == nil) != fine {
+			t.Errorf("%q: %v", text, err)
 		}
 	}
 	if pinned, _ := m.List(t.Context(), core.Pinned); len(pinned) != 1 || pinned[0].Text != "Remember me" {
@@ -41,7 +54,7 @@ func TestMemoryTools(t *testing.T) {
 	for _, bad := range []struct {
 		tool core.Tool
 		text string
-	}{{Remember{m}, " "}, {Remember{m}, strings.Repeat("ж", core.MaxText+1)}, {Pin{m}, ""}, {Find{m, nil}, "the"}, {Forget{m, nil}, "the lamp"}} {
+	}{{Remember{m}, " "}, {Remember{m}, strings.Repeat("ж", core.MaxText+1)}, {Pin{m}, ""}, {Find{m, nil}, "the"}, {Forget{Memory: m}, "the lamp"}} {
 		if _, err := bad.tool.Check(t.Context(), core.Call{Text: bad.text}); err == nil {
 			t.Errorf("%T took %.20q", bad.tool, bad.text)
 		}

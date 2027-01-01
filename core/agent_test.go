@@ -166,14 +166,21 @@ func TestConversation(t *testing.T) {
 		t.Errorf("after /new the model saw %d messages", len(saw))
 	}
 
-	// If the model fails, the next message starts afresh.
+	// A model that fails once leaves the conversation alone. If it fails twice, that may be what it chokes on.
 	a.Model = coretest.FakeModel(func(Prompt) (Message, error) { return Message{}, errors.New("too long") })
 	if got := say(t, a, "lamp"); !strings.Contains(got, "gave no answer") || !strings.Contains(got, "[1]") {
 		t.Errorf("got %q", got)
 	}
 	a.Model = model
-	if say(t, a, "Hi"); len(saw) != 1 {
+	if say(t, a, "Hi"); len(saw) != 3 {
 		t.Errorf("after a failure the model saw %d messages", len(saw))
+	}
+	a.Model = coretest.FakeModel(func(Prompt) (Message, error) { return Message{}, errors.New("too long") })
+	say(t, a, "lamp")
+	say(t, a, "lamp")
+	a.Model = model
+	if say(t, a, "Hi"); len(saw) != 1 {
+		t.Errorf("after two failures the model saw %d messages", len(saw))
 	}
 }
 
@@ -248,8 +255,17 @@ func TestKeepsWhatWasSaid(t *testing.T) {
 	if kept, _ := memory.List(t.Context(), Said); len(kept) != 2 {
 		t.Fatalf("kept %v, want 2: no questions, nothing short, nothing twice", kept)
 	}
+	// A small model looks for the answer next to the question, and not a few lines higher up.
+	a = newAgent()
+	say(t, a, "I have a cat called Miso")
+	if say(t, a, "Tell me about my cat"); last != "Tell me about my cat" {
+		t.Errorf("no question, and still the model saw %q", last)
+	}
+	if say(t, a, "What is my cat called?"); !strings.Contains(last, "  I have a cat called Miso\n") {
+		t.Errorf("a question: the model saw %q", last)
+	}
 	if say(t, a, "What is my cat called?"); last != "What is my cat called?" {
-		t.Errorf("the conversation already has it, and still the model saw %q", last)
+		t.Errorf("once is enough, and the model saw %q", last)
 	}
 	a = newAgent() // a restart
 	got := say(t, a, "What is my cat called?")
@@ -303,7 +319,7 @@ func TestWhoSaidWhat(t *testing.T) {
 	})}
 	a := &Agent{Memory: memory, Tools: []Tool{remind}, Model: model}
 	say(t, a, "remind me after two minutes to drink a cup of water")
-	a.Told("Reminder: drink a cup of water")
+	a.Told("", "Reminder: drink a cup of water")
 	if got := say(t, a, "thank you"); got != "You're welcome!" {
 		t.Errorf("got %q", got)
 	}
@@ -312,7 +328,7 @@ func TestWhoSaidWhat(t *testing.T) {
 	if saw != want {
 		t.Errorf("the model saw\n%s\nwant\n%s", saw, want)
 	}
-	a.Told("Reminder: stretch")
+	a.Told("", "Reminder: stretch")
 	say(t, a, "/remind")
 	if say(t, a, "ok"); saw != want+"\nyou: You're welcome!\nyou: Reminder: stretch\nI: /remind\nyou: I'll remind you today at 13:50: drink a cup of water\nI: ok" {
 		t.Errorf("then it saw\n%s", saw)
@@ -328,7 +344,7 @@ func TestWhoSaidWhat(t *testing.T) {
 		{"did you do it?", "You didn't tell me what.", "You didn't tell me what."}, {"did you do it?", "No.", "No."}} {
 		b := &Agent{Memory: &coretest.FakeMemory{}, Tools: []Tool{remind}, Model: coretest.FakeModel(func(Prompt) (Message, error) { return text(c[1]), nil })}
 		say(t, b, "remind me at 9")
-		b.Told("Reminder: stretch")
+		b.Told("", "Reminder: stretch")
 		if c[1] == "No." {
 			say(t, b, "thanks")
 		}
@@ -339,14 +355,14 @@ func TestWhoSaidWhat(t *testing.T) {
 	// A lot that happened without the model stays short. After a restart, the program can speak first.
 	a = &Agent{Memory: memory, Tools: []Tool{remind}, Model: model}
 	for i := range 50 {
-		a.Told(fmt.Sprintf("Reminder: %d %s", i, strings.Repeat("x", 100)))
+		a.Told("", fmt.Sprintf("Reminder: %d %s", i, strings.Repeat("x", 100)))
 	}
 	if say(t, a, "thanks"); len(saw) > 1000 || !strings.HasPrefix(saw, "you: Reminder: 4") || !strings.Contains(saw, "Reminder: 49") {
 		t.Errorf("%d bytes: %s", len(saw), saw)
 	}
 	for range 40 { // and it gets shortened like the rest
 		say(t, a, strings.Repeat("y", 100))
-		a.Told("Reminder: " + strings.Repeat("z", 100))
+		a.Told("", "Reminder: "+strings.Repeat("z", 100))
 	}
 }
 
@@ -375,7 +391,7 @@ func TestNoMixedVoices(t *testing.T) {
 		got = append(got, say(t, a, s))
 		if i%3 == 0 {
 			told := fmt.Sprintf("Reminder: number %d", i)
-			a.Told(told)
+			a.Told("", told)
 			got = append(got, told)
 		}
 	}

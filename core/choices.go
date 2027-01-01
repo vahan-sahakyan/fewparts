@@ -77,10 +77,22 @@ func (a *Agent) choices(text string) Answer {
 
 func undoing(command string) string { return "Undo: " + command }
 
-// Open says whether a question still waits for its answer. It doesn't after an answer, another question,
-// a fresh start or a restart.
+// Open says whether a question still waits for its answer, in any conversation. It doesn't after an answer,
+// another question there, a fresh start or a restart.
 func (a *Agent) Open(question string) bool {
-	return question != "" && (a.offer != nil && a.offer.id == question || a.asked != nil && a.asked.id == question)
+	a.turn.Lock()
+	defer a.turn.Unlock()
+	return a.asking(question) != nil
+}
+
+// asking finds the conversation in which a question waits.
+func (a *Agent) asking(question string) *conversation {
+	for _, c := range a.open {
+		if question != "" && (c.offer != nil && c.offer.id == question || c.asked != nil && c.asked.id == question) {
+			return c
+		}
+	}
+	return nil
 }
 
 // allows says whether the person may say "always".

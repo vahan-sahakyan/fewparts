@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -77,14 +78,30 @@ type fakeTelegram struct {
 	actions int
 	marked  []int64           // the messages with a hand on them
 	taken   map[string]string // what each press was answered with
+	on      bool              // whether the bot has topics
+	topics  map[int64]string
 	// trouble may answer a request itself. lost makes it lose the answer after the work is done.
 	trouble func(w http.ResponseWriter, method string) (handled, lost bool)
 }
 
 type sent struct {
-	Chat int64    `json:"chat_id"`
-	Text string   `json:"text"`
-	Keys keyboard `json:"reply_markup"`
+	Chat    int64    `json:"chat_id"`
+	Text    string   `json:"text"`
+	Keys    keyboard `json:"reply_markup"`
+	Topic   int64    `json:"message_thread_id"`
+	Answers struct {
+		ID int64 `json:"message_id"`
+	} `json:"reply_parameters"`
+}
+
+// exists refuses what goes to a topic that isn't there, as Telegram does.
+func (f *fakeTelegram) exists(w http.ResponseWriter, topic int64) bool {
+	if _, ok := f.topics[topic]; ok || topic == 0 {
+		return true
+	}
+	w.WriteHeader(400)
+	w.Write([]byte(`{"ok":false,"error_code":400,"description":"Bad Request: message thread not found"}`))
+	return false
 }
 
 func newFake(t *testing.T) *fakeTelegram {
@@ -123,10 +140,34 @@ func (f *fakeTelegram) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (f *fakeTelegram) work(w http.ResponseWriter, r *http.Request, method string) any {
 	switch method {
 	case "getMe":
-		return account{ID: 12345, Username: "lamp_bot"}
-	case "sendChatAction":
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		return account{ID: 12345, Username: "lamp_bot", Topics: f.on}
+	case "createForumTopic":
+		var in struct {
+			Chat int64 `json:"chat_id"`
+			Name string
+		}
+		json.NewDecoder(r.Body).Decode(&in)
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if n := len([]rune(in.Name)); !f.on || in.Chat != owner || n < 1 || n > 128 {
+			f.t.Errorf("a wrong topic: %+v", in)
+		}
+		if f.topics == nil {
+			f.topics = map[int64]string{}
+		}
+		id := int64(9001 + len(f.topics))
+		f.topics[id] = in.Name
+		return map[string]any{"message_thread_id": id, "name": in.Name, "icon_color": 7322096}
+	case "sendChatAction":
+		var in sent
+		json.NewDecoder(r.Body).Decode(&in)
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if !f.exists(w, in.Topic) {
+			return nil
+		}
 		f.actions++
 		return true
 	case "setMessageReaction":
@@ -153,6 +194,9 @@ func (f *fakeTelegram) work(w http.ResponseWriter, r *http.Request, method strin
 		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		if !f.exists(w, in.Topic) {
+			return nil
+		}
 		f.sent = append(f.sent, in)
 		return map[string]int{"message_id": len(f.sent)}
 	case "answerCallbackQuery":
@@ -173,6 +217,9 @@ func (f *fakeTelegram) work(w http.ResponseWriter, r *http.Request, method strin
 		json.NewDecoder(r.Body).Decode(&in)
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		if in.ID > len(f.sent) { // a test has put it away
+			return true
+		}
 		m := &f.sent[in.ID-1]
 		if m.Keys = in.Keys; method == "editMessageText" {
 			m.Text = in.Text
@@ -221,6 +268,21 @@ func (f *fakeTelegram) add(from, chat int64, text string, edited bool) {
 	f.queue = append(f.queue, u)
 }
 
+// inTopic is a message that the person wrote in a topic. Without a text, it only tells that there is a new one.
+func (f *fakeTelegram) inTopic(topic int64, text string) {
+	f.add(owner, owner, text, false)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	m := f.queue[len(f.queue)-1].Message
+	if m.Thread, m.InTopic = topic, true; text == "" {
+		m.Created = &struct{}{}
+	}
+	if f.topics == nil {
+		f.topics = map[int64]string{}
+	}
+	f.topics[topic] = "by the person"
+}
+
 func (f *fakeTelegram) write(texts ...string) {
 	for _, text := range texts {
 		f.add(owner, owner, text, false)
@@ -245,6 +307,7 @@ func (f *fakeTelegram) finger(from int64, id int, label string) func() (press st
 	defer f.mu.Unlock()
 	m := &message{ID: int64(id), From: account{ID: 12345}, Date: 1767225600, Text: f.sent[id-1].Text, Keys: f.sent[id-1].Keys}
 	m.Chat.ID = owner
+	m.Thread, m.InTopic = f.sent[id-1].Topic, f.sent[id-1].Topic != 0
 	for _, b := range slices.Concat(m.Keys.Rows...) {
 		if b.Label == label {
 			if len(b.Data) == 0 || len(b.Data) > 64 {
@@ -546,13 +609,147 @@ func TestReminderInConversation(t *testing.T) {
 	defer f.start(a)()
 	f.write("Remember I drink too little water")
 	f.settled()
-	if err := (Bot{Client: f.client(), Owner: owner, Agent: a}).Say(t.Context(), "Reminder: drink a cup of water"); err != nil {
+	if _, err := (Bot{Client: f.client(), Owner: owner, Agent: a}).Say(t.Context(), "telegram", "Reminder: drink a cup of water"); err != nil {
 		t.Fatal(err)
 	}
 	f.write("thank you")
 	f.settled()
 	if len(saw) != 4 || saw[1].Role != core.FromModel || saw[2].Role != core.FromModel || saw[2].Text != "Reminder: drink a cup of water" || saw[3].Text != "thank you" {
 		t.Errorf("the model saw %+v", saw)
+	}
+}
+
+// Every topic is a conversation of its own, and a message outside of them begins a new one.
+func TestTopics(t *testing.T) {
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "notes.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	f := newFake(t)
+	f.on = true
+	var saw string
+	start := func() (Bot, func()) {
+		a := agent(db, nil)
+		a.Talks, a.Tools = db, append(a.Tools, remind.Remind{Store: db})
+		a.Model = coretest.FakeModel(func(p core.Prompt) (core.Message, error) {
+			saw = ""
+			for _, m := range p.Messages {
+				saw += m.Text + "|"
+			}
+			return core.Message{Text: "Fine."}, nil
+		})
+		return Bot{Client: f.client(), Agent: a, Owner: owner}, f.start(a)
+	}
+	step := func(want ...sent) {
+		t.Helper()
+		f.settled()
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		for i := range want {
+			want[i].Chat = owner
+		}
+		for i := range f.sent {
+			f.sent[i].Keys = keyboard{} // another test looks at the buttons
+		}
+		if !reflect.DeepEqual(f.sent, want) {
+			t.Fatalf("got\n%+v, want\n%+v", f.sent, want)
+		}
+		f.sent = nil
+	}
+	bot, stop := start()
+
+	f.write("My bike makes a strange noise,\nand I don't know why it does that")
+	first := sent{Text: "Fine.\n\nI haven't saved this.", Topic: 9001}
+	first.Answers.ID = 740
+	step(first, sent{Text: "I answered in a topic of its own: https://t.me/lamp_bot/9001"})
+	if name := f.topics[9001]; name != "My bike makes a strange noise, and I" {
+		t.Errorf("the topic is called %q", name)
+	}
+	f.inTopic(77, "") // the person's app opened this one
+	f.inTopic(77, "hello?")
+	step(sent{Text: "Fine.", Topic: 77})
+	if saw != "hello?|" {
+		t.Errorf("in another topic, the model saw %q", saw)
+	}
+	f.write("/find bike") // a command is no conversation
+	step(sent{Text: "Nothing in memory about that."})
+	f.inTopic(9001, "remind me every day at 9:00 to oil the chain")
+	f.settled()
+	f.mu.Lock()
+	if len(f.sent) != 1 || f.sent[0].Topic != 9001 || !strings.HasPrefix(f.sent[0].Text, "I'll remind you") {
+		t.Errorf("got %+v", f.sent)
+	}
+	f.sent = nil
+	f.mu.Unlock()
+
+	// It comes back there, also after a restart, and an answer goes on from there.
+	stop()
+	bot, stop = start()
+	deliver := func() {
+		all, _ := db.Reminders(t.Context())
+		r := all[0]
+		r.At, r.Repeat = time.Now().Add(-time.Second), "@every 24h0m0s"
+		db.ChangeReminder(t.Context(), r)
+		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		defer cancel()
+		remind.NewWorker(db, remind.NewTimer(), bot.Say).Run(ctx)
+	}
+	deliver()
+	step(sent{Text: "Reminder: oil the chain", Topic: 9001})
+	f.inTopic(9001, "is that all?")
+	step(sent{Text: "Fine.", Topic: 9001})
+	if !strings.HasPrefix(saw, "My bike makes") || !strings.HasSuffix(saw, "|Reminder: oil the chain|is that all?|") {
+		t.Errorf("after a restart, the model saw %q", saw)
+	}
+
+	// The person takes the topic away. The reminder gets a new one, and stays there.
+	f.mu.Lock()
+	delete(f.topics, 9001)
+	f.topics[9002] = "" // so that the next number is another
+	f.mu.Unlock()
+	deliver()
+	step(sent{Text: "Reminder: oil the chain", Topic: 9003})
+	deliver()
+	step(sent{Text: "Reminder: oil the chain", Topic: 9003})
+	f.inTopic(9003, "ok?")
+	step(sent{Text: "Fine.", Topic: 9003})
+	if saw != "Reminder: oil the chain|Reminder: oil the chain|ok?|" {
+		t.Errorf("in the new topic, the model saw %q", saw)
+	}
+
+	// Without topics it is one conversation.
+	refuse := func(w http.ResponseWriter, method string) (bool, bool) {
+		if method != "createForumTopic" {
+			return false, false
+		}
+		w.WriteHeader(400)
+		w.Write([]byte(`{"ok":false,"error_code":400,"description":"Bad Request: BOT_FORUM_CREATE_FORBIDDEN"}`))
+		return true, false
+	}
+	f.setTrouble(refuse)
+	f.write("one?")
+	step(sent{Text: "Fine."})
+	f.mu.Lock()
+	f.on = false
+	f.mu.Unlock()
+	f.write("two?")
+	step(sent{Text: "Fine."})
+	if !strings.HasSuffix(saw, "|one?|Fine.|two?|") {
+		t.Errorf("without topics, the model saw %q", saw)
+	}
+	stop()
+}
+
+// A message that has to be handled again doesn't open a topic each time.
+func TestOneTopic(t *testing.T) {
+	f := newFake(t)
+	f.on = true
+	defer f.start(agent(&brokenMemory{Memory: &coretest.FakeMemory{}, left: 3}, nil))()
+	f.write("Remember to buy lamp oil")
+	f.settled()
+	if len(f.topics) != 1 {
+		t.Errorf("topics: %v", f.topics)
 	}
 }
 
@@ -1005,4 +1202,39 @@ func (f *flaky) Delete(ctx context.Context, id int64) error {
 		return errors.New("the disk is gone")
 	}
 	return f.FakeMemory.Delete(ctx, id)
+}
+
+// Every topic can have its own question, and its buttons answer that one.
+func TestButtonsInTopics(t *testing.T) {
+	f, w := newFake(t), &wipe{}
+	f.on = true
+	defer f.start(&core.Agent{Memory: &coretest.FakeMemory{}, Tools: []core.Tool{w}})()
+	f.write("wipe the kitchen") // opens a topic. Message 2 says where
+	f.inTopic(77, "wipe the cellar")
+	f.inTopic(78, "wipe the attic")
+	f.settled()
+	late := f.finger(owner, 4, "Yes")
+	f.inTopic(78, "no")
+	f.inTopic(77, "/help") // something else there doesn't close it
+	f.settled()
+	for id, want := range map[int]int{1: 3, 3: 3, 4: 0} {
+		if text, buttons := f.shown(id); len(buttons) != want {
+			t.Errorf("%q has %q", text, buttons)
+		}
+	}
+	late()
+	f.finger(owner, 3, "Yes")()
+	f.settled()
+	if !slices.Equal(w.ran, []string{"wipe the cellar"}) {
+		t.Errorf("ran %q", w.ran)
+	}
+	f.finger(owner, 1, "Yes")()
+	f.settled()
+	if !slices.Equal(w.ran, []string{"wipe the cellar", "wipe the kitchen"}) {
+		t.Errorf("ran %q", w.ran)
+	}
+	n := len(f.sent)
+	if a, b := f.sent[n-2], f.sent[n-1]; a.Text != "It is clean." || a.Topic != 77 || b.Text != "It is clean." || b.Topic != f.sent[0].Topic || b.Topic == 0 {
+		t.Errorf("the answers went to %d and %d", a.Topic, b.Topic)
+	}
 }

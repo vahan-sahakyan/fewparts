@@ -1,4 +1,5 @@
-// Package sqlite keeps memory in one SQLite file. It implements core.Memory.
+// Package sqlite keeps memory in one SQLite file. It implements core.Memory, core.Talks
+// and remind.Store.
 package sqlite
 
 import (
@@ -64,16 +65,25 @@ var migrations = []string{
 	INSERT INTO reminders (id, text, at, key) SELECT id, text, at, key FROM items WHERE kind = 'reminder';
 	INSERT INTO reminders (id, text, last, key) SELECT id, text, at, key FROM items WHERE kind = 'reminded';
 	DELETE FROM items WHERE kind IN ('reminder', 'reminded');`,
+	"CREATE TABLE examples (kind INTEGER NOT NULL, text TEXT NOT NULL, made_by TEXT NOT NULL, vector BLOB NOT NULL, PRIMARY KEY (kind, text));",
+	`CREATE TABLE talks (
+		id    TEXT PRIMARY KEY,
+		state BLOB NOT NULL,    -- only package core can read it
+		at    INTEGER NOT NULL
+	);
+	ALTER TABLE reminders ADD COLUMN talk TEXT NOT NULL DEFAULT ''; -- where it was set
+	ALTER TABLE items ADD COLUMN talk TEXT NOT NULL DEFAULT '';`, // see core.Item
 }
 
-// back undoes the newest migration, for an older program. That one can't repeat, so a repeating reminder
-// comes once more. An older program refuses a file that is newer than itself.
+// back undoes what came after schema version 5, for an older program, because that one refuses a file that is
+// newer than itself.
 const (
-	backFrom = 5
-	back     = `INSERT OR IGNORE INTO items (kind, text, at, key) SELECT 'reminder', text, at, key FROM reminders WHERE at IS NOT NULL;
-	INSERT OR IGNORE INTO items (kind, text, at, key) SELECT 'reminded', text, last, 'reminded:' || id FROM reminders WHERE last IS NOT NULL;
-	DROP TABLE reminders;
-	PRAGMA user_version = 4;`
+	backFrom = 7
+	back     = `ALTER TABLE reminders DROP COLUMN talk;
+	ALTER TABLE items DROP COLUMN talk;
+	DROP TABLE talks;
+	DROP TABLE examples;
+	PRAGMA user_version = 5;`
 )
 
 // Back makes the file fit the program from before. No other program may have it open.
@@ -110,7 +120,7 @@ func Open(ctx context.Context, path string) (*DB, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
-	db, err := open(path, "busy_timeout(5000)", "journal_mode(WAL)", "synchronous(FULL)")
+	db, err := open(path, "busy_timeout(5000)", "journal_mode(WAL)", "synchronous(FULL)", "secure_delete(ON)") // what is forgotten is overwritten
 	if err != nil {
 		return nil, err
 	}
@@ -156,8 +166,8 @@ func (d *DB) Ping(ctx context.Context) error { return d.db.PingContext(ctx) }
 
 // Save stores an empty key as NULL. NULLs never conflict with each other.
 func (d *DB) Save(ctx context.Context, i core.Item) (int64, error) {
-	res, err := d.db.ExecContext(ctx, `INSERT INTO items (kind, text, at, key) VALUES (?, ?, ?, NULLIF(?, ''))
-		ON CONFLICT (key) DO NOTHING`, i.Kind, i.Text, i.At.Unix(), i.Key)
+	res, err := d.db.ExecContext(ctx, `INSERT INTO items (kind, text, at, talk, key) VALUES (?, ?, ?, ?, NULLIF(?, ''))
+		ON CONFLICT (key) DO NOTHING`, i.Kind, i.Text, i.At.Unix(), i.Talk, i.Key)
 	if err != nil {
 		return 0, err
 	}
@@ -171,7 +181,7 @@ func (d *DB) Save(ctx context.Context, i core.Item) (int64, error) {
 	return id, err
 }
 
-const columns = "i.id, i.kind, i.text, i.at"
+const columns = "i.id, i.kind, i.text, i.at, i.talk"
 
 func (d *DB) Search(ctx context.Context, question string, limit int, kinds ...string) ([]core.Item, error) {
 	words := core.Words(question)
@@ -217,7 +227,7 @@ func (d *DB) query(ctx context.Context, q string, args ...any) ([]core.Item, err
 	for rows.Next() {
 		var i core.Item
 		var at int64
-		if err := rows.Scan(&i.ID, &i.Kind, &i.Text, &at); err != nil {
+		if err := rows.Scan(&i.ID, &i.Kind, &i.Text, &at, &i.Talk); err != nil {
 			return nil, err
 		}
 		i.At = time.Unix(at, 0)

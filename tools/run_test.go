@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -157,4 +158,35 @@ func TestRunSays(t *testing.T) {
 			t.Errorf("the person gets %q", o.Brief)
 		}
 	}
+}
+
+// What ran after a yes doesn't run again, also if something else breaks before there is an answer.
+func TestYesRunsOnce(t *testing.T) {
+	h, m := &pretend{says: hands.Result{Out: "3 lamps\n"}}, &broken{FakeMemory: &coretest.FakeMemory{}}
+	n := 0
+	a := &core.Agent{Memory: &coretest.FakeMemory{}, Drives: true, Tools: []core.Tool{Run{Hands: h, As: "lab@here", Memory: m.FakeMemory}, Find{Memory: m, Kinds: []string{core.Note}}}, Model: coretest.FakeModel(func(core.Prompt) (core.Message, error) {
+		if n++; n == 1 {
+			return wants("ls lamps"), nil
+		}
+		return core.Message{Role: core.FromModel, Calls: []core.Call{{ID: "2", Tool: "find", Args: json.RawMessage(`{"words":"lamps"}`)}}}, nil
+	})}
+	asks, err := a.Answer(t.Context(), core.Input{Text: "how many lamps?", Key: "1"})
+	if err != nil || len(asks.Choices) != 3 {
+		t.Fatalf("got %+v, %v", asks, err)
+	}
+	yes := core.Input{Text: asks.Choices[0].Text, To: asks.Choices[0].To, Key: "2"}
+	got, err := a.Answer(t.Context(), yes)
+	if err != nil || !strings.Contains(got.Text, "3 lamps") || !strings.Contains(got.Text, "I can't finish") {
+		t.Errorf("got %q, %v", got.Text, err)
+	}
+	if a.Answer(t.Context(), yes); len(h.ran) != 1 {
+		t.Errorf("ran %q", h.ran)
+	}
+}
+
+// broken finds nothing any more.
+type broken struct{ *coretest.FakeMemory }
+
+func (*broken) Search(context.Context, string, int, ...string) ([]core.Item, error) {
+	return nil, errors.New("the disk is gone")
 }

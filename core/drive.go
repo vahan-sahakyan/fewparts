@@ -202,6 +202,10 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 			} else {
 				outcome, bad, err = a.try(ctx, call, in)
 			}
+			if err != nil && yes != nil && !approved && ctx.Err() == nil { // what they said yes to has run, and must not run again
+				log.Print("after a yes: ", err)
+				return end("I can't finish this answer, because my memory or a tool failed.", m.Calls[i:]) + receipt(), false, nil
+			}
 			if err != nil {
 				return "", false, err
 			}

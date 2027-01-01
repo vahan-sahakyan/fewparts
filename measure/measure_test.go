@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/vahan-sahakyan/fewparts/core"
+	"github.com/vahan-sahakyan/fewparts/handbook"
 	"github.com/vahan-sahakyan/fewparts/hands"
 	"github.com/vahan-sahakyan/fewparts/llm"
 	"github.com/vahan-sahakyan/fewparts/remind"
@@ -115,7 +116,7 @@ func model(t *testing.T) core.Model {
 	if url == "" {
 		t.Skip("MODEL_URL is not set")
 	}
-	if t.Name() != "TestQuick" && os.Getenv("FULL") != "on" {
+	if t.Name() != "TestQuick" && t.Name() != "TestWarm" && os.Getenv("FULL") != "on" {
 		t.Skip("this one is long, and for a new model. TestQuick is for a new version of the program. FULL=on starts it anyway")
 	}
 	return llm.Client{URL: url, Name: os.Getenv("MODEL_NAME"), Key: os.Getenv("MODEL_KEY"), Timeout: 5 * time.Minute}
@@ -564,6 +565,7 @@ func (s spy) Run(context.Context, core.Call) (core.Outcome, error) {
 type heard struct {
 	core.Model
 	last  string
+	got   string      // the newest message of the person, with what the program put beside it
 	calls []core.Call // all that it wanted
 	steps []string    // the same, with a + between what it wanted in one go
 	short int         // how often it had to answer without something that a tool said, because there was no room
@@ -574,6 +576,11 @@ func (h *heard) Next(ctx context.Context, p core.Prompt) (core.Message, error) {
 		return m.Role == core.FromTool && strings.Contains(m.Text, "taken out to make room")
 	}) {
 		h.short++
+	}
+	for _, m := range p.Messages {
+		if m.Role == core.FromPerson && !strings.HasPrefix(m.Text, "(A remark") {
+			h.got = m.Text
+		}
 	}
 	m, err := h.Model.Next(ctx, p)
 	h.last, h.calls = m.Text, append(h.calls, m.Calls...)
@@ -700,6 +707,16 @@ func (l looks) Check(ctx context.Context, c core.Call) (string, error) {
 		*l.used = append(*l.used, l.About().Name)
 	}
 	return would, err
+}
+
+// reading is the handbook as the program has it, and not only the tool in it. With looks alone, the harness wouldn't see
+// that it is Knowing, and the model would get nothing beside a message.
+func reading(dir string, used *[]string) core.Tool {
+	book := handbook.Handbook{Dir: dir}
+	return struct {
+		looks
+		core.Knowing
+	}{looks{book, used}, book}
 }
 
 // Does it know itself, its tools and its memory, and does it use them when somebody asks in their own words?

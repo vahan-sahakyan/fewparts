@@ -36,7 +36,12 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 	if err != nil {
 		return "", false, err
 	}
-	sent, along := a.compose(in.Text, recalled)
+	var found string // what the tools know about the message
+	var facts []Fact // the lines in it, and later those that a tool brought
+	if yes == nil {
+		found, facts = a.beside(ctx, in.Text)
+	}
+	sent, along := a.compose(in.Text, recalled, found)
 	a.talk.begin(in.Text, sent, along)
 	defer func() {
 		if err != nil { // the message comes again, so it must not be in the conversation yet
@@ -152,7 +157,7 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 		a.talk.add(m)
 		if len(m.Calls) == 0 {
 			if at == 0 && !p.Answer {
-				if remark := a.remark(m.Text, in, ran, hint); remark != "" {
+				if remark := a.remark(m.Text, in, ran, hint, facts); remark != "" {
 					// One more try. A remark is no word of the person, so it doesn't stay in the conversation.
 					first, at = m.Text, len(a.talk.turns[len(a.talk.turns)-1].messages)
 					a.talk.add(Message{Role: FromPerson, Text: remark})
@@ -189,6 +194,7 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 			if len(ran) == 0 && IsQuestion(in.Text) {
 				below += under(used(append(recalled, a.pinned...), text))
 			}
+			below += sources(uses(text, in.Text, facts))
 			return answer(text) + below + a.cut() + a.changed(), false, nil
 		}
 
@@ -282,6 +288,7 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 			if tool := a.named(call.Tool); tool.About().Outside {
 				a.talk.turns[len(a.talk.turns)-1].outside = true
 			}
+			facts = append(facts, outcome.Facts...)
 			tell(outcome.Text, outcome.Final)
 			if call.Tool != "more" {
 				a.long = outcome.Text
@@ -482,12 +489,13 @@ func (a *Agent) look(ctx context.Context, in *Input) Tool {
 }
 
 // remark is what the program says to an answer that can't stand like this. It goes by what ran, and by the tools:
-// an answer that claims something no tool did, or one without a look although a tool looks right for the message.
-func (a *Agent) remark(text string, in Input, ran []string, hint Tool) string {
+// an answer that claims something no tool did, or one without a look although a tool looks right for the message. If it is
+// from a line that stood beside the message, the program has looked already.
+func (a *Agent) remark(text string, in Input, ran []string, hint Tool, facts []Fact) string {
 	if claims := a.empty(text, in, ran); len(claims) > 0 {
 		return "(A remark from the program. The person sees neither this nor your answer above. You wrote \"" + strings.TrimSpace(claims[0]) + "\", but no tool did that. Call the tool now, or answer the message of the person again, without that.)"
 	}
-	if hint != nil && len(ran) == 0 {
+	if hint != nil && len(ran) == 0 && len(uses(text, in.Text, facts)) == 0 {
 		return "(A remark from the program. The person sees neither this nor your answer above. You answered without a look. The tool \"" + hint.About().Name + "\" may be right for this. If a tool helps, call it now. If not, answer the message of the person again.)"
 	}
 	return ""
@@ -532,6 +540,71 @@ func used(items []Item, answer string) (all []Item) {
 		}
 	}
 	return all
+}
+
+const maxSources = 3 // lines below an answer
+
+var number = regexp.MustCompile(`(?:^|[^\pL\d.])v?(\d+(?:\.\d+)*)`)
+
+func numbers(text string) (all []string) {
+	for _, m := range number.FindAllStringSubmatch(text, -1) {
+		all = append(all, m[1])
+	}
+	return all
+}
+
+// uses returns the lines that an answer is from, as far as words can tell. It has to have something from the line that wasn't
+// in the question, or else "I know of no mail server" would be from every line about the server. And if both have numbers,
+// but none in common, the answer is from somewhere else, such as a command that has just looked.
+// So it can miss one, like for a plain "no", and it doesn't say that the answer is right.
+func uses(answer, question string, facts []Fact) (all []Fact) {
+	asked, counted := Stems(question), numbers(answer)
+	in := func(words []string) func(string) bool {
+		return func(w string) bool { return slices.Contains(words, w) }
+	}
+	left := slices.DeleteFunc(Stems(answer), in(asked)) // and not found in a line yet
+	for len(all) < maxSources {
+		var best Fact
+		most := 0
+		for _, f := range facts {
+			line := Stems(f.Text)
+			if n := numbers(f.Text); len(n) > 0 && len(counted) > 0 && !slices.ContainsFunc(n, in(counted)) {
+				continue
+			}
+			fresh, shared := 0, 0
+			for _, w := range line {
+				if slices.Contains(left, w) {
+					fresh++
+				}
+				if slices.Contains(asked, w) {
+					shared++
+				}
+			}
+			// One new word is enough if the question was about the line, and otherwise it takes a good part of it.
+			if is := fresh > min(len(all), 1) && fresh+shared > 2 || fresh > 1 && 5*(fresh+shared) >= 2*len(line); is && fresh > most {
+				best, most = f, fresh
+			}
+		}
+		if most == 0 {
+			break
+		}
+		all = append(all, best)
+		left = slices.DeleteFunc(left, in(Stems(best.Text)))
+	}
+	return all
+}
+
+// sources is for the person: the exact lines, each with its page.
+func sources(facts []Fact) (text string) {
+	in := ""
+	for _, f := range facts {
+		if f.In != in {
+			in = f.In
+			text += "\n\nFrom " + in + ":"
+		}
+		text += "\n" + f.Page + ": " + f.Text
+	}
+	return text
 }
 
 // empty returns the sentences that claim what no tool did.

@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -100,6 +102,28 @@ type Switch interface {
 // true right now.
 type Introducer interface{ Introduce() string }
 
+// Knowing may be a Tool that finds by itself what it has about a message, so that a model doesn't have to decide to look.
+// That stands beside the message, and not in front of the conversation: what comes before a new message stays the same, and
+// a model server reads only what is new. before is what was said just before: by the person, and then the answer.
+type Knowing interface {
+	Beside(ctx context.Context, text string, before ...string) Beside
+}
+
+// Beside is what goes along with a message. Without a Lead, nothing does.
+type Beside struct {
+	Lead  string // for the model: what the facts are, or that there are none
+	Facts []Fact // the best one first
+	Tail  string // and what to do if they don't help
+}
+
+// Fact is a line from a place where somebody wrote it down.
+type Fact struct {
+	Text string    // word for word
+	In   string    // like "the handbook"
+	Page string    // where in there
+	Day  time.Time // on which it was true. It is zero if nobody knows
+}
+
 // Resting may be a Model that a Switch gives. If nothing comes from it, whoever asked says so, and the next one takes
 // over for a while. Writing nothing is no fault by itself: there may be nothing to add to what a tool has said.
 type Resting interface{ Rest(why error) }
@@ -192,7 +216,11 @@ type Outcome struct {
 	Saved int64  // the ID of an item that this put into memory, if any
 	Gone  Item   // what this took out of memory, if anything
 	Aside string // a word about it for the model alone, which the person doesn't see
-	Undo  string // the command that takes this back, like "/forget_3". Text says it too, as "Undo: /forget_3"
+
+	// Facts are the lines in a Text that the person doesn't get to see. If the answer uses one, it stands below it.
+	Facts []Fact
+
+	Undo string // the command that takes this back, like "/forget_3". Text says it too, as "Undo: /forget_3"
 
 	Unclear bool // nothing was done, and Text is a question. The answer goes to Check again, in Call.More
 
@@ -221,5 +249,69 @@ func init() {
 		is am are was were be been do does did have has had can could will would should
 		what when where which who whom whose why how s t m re ve ll d`) {
 		small[w] = true
+	}
+}
+
+var (
+	hyphened = regexp.MustCompile(`[\pL\d]+(?:-[\pL\d]+)+`)
+	vowel    = regexp.MustCompile(`[aeiouy]`)
+)
+
+// Stems are the words that say what a text is about, each one once and without its ending: "copied" and "copies" are the
+// same, and so are "Wi-Fi" and "wifi". It is for English. Words of other languages stay as they are.
+func Stems(text string) (all []string) {
+	joined := hyphened.ReplaceAllStringFunc(text, func(w string) string { return w + " " + strings.ReplaceAll(w, "-", "") })
+	for _, w := range Words(joined) {
+		if s := stem(w); !pale[w] && !slices.Contains(all, s) {
+			all = append(all, s)
+		}
+	}
+	return all
+}
+
+func stem(w string) string {
+	if len(w) < 4 || strings.ContainsAny(w, "0123456789") {
+		return w
+	}
+	cut := func(end string) bool { // only if a word is left
+		rest, ok := strings.CutSuffix(w, end)
+		if ok = ok && len(rest) > 2 && vowel.MatchString(rest); ok {
+			w = rest
+		}
+		return ok
+	}
+	switch {
+	case strings.HasSuffix(w, "ss"), strings.HasSuffix(w, "us"), strings.HasSuffix(w, "is"), strings.HasSuffix(w, "eed"):
+	case cut("ies"), cut("ied"):
+		w += "y"
+	case cut("ing"), cut("ed"):
+		if n := len(w); w[n-1] == w[n-2] && !strings.ContainsRune("lsz", rune(w[n-1])) { // "stopped"
+			w = w[:n-1]
+		}
+	default:
+		cut("s")
+	}
+	if len(w) > 3 {
+		w = strings.TrimSuffix(w, "e")
+	}
+	return w
+}
+
+// pale are words that don't say what a text is about, next to the small ones. They are only for comparing texts: somebody
+// who searches for one of them still finds it.
+var pale = map[string]bool{}
+
+func init() {
+	for _, w := range strings.Fields(`get gets got getting go goes going went gone doing come comes came take takes took taken make makes made
+		put give gives gave use uses used using need needs want wants know knows known knew tell tells told say says said show shows
+		see seen look looks looked find found ask asks asked think mean means work works working happen happens happened run runs running ran keep keeps kept let lets
+		try please explain describe write writes written wrote call called name names named person question questions thing things something anything nothing everything
+		somebody someone anybody anyone nobody everybody everyone somewhere anywhere all any some none no nor cannot isn aren wasn don doesn didn won
+		yes ok okay more most much many few lot other another else one two first last next good best better right sure just also only even
+		still already again ever never always now today currently moment here there then than so too very really quite maybe up down out off over under into back away
+		if because but like as per way kind sort time times own same every each such while until since before after during without
+		monday tuesday wednesday thursday friday saturday sunday mondays tuesdays wednesdays thursdays fridays saturdays sundays
+		january february march april june july august september october november december`) {
+		pale[w] = true
 	}
 }

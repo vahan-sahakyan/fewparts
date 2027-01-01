@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/vahan-sahakyan/fewparts/core"
+	"github.com/vahan-sahakyan/fewparts/handbook"
 	"github.com/vahan-sahakyan/fewparts/hands"
 	"github.com/vahan-sahakyan/fewparts/jsonl"
 	"github.com/vahan-sahakyan/fewparts/llm"
@@ -40,6 +41,7 @@ const usage = `usage:
   fewparts telegram     connect a Telegram bot that answers only you
   fewparts slack        connect a Slack app that answers only you
   fewparts hands        show who runs the commands, and what that one may do
+  fewparts handbook [DIR]   look for what is too long, stands there twice or looks like a secret in the handbook
   fewparts checks       run every check from FEWPARTS_CHECKS once and show what comes out
   fewparts backup DIR   write a checked copy of the memory into DIR and keep the newest 7
   fewparts back         make the memory fit the version before this one. Stop the service first
@@ -69,6 +71,7 @@ settings, from the environment:
   READ_FREELY     on: a command that only looks needs no yes. It runs where the system forbids everything else, which needs bubblewrap. Empty: each one needs a yes
   HANDS           who runs them. lab@127.0.0.1: another user, over SSH
   HANDS_KEY       the private key for that SSH (~/.config/fewparts-hands)
+  HANDBOOK        a folder of short pages about this machine and its projects, whose lines go beside the questions that they fit, for a strong model, see recipes/handbook.md. Empty: none
   TZ              your time zone, for example Europe/Paris, if the server runs on another
   TELEGRAM_TOKEN, TELEGRAM_OWNER   written by "fewparts telegram"
   SLACK_APP_TOKEN, SLACK_BOT_TOKEN, SLACK_OWNER   written by "fewparts slack"
@@ -105,6 +108,10 @@ func run(ctx context.Context, args []string) error {
 
 	if command == "slack" && text == "" {
 		return connectSlack(ctx, filepath.Join(home, ".config/fewparts.env"))
+	}
+
+	if command == "handbook" {
+		return handbook.Check(os.Stdout, cmp.Or(text, os.Getenv("HANDBOOK")), time.Now())
 	}
 
 	path := env("FEWPARTS_DB", filepath.Join(home, ".local/share/fewparts/memory.db"))
@@ -168,6 +175,7 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	book := handbook.Handbook{Dir: os.Getenv("HANDBOOK")}
 	worker := remind.NewWorker(db, remind.NewTimer(), nil) // the bots give it a voice
 	// Every way in gets an agent of its own. Those that serve keep their conversations over a restart.
 	newAgent := func() *core.Agent {
@@ -190,6 +198,9 @@ func run(ctx context.Context, args []string) error {
 		if pick != nil { // a nil pointer in an interface is not nil
 			a.Pick = pick
 		}
+		if book.Dir != "" {
+			a.Tools = append(a.Tools, book)
+		}
 		if speaks() {
 			a.Tools = append(a.Tools, reminders(db, worker.Changed)...)
 		}
@@ -198,6 +209,9 @@ func run(ctx context.Context, args []string) error {
 
 	if err := clash(checks); err != nil {
 		return err
+	}
+	if book.Dir != "" && command == "serve" {
+		log.Print(book.Introduce())
 	}
 	if commands != nil && command != "backup" {
 		why := know(ctx, commands, home)
@@ -367,7 +381,7 @@ func loadChecks(usual string) ([]tools.Check, error) {
 
 // clash looks at all tools that there can be, also if the reminders are off.
 func clash(checks []tools.Check) error {
-	return (&core.Agent{Tools: append(allTools(nil, nil, checks, nil), append(reminders(nil, nil), tools.Run{}, tools.Disallow{})...)}).Clash()
+	return (&core.Agent{Tools: append(allTools(nil, nil, checks, nil), append(reminders(nil, nil), tools.Run{}, tools.Disallow{}, handbook.Handbook{})...)}).Clash()
 }
 
 // tryChecks runs each check once, for the person who wrote the list.

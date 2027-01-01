@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"regexp"
 	"slices"
 	"strings"
@@ -346,6 +347,43 @@ func (a *Agent) system() string {
 	return strings.TrimSpace(text + "\n" + a.About)
 }
 
+// beside asks the tools what they have about a message, and writes it down for the model. facts are those that there was room for.
+func (a *Agent) beside(ctx context.Context, text string) (along string, facts []Fact) {
+	var before []string
+	if n := len(a.talk.turns); n > 0 {
+		before = []string{a.talk.turns[n-1].said, a.talk.turns[n-1].answer}
+	}
+	for _, tool := range a.Tools {
+		k, ok := tool.(Knowing)
+		if !ok {
+			continue
+		}
+		b := k.Beside(ctx, text, before...)
+		if b.Lead == "" {
+			continue
+		}
+		along += "\n" + b.Lead
+		room := a.room(20)
+		for _, f := range b.Facts {
+			line := "\n- " + f.where() + ": " + f.Text
+			if room -= len(line); room < 0 {
+				break
+			}
+			along, facts = along+line, append(facts, f)
+		}
+		along += "\n" + b.Tail
+	}
+	return strings.TrimRight(along, "\n"), facts
+}
+
+// where says for the model where a fact stands, and from what day it is.
+func (f Fact) where() string {
+	if f.Day.IsZero() {
+		return f.Page
+	}
+	return f.Page + f.Day.Format(", 2 January 2006")
+}
+
 // calendar is for this month and the next. A model can read a weekday, but it can't count one. It stands with the rules,
 // because there it changes only once a month.
 func calendar(now time.Time) string {
@@ -390,8 +428,8 @@ var asksTime = regexp.MustCompile(`(?i)^(what|when|which|how|is|are)\b|[?՞]`)
 var aboutTime = regexp.MustCompile(`(?i)\b(date|day|today|tonight|tomorrow|yesterday|week|weekend|month|year|time|clock|now)\b`)
 
 // compose writes the text that the model gets for a message: what may help, then the message.
-// It returns the items that it had space for.
-func (a *Agent) compose(text string, recalled []Item) (string, []Item) {
+// beside is what the tools have about it, see Agent.beside. It returns the items that it had space for.
+func (a *Agent) compose(text string, recalled []Item, beside string) (string, []Item) {
 	a.talk.shorten(a.room(50)) // first, because after that some items are fresh again
 	// If something in memory fits, that is what the message is about. What a tool said since the last message
 	// would stand right next to it, and a small model mixes the two up. The model hasn't seen it, so it can go.
@@ -411,7 +449,7 @@ func (a *Agent) compose(text string, recalled []Item) (string, []Item) {
 		if list != "" {
 			now += " This is in memory already, and may help:\n" + strings.TrimSpace(list)
 		}
-		sent += "\n\n(From the program, not from the person: " + now + ")"
+		sent += "\n\n(From the program, not from the person: " + now + beside + ")"
 	case list != "":
 		sent = "What I told you before:\n" + list + "\nMy message: " + sent // in the person's words, like the rest
 	}

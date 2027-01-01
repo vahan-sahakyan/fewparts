@@ -502,7 +502,7 @@ func (a *Agent) converse(ctx context.Context, in Input, refused Tool) (_ string,
 		}
 		return "I have no model to talk with, but this is in memory:\n" + list(recalled), nil
 	}
-	sent, along := a.compose(in.Text, recalled)
+	sent, along := a.compose(in.Text, recalled, "")
 	a.talk.begin(in.Text, sent, along)
 	m, err := a.next(ctx, Prompt{System: a.system(), Messages: a.talk.messages()})
 	if err != nil {

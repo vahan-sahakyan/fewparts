@@ -115,7 +115,7 @@ func model(t *testing.T) core.Model {
 	if url == "" {
 		t.Skip("MODEL_URL is not set")
 	}
-	if t.Name() != "TestQuick" && os.Getenv("FULL") != "on" {
+	if t.Name() != "TestQuick" && t.Name() != "TestWarm" && os.Getenv("FULL") != "on" {
 		t.Skip("this one is long, and for a new model. TestQuick is for a new version of the program. FULL=on starts it anyway")
 	}
 	return llm.Client{URL: url, Name: os.Getenv("MODEL_NAME"), Key: os.Getenv("MODEL_KEY"), Timeout: 5 * time.Minute}

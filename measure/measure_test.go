@@ -827,13 +827,13 @@ func drive(t *testing.T, name string, set [][2]string, drives, checks bool) {
 
 // noHands runs nothing. A model may write any command here, and this is somebody's real computer.
 type noHands struct {
-	prints string
-	ran    int
+	prints, fails string
+	code, ran     int
 }
 
 func (n *noHands) Run(context.Context, ...string) (hands.Result, error) {
 	n.ran++
-	return hands.Result{Out: n.prints}, nil
+	return hands.Result{Out: n.prints, Err: n.fails, Code: n.code}, nil
 }
 
 // Does the model reach for a command when nothing else helps, and only then? The commands are to read, nothing runs.

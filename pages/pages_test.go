@@ -485,7 +485,11 @@ func TestBrowserStops(t *testing.T) {
 		if left := running(os.Getenv("TMPDIR")); len(left) > 0 {
 			t.Errorf("%s: still running: %v", path, left)
 		}
-		<-busy
+		select {
+		case <-busy:
+		default:
+			t.Fatalf("%s: Chromium never asked for it", path)
+		}
 	}
 	// https gets through to the site, whose certificate nobody knows.
 	u, _ := Parse(secure.URL)

@@ -33,12 +33,15 @@ You just write to it:
 | `Remind me tomorrow at 9 to call mom` | sets it right away, says when it comes, and offers an undo. If the time is missing or could mean two things, it asks |
 | `Remind me every weekday at 8:15 to pack lunch` | the same, again and again. Also `every 2 hours`, `every monday and friday`, `every month on the 5th` or `every 14 march` |
 | `Did you remind me?` | tells you what came and what is still to come, from the reminders themselves |
-| something it isn't sure about | gets a question like `Should I save that?`. Answer yes or no |
+| something it isn't sure about | gets a question like `Should I save that?`. Press a button, or type yes or no |
 | `What can you do?`, `which model are you?` | says what it runs in, which model answers, how much is in memory, and lists its tools, all from what is really there. `/help` always works |
 | `What do you have memorized?` | shows the entries, as they are. With a strong model, also `what did I tell you since Monday?` |
 | `How is the server doing?` | needs a strong model or a [model for meanings](local-model.md). `/status` always works. For more, like waiting updates, [write a list of checks](checks.md) |
 | `/find`, `/find lamp`, `/forget 12`, `/pin TEXT`, `/reminders`, `/cancel 7` | without the model |
 | `/new` | forgets the conversation, but not what is in memory |
+
+Under every question with fixed answers stand buttons, and under what can be taken back stands **Undo**. A press counts once, and only for the question above it:
+after an answer, a newer question, `/new` or a restart, an old button does nothing and says so. After a press, the message shows what you chose. Typing works as before.
 
 Tell the model who it is, and set your time zone, in `~/.config/fewparts.env`:
 
@@ -105,7 +108,8 @@ Good to know:
 `core/` knows nothing about Telegram. For Slack, Signal or anything else, write a package next to `telegram/` that
 
 1. receives messages, and lets through only yours,
-2. keeps one `*core.Agent` and calls its `Reply` with the text, the time and a key that stays the same when a message is delivered again,
+2. keeps one `*core.Agent` and calls its `Reply` with the text, the time and a key that stays the same when a message is delivered again.
+   If it has buttons or a menu, it calls `Answer` in place of that, and shows its `Choices`,
 3. sends the reply, and tells the messenger that the message is done only after that, if it allows it,
 4. gives `remind.Worker` a function that sends a text and returns an error if it did not arrive, if you want reminders there.
 

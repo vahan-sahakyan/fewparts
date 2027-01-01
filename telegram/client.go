@@ -132,21 +132,41 @@ type message struct {
 	Chat struct {
 		ID int64 `json:"id"` // in a private chat, the same as From.ID
 	} `json:"chat"`
-	Date int64  `json:"date"`
-	Text string `json:"text"`
+	Date int64    `json:"date"`
+	Text string   `json:"text"` // empty in a message with buttons that Telegram doesn't give out any more
+	Keys keyboard `json:"reply_markup"`
+}
+
+// keyboard is what stands under a message: rows of buttons.
+type keyboard struct {
+	Rows [][]button `json:"inline_keyboard"`
+}
+
+type button struct {
+	Label string `json:"text"`
+	Data  string `json:"callback_data"` // comes back with a press. At most 64 bytes
+}
+
+// press is a finger on a button.
+type press struct {
+	ID      string   `json:"id"`
+	From    account  `json:"from"`
+	Message *message `json:"message"` // the one with the button, so it is from the bot
+	Data    string   `json:"data"`
 }
 
 type update struct {
 	ID      int64    `json:"update_id"`
 	Message *message `json:"message"`
 	Edited  *message `json:"edited_message"`
+	Press   *press   `json:"callback_query"`
 }
 
 // next waits up to 50 seconds for one update. Asking with an offset tells Telegram
 // to forget every update before it, so pass one only for updates that are done.
 // One at a time means that a crash repeats one message at most.
 func (c Client) next(ctx context.Context, offset int64) ([]update, error) {
-	in := map[string]any{"limit": 1, "timeout": 50, "allowed_updates": []string{"message", "edited_message"}}
+	in := map[string]any{"limit": 1, "timeout": 50, "allowed_updates": []string{"message", "edited_message", "callback_query"}}
 	if offset != 0 {
 		in["offset"] = offset
 	}
@@ -161,18 +181,50 @@ func (c Client) mark(ctx context.Context, chat, id int64) error {
 	return c.once(ctx, 5*time.Second, "setMessageReaction", map[string]any{"chat_id": chat, "message_id": id, "reaction": hand}, nil)
 }
 
-// send cuts a long text into several messages. Telegram asks for at most one a second in a chat.
-func (c Client) send(ctx context.Context, chat int64, text string) error {
-	for i, part := range split(text, 4096) {
+// taken ends the waiting that Telegram shows on a button. A note comes up for a moment.
+func (c Client) taken(ctx context.Context, p *press, note string) {
+	c.try(ctx, "answerCallbackQuery", map[string]any{"callback_query_id": p.ID, "text": note})
+}
+
+// close takes the buttons of a message away, and writes below it what became of them.
+func (c Client) close(ctx context.Context, chat int64, m message, became string) {
+	in := map[string]any{"chat_id": chat, "message_id": m.ID}
+	if text := m.Text + "\n\n" + became; m.Text != "" && became != "" && len(split(text, maxText)) == 1 {
+		in["text"], in["link_preview_options"] = text, noPreview
+		c.try(ctx, "editMessageText", in)
+		return
+	}
+	c.try(ctx, "editMessageReplyMarkup", in)
+}
+
+// try is for what only looks nicer, so nothing waits for it for long.
+func (c Client) try(ctx context.Context, method string, in any) {
+	if err := c.once(ctx, 5*time.Second, method, in, nil); err != nil && ctx.Err() == nil {
+		log.Print(method, ": ", err)
+	}
+}
+
+const maxText = 4096 // in one message
+
+var noPreview = map[string]bool{"is_disabled": true}
+
+// send cuts a long text into several messages, and returns the last one, which gets the buttons.
+// Telegram asks for at most one a second in a chat.
+func (c Client) send(ctx context.Context, chat int64, text string, rows ...[]button) (last message, err error) {
+	parts := split(text, maxText)
+	for i, part := range parts {
 		if i > 0 {
 			sleep(ctx, second)
 		}
-		in := map[string]any{"chat_id": chat, "text": part, "link_preview_options": map[string]bool{"is_disabled": true}}
-		if err := c.call(ctx, 15*time.Second, "sendMessage", in, nil); err != nil {
-			return err
+		in := map[string]any{"chat_id": chat, "text": part, "link_preview_options": noPreview}
+		if i == len(parts)-1 && len(rows) > 0 {
+			in["reply_markup"] = keyboard{Rows: rows}
+		}
+		if err := c.call(ctx, 15*time.Second, "sendMessage", in, &last); err != nil {
+			return last, err
 		}
 	}
-	return nil
+	return last, nil
 }
 
 // split cuts at the end of a line if it can, then at a space, then anywhere.

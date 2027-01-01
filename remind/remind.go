@@ -87,7 +87,8 @@ func (r Remind) Run(ctx context.Context, c core.Call) (core.Outcome, error) {
 	if err == nil && r.Changed != nil {
 		r.Changed()
 	}
-	return core.Outcome{Text: fmt.Sprintf("I'll remind you %s: %s\nUndo: /cancel_%d", n.when(time.Now()), n.Text, id), Final: true}, err
+	undo := fmt.Sprintf("/cancel_%d", id)
+	return core.Outcome{Text: fmt.Sprintf("I'll remind you %s: %s\nUndo: %s", n.when(time.Now()), n.Text, undo), Final: true, Undo: undo}, err
 }
 
 // read counts from when the message was written.

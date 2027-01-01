@@ -912,7 +912,8 @@ func (m moment) at(now time.Time) (time.Time, error) {
 		return time.Date(day.Year(), day.Month(), day.Day(), hour, c.minute, 0, 0, time.Local)
 	}
 	either := func() (time.Time, error) {
-		return day, ask("Do you mean %02d:%02d or %02d:%02d?", c.hour%12, c.minute, c.hour%12+12, c.minute)
+		early, late := fmt.Sprintf("%02d:%02d", c.hour%12, c.minute), fmt.Sprintf("%02d:%02d", c.hour%12+12, c.minute)
+		return day, core.OneOf{Unclear: core.Unclear("Do you mean " + early + " or " + late + "?"), Answers: []string{early, late}}
 	}
 	isToday := day.Equal(today(0))
 	hour := c.hour

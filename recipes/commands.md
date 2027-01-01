@@ -27,7 +27,7 @@ In Telegram, these are three buttons.
 - **Only a clear yes counts.** "ok, but later" and "please don't" run nothing. Neither does a yes that comes after something else.
 - **always** is for this text, letter by letter. `/disallow` shows what is allowed, and takes it back. Think twice before you allow a script: what counts is its name, and its content can change.
 - What a command prints is text from others. It can't answer the question for you, and after it, saving something needs a yes too.
-- After your yes, the model reads what came out and goes on. You see up to 25 lines, the first five and the end. The model can read all of it, in parts.
+- After your yes, the model reads what came out and goes on. You see it too, folded up. Of more than 7000 characters, you see the beginning and the end. The model can read all of it, in parts.
 - `/run df -h` runs at once, because you typed it.
 - The model knows from the system who runs its commands, and that your home folder is closed to that user. So "nothing found" comes with a word about what it couldn't see.
 

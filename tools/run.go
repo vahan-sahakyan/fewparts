@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/vahan-sahakyan/fewparts/core"
 	"github.com/vahan-sahakyan/fewparts/hands"
@@ -82,7 +83,8 @@ func (u User) unseen() string {
 const (
 	allowed    = "allowed" // the kind of these items
 	maxCommand = 1500      // more doesn't fit into one message with the question
-	maxShown   = 25        // of the output, for the person
+	maxShown   = 7000      // characters of the output, for the person, who gets it folded up. In Telegram these are two messages
+	maxLine    = 1000      // characters of one line of that
 )
 
 func (r Run) About() core.About {
@@ -192,16 +194,28 @@ func eachPlain(text string) string {
 	return strings.Join(lines, "\n")
 }
 
-// ends leaves out the middle of a long output. The end says how it went.
+// ends leaves out the middle of a long output. The end says how it went, so it gets the larger part.
 func ends(text string) string {
-	lines := strings.Split(text, "\n")
+	lines, size := strings.Split(text, "\n"), 0
 	for i, l := range lines {
-		if r := []rune(l); len(r) > 200 {
-			lines[i] = string(r[:200]) + " ..."
+		if r := []rune(l); len(r) > maxLine {
+			lines[i] = string(r[:maxLine]) + " ..."
 		}
+		size += utf8.RuneCountInString(lines[i]) + 1
 	}
-	if left := len(lines) - maxShown; left > 0 {
-		lines = append(append(lines[:5:5], fmt.Sprintf("(%d lines are left out here)", left)), lines[left+5:]...)
+	if size > maxShown {
+		from, to := 0, len(lines)
+		for room := maxShown / 5; ; from++ {
+			if room -= utf8.RuneCountInString(lines[from]) + 1; room < 0 {
+				break
+			}
+		}
+		for room := maxShown * 4 / 5; ; to-- {
+			if room -= utf8.RuneCountInString(lines[to-1]) + 1; room < 0 {
+				break
+			}
+		}
+		lines = append(append(lines[:from:from], fmt.Sprintf("(%d lines are left out here)", to-from)), lines[to:]...)
 	}
 	return strings.Join(lines, "\n")
 }

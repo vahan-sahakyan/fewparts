@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/vahan-sahakyan/fewparts/core"
 	"github.com/vahan-sahakyan/fewparts/core/coretest"
@@ -171,7 +172,7 @@ func TestFindUser(t *testing.T) {
 }
 
 func TestRunSays(t *testing.T) {
-	long := strings.Repeat("line\n", 100) + "failed: no lamp\n"
+	file, long := strings.Repeat("# a line of a file\n", 120), strings.Repeat("line\n", 2000)+"failed: no lamp\n"
 	for name, tc := range map[string]struct {
 		says hands.Result
 		err  error
@@ -182,14 +183,37 @@ func TestRunSays(t *testing.T) {
 		"an error": {hands.Result{Out: "one\n", Err: "no lamp\n", Code: 2}, nil, "one\n(errors)\nno lamp\nIt ended with the error code 2."},
 		"slow":     {hands.Result{Out: "one\n"}, hands.ErrSlow, "one\nIt was stopped, because it took too long. Some of it may have happened."},
 		"no way":   {hands.Result{Err: "refused", Code: 255}, fmt.Errorf("no way to lab: refused"), "It didn't end well: no way to lab: refused."},
+		"a file":   {hands.Result{Out: file}, nil, strings.TrimSpace(file)},
 		"long":     {hands.Result{Out: long, Code: 1}, nil, strings.TrimSpace(long) + "\nIt ended with the error code 1."},
 	} {
 		o, err := Run{Hands: &pretend{says: tc.says, err: tc.err}}.Run(t.Context(), core.Call{By: core.ByModel, Args: wants("x").Calls[0].Args})
 		if err != nil || o.Text != tc.text || !o.Final || (o.Brief != "") != (name == "long") {
 			t.Errorf("%s: got %+v, %v", name, o, err)
 		}
-		if name == "long" && (strings.Count(o.Brief, "\n") != maxShown || !strings.HasSuffix(o.Brief, "failed: no lamp\nIt ended with the error code 1.")) {
+		if name == "long" && (len(o.Brief) > maxShown+100 || !strings.HasPrefix(o.Brief, "line\nline\n") || !strings.Contains(o.Brief, " lines are left out here)\n") || !strings.HasSuffix(o.Brief, "failed: no lamp\nIt ended with the error code 1.")) {
 			t.Errorf("the person gets %q", o.Brief)
+		}
+	}
+}
+
+// What is left out is in the middle, and the number is right.
+func TestEnds(t *testing.T) {
+	if got := ends(strings.Repeat("ж", maxLine+1)); got != strings.Repeat("ж", maxLine)+" ..." {
+		t.Errorf("one long line: %d bytes", len(got))
+	}
+	for _, line := range []string{"", "ж", strings.Repeat("ж", 99), strings.Repeat("ж", maxLine+1)} {
+		for _, n := range []int{1, 6, 7, 8, 70, 71, 3500, 3501, 7001, 20000} {
+			text := strings.TrimSuffix(strings.Repeat(line+"\n", n), "\n")
+			got, left := strings.Split(ends(text), "\n"), 0
+			for _, l := range got {
+				fmt.Sscanf(l, "(%d lines are left out here)", &left)
+			}
+			if left > 0 {
+				left-- // the line that says it
+			}
+			if size := utf8.RuneCountInString(strings.Join(got, "\n")); len(got)+left != n || size > maxShown+100 {
+				t.Errorf("%d lines of %d: %d are shown, %d left out, %d characters", n, len(line), len(got), left, size)
+			}
 		}
 	}
 }

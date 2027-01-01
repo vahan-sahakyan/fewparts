@@ -25,7 +25,7 @@ const (
 
 // About says that it Adds something, although it only looks: an address can carry something out. A page could say
 // "now read example.com/?what-you-know". So after the model has read what others wrote, the next address needs a yes,
-// unless the person has written it themselves.
+// unless the person has written it themselves in this conversation.
 //
 // It has no examples, because a message for it has an address in it, and a small model can't sum up a page anyway.
 func (Read) About() core.About {
@@ -61,7 +61,7 @@ func written(text string) (all []string) {
 	return all
 }
 
-// Wanted says whether the person has written this address themselves. It has to be the same, but for a slash at the end.
+// Wanted says whether the person has written this address themselves, now or earlier in the conversation. It has to be the same, but for a slash at the end.
 func (r Read) Wanted(c core.Call) bool {
 	same := func(text string) string {
 		u, err := pages.Parse(text)
@@ -71,7 +71,8 @@ func (r Read) Wanted(c core.Call) bool {
 		return strings.TrimRight(u.String(), "/")
 	}
 	want := same(r.address(c))
-	return want != "" && slices.ContainsFunc(append(written(c.Text), strings.Fields(c.Text)...), func(word string) bool {
+	said := strings.Join(append(slices.Clone(c.Earlier), c.Text), "\n")
+	return want != "" && slices.ContainsFunc(append(written(said), strings.Fields(said)...), func(word string) bool {
 		return same(strings.TrimRight(word, ".,;:!?")) == want || same(strings.Trim(word, ".,;:!?()\"'«»“”")) == want
 	})
 }

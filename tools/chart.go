@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -123,6 +124,13 @@ func table(text string) (names []string, rows []tableRow, err error) {
 	if len(all) == 0 || len(all[0]) < 2 {
 		return nil, nil, errors.New("the data has to be CSV with a name and a number in each row")
 	}
+	for i, cells := range all {
+		if len(cells) > 2 && (i == 0 || len(all[0]) == 2) { // a,1,234 has only one meaning where each row has one number
+			if number := strings.Join(cells[1:], ","); thousands.MatchString(number) {
+				all[i] = []string{cells[0], number}
+			}
+		}
+	}
 	width, header := len(all[0]), true
 	for _, cell := range all[0][1:] {
 		_, ok := readAmount(cell)
@@ -169,6 +177,8 @@ func table(text string) (names []string, rows []tableRow, err error) {
 	return names, rows, nil
 }
 
+var thousands = regexp.MustCompile(`^\s*\p{Sc}?\s*[-−]?[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]+)?\s*(?:\p{Sc}|\pL+)?\s*$`)
+
 // shown takes out what nobody can see, such as colors of a terminal.
 func shown(text string) string {
 	return strings.TrimSpace(strings.Map(func(r rune) rune {
@@ -187,8 +197,9 @@ func vouch(rows []tableRow, seen []core.Seen) error {
 	var texts []seenText
 	for _, s := range seen {
 		// A command like printf "a 5" prints what the model made up. If all numbers stand in the command, it is no source.
-		if asked := amounts(breaks.Replace(s.Asked)); !every(rows, func(a amount) bool { return a.in(asked) != nil }) {
-			texts = append(texts, readSeen(s.Text))
+		wrote := breaks.Replace(s.Asked)
+		if asked := append(amounts(wrote), whole(wrote, false)...); !every(rows, func(a amount) bool { return a.in(asked) != nil }) {
+			texts = append(texts, readSeen(s.Text, s.Tool != "" && s.Tool != Read{}.About().Name))
 		}
 	}
 	var missing, swapped []string
@@ -240,13 +251,20 @@ func some(all []string) string {
 type seenText []seenLine
 
 type seenLine struct {
-	words   map[string]bool
-	numbers []amount
+	words    map[string]bool
+	numbers  []amount
+	count    int  // of the numbers, each one with spaces as several
+	nameless bool // it has nothing but numbers, so they don't belong to another name
 }
 
-func readSeen(text string) (all seenText) {
+// readSeen takes the numbers out of a text. In what a command printed, two numbers beside each other stay two. Where a
+// link leads says nothing about what stands in front of it.
+func readSeen(text string, printed bool) (all seenText) {
 	for line := range strings.Lines(text) {
-		one := seenLine{words: map[string]bool{}, numbers: amounts(line)}
+		line = address.ReplaceAllString(line, "")
+		one := seenLine{words: map[string]bool{}, numbers: amounts(line), nameless: !strings.ContainsFunc(line, unicode.IsLetter)}
+		one.count = len(one.numbers)
+		one.numbers = append(whole(line, printed), one.numbers...)
 		for _, w := range parts(line) {
 			one.words[w] = true
 		}
@@ -265,6 +283,7 @@ func lookUp(v amount, label string, texts []seenText) (found *amount, elsewhere 
 	words := parts(label)
 	for _, text := range texts {
 		var here, there *amount
+		own := false   // the number is there, and with no name at all
 		named := false // the name has a line with a number of its own
 		for _, line := range text {
 			has := len(words) > 0
@@ -272,18 +291,18 @@ func lookUp(v amount, label string, texts []seenText) (found *amount, elsewhere 
 				has = has && line.words[w]
 			}
 			match := v.in(line.numbers)
-			if has && len(line.numbers) > len(amounts(label)) {
+			if has && line.count > len(amounts(label)) {
 				if named = true; match != nil && here == nil {
 					here = match
 				}
-			} else if match != nil && there == nil {
-				there = match
+			} else if match != nil && (there == nil || line.nameless && !own) {
+				there, own = match, line.nameless
 			}
 		}
 		switch {
 		case here != nil:
 			return here, false
-		case there != nil && !named && found == nil:
+		case there != nil && (!named || own) && found == nil:
 			found = there
 		case there != nil:
 			elsewhere = true

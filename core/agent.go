@@ -450,6 +450,7 @@ func (a *Agent) start(ctx context.Context, tool Tool, in Input, by By) (string, 
 	}
 	a.happened(ctx, in.said(), outcome, tool)
 	if wrong == nil && !outcome.Unclear {
+		a.talk.show(call, outcome)
 		a.printed("", outcome.Text, tool)
 		a.charted(outcome)
 	}
@@ -519,7 +520,7 @@ func (a *Agent) converse(ctx context.Context, in Input, refused Tool) (_ string,
 	}
 	a.talk.add(Message{Role: FromModel, Text: m.Text})
 	kept := a.keep(ctx, &in, a.id)
-	text := a.honest(m.Text, in, len(recalled) > 0, refused)
+	text := unpictured(a.honest(m.Text, in, len(recalled) > 0, refused))
 	receipt := a.receipt(ctx, &in, kept, refused)
 	if !IsQuestion(in.Text) {
 		recalled = nil // below a question they show where the answer is from
@@ -590,9 +591,9 @@ func asksOnly(text string) bool {
 
 // use checks a call and runs it, or asks first. wrong is what is wrong with the call.
 func (a *Agent) use(ctx context.Context, tool Tool, call Call) (_ Outcome, wrong, err error) {
-	call.Talk, call.Seen = a.id, nil
+	call.Talk, call.Seen, call.Earlier = a.id, nil, nil
 	if call.By == ByModel {
-		call.Seen = a.talk.seen(call.Tool)
+		call.Seen, call.Earlier = a.talk.seen(call.Tool), a.talk.wrote()
 		for _, i := range a.pinned {
 			call.Seen = append(call.Seen, Seen{Text: i.Text})
 		}
@@ -705,6 +706,7 @@ func (a *Agent) accept(ctx context.Context, yes Input) (string, error) {
 	}
 	outcome.Text = cmp.Or(outcome.Brief, outcome.Text)
 	a.happened(ctx, yes.Text, outcome, was.tool)
+	a.talk.show(was.call, outcome)
 	a.printed("", outcome.Text, was.tool)
 	return outcome.Text, nil
 }

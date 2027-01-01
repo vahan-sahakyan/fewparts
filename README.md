@@ -10,7 +10,7 @@ So fewparts turns it around: **code does what code can do, and the model does on
 - **Real tool calls**, one after the other, checked before they run. A bad call never runs, and the model gets another try.
 - **No false claims.** A small model says "I've saved that" when nothing was saved. So the program keeps what you tell it, and marks the message. A strong model decides what of it is worth keeping, but your words are kept and not the model's. No mark means that it wasn't kept, whatever the model says. It also knows which tools ran, and takes out what claims more.
 - **It reads little.** A conversation only grows at its end, so a model server that keeps what it read has to read only your new message.
-- **One binary, one file.** About 8,000 lines, about 20 MB of memory, no containers. SQLite is built in.
+- **One binary, one file.** About 12,000 lines, about 20 MB of memory, no containers. SQLite is built in.
 
 ```
 you ──> way in ──────> loop ──────> model

@@ -176,7 +176,7 @@ type Allower interface {
 	Allow(context.Context, Call) error
 }
 
-// Wanter is a Tool that can tell from the person's own words, in Call.Text, that they want exactly this call.
+// Wanter is a Tool that can tell from the person's own words, in Call.Text or Call.Earlier, that they want exactly this call.
 // Then nobody has to ask them again, also if the model has read text from Outside before.
 type Wanter interface{ Wanted(Call) bool }
 
@@ -191,6 +191,10 @@ type Call struct {
 	At   time.Time
 	Key  string
 	Talk string // the conversation that it came from, see Input.Talk
+
+	// Earlier is what the person wrote before in this conversation, word for word, and nothing that anybody else wrote.
+	// It is only there if a model made the call.
+	Earlier []string
 
 	// Seen is for a tool that must not take the model's word for something. It is only there if a model made the call.
 	Seen []Seen

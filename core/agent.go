@@ -590,9 +590,9 @@ func asksOnly(text string) bool {
 
 // use checks a call and runs it, or asks first. wrong is what is wrong with the call.
 func (a *Agent) use(ctx context.Context, tool Tool, call Call) (_ Outcome, wrong, err error) {
-	call.Talk, call.Seen = a.id, nil
+	call.Talk, call.Seen, call.Earlier = a.id, nil, nil
 	if call.By == ByModel {
-		call.Seen = a.talk.seen(call.Tool)
+		call.Seen, call.Earlier = a.talk.seen(call.Tool), a.talk.wrote()
 		for _, i := range a.pinned {
 			call.Seen = append(call.Seen, Seen{Text: i.Text})
 		}

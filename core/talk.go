@@ -71,6 +71,16 @@ func (t *talk) tried() (name string) {
 	return name
 }
 
+// wrote returns all that the person wrote in this conversation, also what is out of view.
+func (t *talk) wrote() (all []string) {
+	for _, turn := range append(slices.Clone(t.old), t.turns...) {
+		if turn.said != "" {
+			all = append(all, turn.said)
+		}
+	}
+	return all
+}
+
 // drop takes the last turn away.
 func (t *talk) drop() {
 	t.turns = t.turns[:len(t.turns)-1]

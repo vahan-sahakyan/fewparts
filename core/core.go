@@ -176,6 +176,10 @@ type Allower interface {
 	Allow(context.Context, Call) error
 }
 
+// Wanter is a Tool that can tell from the person's own words, in Call.Text, that they want exactly this call.
+// Then nobody has to ask them again, also if the model has read text from Outside before.
+type Wanter interface{ Wanted(Call) bool }
+
 // Call is one use of a tool.
 type Call struct {
 	ID   string // from the model, if it asked for the call

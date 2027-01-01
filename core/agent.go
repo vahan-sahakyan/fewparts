@@ -609,7 +609,7 @@ func (a *Agent) use(ctx context.Context, tool Tool, call Call) (_ Outcome, wrong
 		}
 		return Outcome{}, wrong, nil
 	}
-	if w, ok := tool.(Allower); a.mustAsk(tool.About(), call) && !(ok && w.Allowed(ctx, call)) {
+	if w, ok := tool.(Allower); a.mustAsk(tool, call) && !(ok && w.Allowed(ctx, call)) {
 		a.offer = &offer{tool: tool, call: call, last: true}
 		a.called(call, "asked", would)
 		question := would + ". Should I?"
@@ -631,12 +631,14 @@ func (a *Agent) use(ctx context.Context, tool Tool, call Call) (_ Outcome, wrong
 
 // mustAsk says whether a call waits for a yes. A text that the model read may have talked it into something, and
 // nobody can tell. So it depends on what is in the conversation, and not on how harmless the call looks.
-func (a *Agent) mustAsk(about About, call Call) bool {
+func (a *Agent) mustAsk(tool Tool, call Call) bool {
+	about := tool.About()
+	w, ok := tool.(Wanter)
 	switch {
 	case about.Does == Looks || call.By == ByName:
 		return false
 	case about.Does == Adds:
-		return call.By == ByModel && a.talk.outside()
+		return call.By == ByModel && a.talk.outside() && !(ok && w.Wanted(call))
 	}
 	return true
 }

@@ -335,11 +335,7 @@ func pickModels() (line *llm.Line, slowest time.Duration, err error) {
 			return nil, 0, fmt.Errorf("%s_CONTEXT must be a number of tokens, at least 1024", m.name)
 		}
 		slowest += timeout
-		answer := 300 // tokens that stay free for it
-		if m.drives { // such a model may think first, and that takes the same room
-			answer = tokens / 4
-		}
-		line.Servers = append(line.Servers, llm.Server{Drives: m.drives, Room: (tokens - answer) * 5 / 2, // see core.Agent
+		line.Servers = append(line.Servers, llm.Server{Drives: m.drives, Room: llm.Room(tokens, m.drives),
 			Client: llm.Client{URL: url, Name: os.Getenv(m.name + "_NAME"), Key: os.Getenv(m.name + "_KEY"), Timeout: timeout}})
 	}
 	return line, slowest, nil

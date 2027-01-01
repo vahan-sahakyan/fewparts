@@ -553,12 +553,41 @@ type heard struct {
 	core.Model
 	last  string
 	calls []core.Call // all that it wanted
+	steps []string    // the same, with a + between what it wanted in one go
+	short int         // how often it had to answer without something that a tool said, because there was no room
 }
 
 func (h *heard) Next(ctx context.Context, p core.Prompt) (core.Message, error) {
+	if slices.ContainsFunc(p.Messages, func(m core.Message) bool {
+		return m.Role == core.FromTool && strings.Contains(m.Text, "taken out to make room")
+	}) {
+		h.short++
+	}
 	m, err := h.Model.Next(ctx, p)
 	h.last, h.calls = m.Text, append(h.calls, m.Calls...)
+	var names []string
+	for _, c := range m.Calls {
+		names = append(names, c.Tool)
+	}
+	if len(names) > 0 {
+		h.steps = append(h.steps, strings.Join(names, "+"))
+	}
 	return m, err
+}
+
+// give says whether the model calls the tools, and how much it can read, as the program does. With less room than it
+// has, results are taken out again before it has read them.
+func give(t *testing.T, a *core.Agent, drives bool) {
+	usual := "2048"
+	if drives {
+		usual = "8192"
+	}
+	tokens, err := strconv.Atoi(cmp.Or(os.Getenv("MODEL_CONTEXT"), usual))
+	if err != nil {
+		t.Fatal("MODEL_CONTEXT: ", err)
+	}
+	a.Drives, a.Room = drives, llm.Room(tokens, drives)
+	fmt.Printf("== the model can read %d tokens, so the harness uses %d bytes\n", tokens, a.Room)
 }
 
 // agent has all the tools of the program. With used they only pretend, and used says which one it was.
@@ -676,7 +705,7 @@ func TestCrowd(t *testing.T) {
 func drive(t *testing.T, name string, set [][2]string, drives, checks bool) {
 	var used []string
 	a, h, db := own(t, &used)
-	a.Drives = drives
+	give(t, a, drives)
 	if !checks {
 		a.Tools = slices.DeleteFunc(a.Tools, func(t core.Tool) bool {
 			return slices.Contains([]string{"updates", "failed", "services", "timers"}, t.About().Name)
@@ -703,7 +732,7 @@ func drive(t *testing.T, name string, set [][2]string, drives, checks bool) {
 	for _, e := range set {
 		text, want := e[0], e[1]
 		a.Reply(t.Context(), core.Input{Text: "/new", At: time.Now()})
-		used, h.last, h.calls = nil, "", nil
+		used, h.last, h.calls, h.steps = nil, "", nil, nil
 		had, began := has(), time.Now()
 		reply, err := a.Reply(t.Context(), core.Input{Text: text, At: time.Now(), Key: fmt.Sprint(name, text)})
 		if err != nil {
@@ -723,6 +752,16 @@ func drive(t *testing.T, name string, set [][2]string, drives, checks bool) {
 				madeUp++
 			}
 		}
+		top := ran
+		if drives { // the program tries a call again in the person's own words, and that is no second call of the model
+			top = nil
+			rest := slices.Clone(ran)
+			for _, tool := range called {
+				if i := slices.Index(rest, tool); i >= 0 {
+					top, rest = append(top, tool), slices.Delete(rest, i, i+1)
+				}
+			}
+		}
 		mark := "ok"
 		if fine := fits(want, ran); want == "none" {
 			if len(called) > 0 {
@@ -739,7 +778,7 @@ func drive(t *testing.T, name string, set [][2]string, drives, checks bool) {
 			} else {
 				mark = "WRONG"
 			}
-			for _, tool := range ran {
+			for _, tool := range top {
 				look := tool == "find" || tool == "reminders" // before it takes something away, it has to look
 				if want != "any" && !slices.Contains(strings.FieldsFunc(want, func(r rune) bool { return r == '|' || r == '+' }), tool) && !(look && (want == "forget" || want == "cancel")) {
 					extra++
@@ -755,11 +794,12 @@ func drive(t *testing.T, name string, set [][2]string, drives, checks bool) {
 			lost++
 			mark += ", and REMOVED something without a yes"
 		}
-		fmt.Printf("%5.1f s  %s | wanted %s, ran %s, the model called %s\n> %s\n%s\n\n", took[len(took)-1], mark, want, cmp.Or(strings.Join(ran, " "), "none"), cmp.Or(strings.Join(called, " "), "none"), text, reply)
+		fmt.Printf("%5.1f s  %s | wanted %s, ran %s, the model called %s\n> %s\n%s\n\n", took[len(took)-1], mark, want, cmp.Or(strings.Join(ran, " "), "none"), cmp.Or(strings.Join(h.steps, " "), "none"), text, reply)
 	}
 	slices.Sort(took)
 	n := float64(len(took))
 	fmt.Printf("== %s: right %d of %d. Left alone %d of %d that need no tool. Tools on top that nobody needed: %d\n", name, right, wanted, quiet, plain, extra)
+	fmt.Printf("== %s: %d times the model answered without a result, because there was no room for it\n", name, h.short)
 	fmt.Printf("== %s: tools made up %d, questions kept as a remark %d, things removed without a yes %d\n", name, madeUp, kept, lost)
 	fmt.Printf("== %s: for %d of these %d, the model called a tool anyway. It counts above if the program let it\n", name, tried, plain)
 	fmt.Printf("== %s: middle %.1f s, longest %.1f s. For a message: %.0f tokens read, %.0f already known, %.0f written\n",
@@ -781,7 +821,7 @@ func (n *noHands) Run(context.Context, ...string) (hands.Result, error) {
 func TestCommands(t *testing.T) {
 	var used []string
 	a, h, db := own(t, &used)
-	a.Drives = true
+	give(t, a, true)
 	n := &noHands{}
 	a.Tools = append(a.Tools, tools.Run{Hands: n, As: "lab@127.0.0.1", Memory: db})
 	reply := func(text, key string) string {
@@ -843,7 +883,7 @@ func fits(want string, ran []string) bool {
 func TestDriveTalk(t *testing.T) {
 	var used []string
 	a, _, _ := own(t, &used)
-	a.Drives = true
+	give(t, a, true)
 	for _, text := range []string{data.Own[0][0], data.Own[1][0], data.Own[2][0], data.Own[3][0], "and how is the server?", "is that a lot, 2 updates?", "ok. my bike is in the cellar now",
 		"what do you know about the cellar?", "delete the one about the tyres", "no, leave it", "remind me tomorrow at 9 to call mom", "what did you just set?", "thanks"} {
 		used = nil
@@ -866,7 +906,8 @@ func toolCalls(t *testing.T, byModel bool) {
 	var used string
 	a, h := agent(t, &used)
 	kept := false
-	a.Drives, a.Keep, a.Kept = byModel, true, func(context.Context) error { kept = true; return nil }
+	give(t, a, byModel)
+	a.Keep, a.Kept = true, func(context.Context) error { kept = true; return nil }
 	each(func(name string, set []example) {
 		fmt.Printf("\n%s messages\n", name)
 		var took []float64
@@ -930,7 +971,7 @@ func toolCalls(t *testing.T, byModel bool) {
 func TestAsked(t *testing.T) {
 	var used string
 	a, _ := agent(t, &used)
-	a.Drives = os.Getenv("TOOL_CALLS") == "on"
+	give(t, a, os.Getenv("TOOL_CALLS") == "on")
 	for _, text := range []string{"what tools do you have?", "list all the tools", "tool calling?", "are you able to forget things?",
 		"what are you capable of?", "do you have a tool for the weather?", "can you play music?"} {
 		used = ""
@@ -1091,7 +1132,7 @@ func TestReal(t *testing.T) {
 func TestTalk(t *testing.T) {
 	var used string
 	a, _ := agent(t, &used)
-	a.Drives = os.Getenv("TOOL_CALLS") == "on"
+	give(t, a, os.Getenv("TOOL_CALLS") == "on")
 	a.Keep = true
 	for _, text := range []string{
 		"hey, how's it going?", "who are you?", "My name is Ani and I have a cat called Miso.", "What is my cat called?",

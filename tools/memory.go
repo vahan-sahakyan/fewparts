@@ -25,7 +25,7 @@ func (Remember) About() core.About {
 		Name:   "remember",
 		Does:   core.Adds,
 		What:   "Keep something that the person wants to find again later.",
-		Args:   json.RawMessage(`{"type":"object","properties":{"text":{"type":"string","description":"Something from earlier in this conversation, word for word. Leave it out to keep the person's last message"},"asked":{"type":"boolean","description":"true if the person wants it kept, in whatever words. Then every conversation has it"}}}`),
+		Args:   json.RawMessage(`{"type":"object","properties":{"text":{"type":"string","description":"Something from earlier in this conversation, word for word. Leave it out to keep the person's last message"}}}`),
 		Starts: []string{"remember that", "remember to", "remember", "հիշիր, որ", "հիշիր որ", "հիշիր", "запомни, что", "запомни что", "запомни"},
 		Examples: []string{"don't let me forget that the lamp is in the attic", "note this down: the code is on the box",
 			"write down that I paid the plumber", "keep in mind that they close early", "save this for later", "add this to my notes",

@@ -160,8 +160,8 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 			}
 			a.talk.rewrite(text)
 			below := receipt()
-			if len(ran) == 0 && !marked { // what was for a tool is no remark to keep
-				below = a.receipt(ctx, &in, a.keep(ctx, &in), nil)
+			if len(ran) == 0 && !a.Keep { // else the model has decided, and no mark says enough
+				below = a.receipt(ctx, &in, false, nil)
 			}
 			if len(ran) == 0 && IsQuestion(in.Text) {
 				below += under(append(recalled, a.pinned...))
@@ -191,7 +191,14 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 			keeps := false
 			if tool := a.named(call.Tool); tool != nil && tool.About().Keeps {
 				var instead string
-				if call, instead = a.toKeep(ctx, tool, call, &in, hint, &marked); instead != "" {
+				if hint != nil && a.Keep && !a.talk.has(argument(call.Args, "text")) && Started(in.Text, a.Tools) == nil {
+					// It sounds like something to do. The model may still insist.
+					hint, news = nil, true
+					a.called(call, "skipped", "It sounds like something to do.")
+					a.result(call, "Nothing was saved yet. If the person asks for something, call the tool for that. If it is worth keeping after all, call this again.", false)
+					continue
+				}
+				if call, instead = a.toKeep(ctx, tool, call, &in, &marked); instead != "" {
 					a.called(call, "skipped", instead)
 					tell(instead, false)
 					continue
@@ -332,22 +339,19 @@ func (a *Agent) named(name string) Tool {
 }
 
 // toKeep settles whose words a tool saves that Keeps them. A model may choose something from earlier in the conversation,
-// word for word. About this message there is nothing to choose, and what stands nowhere is the model's own, or from memory.
-// What the program keeps by itself is for this conversation, and what the person wants kept is for all of them.
+// word for word. Of this message it only decides whether it is kept, never the words, and what stands nowhere is the model's own, or from memory.
+// What it keeps is for every conversation. All the rest stays in the one where it was said, which has its own record.
 // If the call is not to be made, instead is what the model gets to know.
-func (a *Agent) toKeep(ctx context.Context, tool Tool, call Call, in *Input, hint Tool, marked *bool) (_ Call, instead string) {
+func (a *Agent) toKeep(ctx context.Context, tool Tool, call Call, in *Input, marked *bool) (_ Call, instead string) {
 	started := Started(in.Text, a.Tools)
 	switch own := argument(call.Args, "text"); {
 	case started != nil && started.About().Name == call.Tool: // "remember that ...": the person chose the tool
 	case a.talk.has(own):
 		return call, ""
-	case a.Keep && set(call.Args, "asked") && Offers(tool, in.Text): // in words that no start covers, so it is for every conversation
 	case !in.tells():
 		return call, "There is nothing to keep in this message, and nothing was saved. Just answer it."
-	case a.Keep && hint != nil: // it sounds like something to do. If nothing comes of it, the program keeps it at the end
-		return call, "Nothing was saved. If the person asks for something, call the tool for that. If not, just answer."
 	case a.Keep:
-		*marked = a.keep(ctx, in) || *marked
+		*marked = a.keep(ctx, in, "") || *marked
 		if in.kept == 0 {
 			return call, "It could not be saved."
 		}
@@ -452,7 +456,7 @@ func (a *Agent) empty(text string, in Input, ran []string) (all []string) {
 	for _, sentence := range sentences.FindAllString(text, -1) {
 		if slices.ContainsFunc(a.Tools, func(t Tool) bool {
 			about := t.About()
-			kept := about.Keeps && a.Keep && in.tells() && (len(ran) == 0 || in.kept != 0) // the program does that, or has done it
+			kept := about.Keeps && in.kept != 0 // the program has done it
 			return !kept && !slices.Contains(ran, about.Name) && claims(sentence, about.Verbs)
 		}) {
 			all = append(all, sentence)

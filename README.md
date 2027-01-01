@@ -8,7 +8,7 @@ So fewparts turns it around: **code does what code can do, and the model does on
 - **One loop.** It builds a prompt that fits, asks the model, checks and runs a tool, and gives the result back. You can read all of it in `core/`.
 - **Every part swaps.** Model, memory, tools and the chat app sit behind small interfaces. A shared test for each one makes a swap safe.
 - **Real tool calls**, one after the other, checked before they run. A bad call never runs, and the model gets another try.
-- **No false claims.** A small model says "I've saved that" when nothing was saved. So the program keeps what you tell it, and marks the message. No mark means that it wasn't kept, whatever the model says. It also knows which tools ran, and takes out what claims more.
+- **No false claims.** A small model says "I've saved that" when nothing was saved. So the program keeps what you tell it, and marks the message. A strong model decides what of it is worth keeping, but your words are kept and not the model's. No mark means that it wasn't kept, whatever the model says. It also knows which tools ran, and takes out what claims more.
 - **It reads little.** A conversation only grows at its end, so a model server that keeps what it read has to read only your new message.
 - **One binary, one file.** About 8,000 lines, about 20 MB of memory, no containers. SQLite is built in.
 
@@ -63,7 +63,7 @@ The program keeps a strong model honest, too:
 - **It claims nothing that no tool did.** Such a sentence gets a remark, and goes if that doesn't help.
 - **Taking something away needs your yes**, for exactly the call that you see. The program asks, not the model. After a tool brought in text that others wrote, adding something needs a yes as well, because such a text can talk a model into things.
 
-How good is yours? `go test -v -run 'Drive$|Crowd' ./measure` counts it. `TOOL_CALLS=on` lets the model at `MODEL_URL` call tools as well.
+How good is yours? `FULL=on go test -v -run 'Drive$|Crowd' ./measure` counts it, in half an hour or so. After a change of the program, `go test -v -run Quick ./measure` is enough: 21 messages, and never more than 10 minutes. `TOOL_CALLS=on` lets the model at `MODEL_URL` call tools as well.
 
 ## Write a tool
 

@@ -86,7 +86,7 @@ With one slot, the server has read one conversation. When you change to another,
 | `--cache-ram 128` | the new message, 54 tokens |
 
 llama.cpp puts a conversation aside only if the next one shares less than half of it. The list of tools is the same in all of them, so for a model that calls tools
-a short conversation is read again, and only a long one is put aside. `go test -v -run Switch ./measure` measures it on your machine.
+a short conversation is read again, and only a long one is put aside. `FULL=on go test -v -run Switch ./measure` measures it on your machine.
 
 ## A second model, for meanings
 
@@ -125,7 +125,7 @@ llama.cpp changes daily, so keep the build that works. The model has its own lic
 
 ## Switch when
 
-- Answers are wrong too often: compare models with `go test -v ./measure` first.
+- Answers are wrong too often: compare models with `FULL=on go test -v ./measure` first.
 - It is too slow: fewer notes in the prompt, then a faster machine, then a paid API.
 
 ## A stronger model on another computer
@@ -144,6 +144,6 @@ ssh -N -R 127.0.0.1:8090:127.0.0.1:8080 user@server    # on the laptop
 ```
 
 When the laptop is gone, the small model answers within a few seconds. Then the program picks the tools again.
-Measure the strong one first, on the laptop: `MODEL_URL=http://127.0.0.1:8080/v1 go test -v -count=1 -timeout 60m -run 'Drive$|Crowd' ./measure`
+Measure the strong one first, on the laptop: `FULL=on MODEL_URL=http://127.0.0.1:8080/v1 go test -v -count=1 -timeout 60m -run 'Drive$|Crowd' ./measure`
 
 **Tested** with stand-ins for both servers, also one that falls asleep in the middle of an answer. **Not yet** with a real laptop.

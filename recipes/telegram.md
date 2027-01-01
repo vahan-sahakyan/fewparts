@@ -23,7 +23,7 @@ The token and your account number are now in `~/.config/fewparts.env`, which onl
 
 ## A topic for each conversation
 
-You can have several conversations, each with a context of its own, and come back to one days later. What you only tell in one stays in it. What you save, with "remember ..." or in other words, is for all of them, and so are the reminders and the tools. A search goes through everything, and says what is from another conversation.
+You can have several conversations, each with a context of its own, and come back to one days later. What you only tell in one stays in it. What you save with "remember ...", and what a strong model finds worth keeping, is for all of them, and so are the reminders and the tools. A search goes through everything, and says what is from another conversation.
 
 1. In **@BotFather**, open its app with the button next to the text field, choose your bot, and switch on **Threaded mode** in its settings. Let users create topics too, if it asks.
 2. That is all. The program looks for itself, and needs no restart.
@@ -70,7 +70,7 @@ TZ=Europe/Paris
 ```
 
 What you tell the bot goes into memory by itself, on your own machine, so that it still knows it next week. The message gets a ✍ from the program.
-**Go by that mark and not by the model's words**, because a small model says "noted" whenever it likes. Everything you write is kept, except questions and short courtesies like "thank you". Those get no mark.
+**Go by that mark and not by the model's words**, because a small model says "noted" whenever it likes. Everything you write is kept, except questions and short courtesies like "thank you". Those get no mark. If a strong model answers, it also leaves out what doesn't look worth keeping.
 It goes along with a later message only if it fits better than anything the bot knows about its tools and about small talk.
 `/find` shows what is there, and `/forget` deletes it. With `KEEP_SAID=off`, only what you save is kept, and below everything else the program says that it isn't saved.
 

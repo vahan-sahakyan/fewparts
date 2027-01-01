@@ -243,7 +243,7 @@ func (a *Agent) follow(ctx context.Context, in Input) (string, error) {
 			question := a.guess(tool, in)
 			a.talk.meanwhile(in.Text, Outcome{Text: question, Unclear: true})
 			// The guess can be wrong, and then the words would be lost.
-			return question + a.receipt(ctx, a.offer.in, a.keep(ctx, a.offer.in), nil), nil
+			return question + a.receipt(ctx, a.offer.in, a.keep(ctx, a.offer.in, a.id), nil), nil
 		}
 	}
 	return a.converse(ctx, in, nil)
@@ -405,7 +405,10 @@ func (a *Agent) help(ctx context.Context) string {
 		text += "\n/" + tool.About().Name + " - " + tool.About().What
 	}
 	text += "\n/new - Forget this conversation, but not what is in memory."
-	if a.Keep {
+	switch {
+	case a.Keep && a.traits.Drives:
+		text += "\n\nWhat you tell me is kept if it looks worth it, and then gets a mark. /find shows it."
+	case a.Keep:
 		text += "\n\nWhat you tell me is kept, and gets a mark. /find shows it."
 	}
 	return text
@@ -481,7 +484,7 @@ func (a *Agent) converse(ctx context.Context, in Input, refused Tool) (_ string,
 		return a.failure() + under(recalled), nil
 	}
 	a.talk.add(Message{Role: FromModel, Text: m.Text})
-	kept := a.keep(ctx, &in)
+	kept := a.keep(ctx, &in, a.id)
 	text := a.honest(m.Text, in, len(recalled) > 0, refused)
 	receipt := a.receipt(ctx, &in, kept, refused)
 	if !IsQuestion(in.Text) {
@@ -497,14 +500,15 @@ func (in Input) tells() bool {
 	return !in.reply && !in.like.Small && !IsQuestion(in.Text) && len(Words(in.Text)) > 1
 }
 
-// keep saves what the person told, and says whether it did that just now.
-func (a *Agent) keep(ctx context.Context, in *Input) bool {
+// keep saves what the person told, and says whether it did that just now. talk is the conversation that it is for, or
+// empty for all of them: what a program keeps without knowing what it is worth has to stay where it was said.
+func (a *Agent) keep(ctx context.Context, in *Input, talk string) bool {
 	if !a.Keep || !in.tells() || utf8.RuneCountInString(in.Text) > MaxText {
 		return false
 	}
 	saved := in.kept == 0
 	if saved {
-		i := Item{Kind: Said, Talk: a.id, Text: in.Text, At: in.At}
+		i := Item{Kind: Said, Talk: talk, Text: in.Text, At: in.At}
 		if in.Key != "" {
 			i.Key = "said:" + in.Key
 		}

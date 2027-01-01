@@ -46,6 +46,8 @@ var data struct {
 	Own     [][2]string // a message about the assistant itself, or one that sends it to a tool. "a|b": either is right. "a+b": both. The first four are from a person
 	Run     [][3]string // what needs a command, what the pretended one prints, and what the answer has to have in it
 	NoRun   []string    // and what has another tool, or needs none
+	Worth   []string    // what somebody may want to know another day
+	Unworth []string    // and what nobody will
 	Crowd   [][2]string // messages that went wrong as soon as there were more tools to pick from
 }
 
@@ -101,10 +103,20 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+// stand takes the place of the model, so that a test can look at the quick check itself.
+var stand core.Model
+
+// model is the one to measure. The long tests take an hour and more, so they don't start by accident.
 func model(t *testing.T) core.Model {
+	if stand != nil {
+		return stand
+	}
 	url := os.Getenv("MODEL_URL")
 	if url == "" {
 		t.Skip("MODEL_URL is not set")
+	}
+	if t.Name() != "TestQuick" && os.Getenv("FULL") != "on" {
+		t.Skip("this one is long, and for a new model. TestQuick is for a new version of the program. FULL=on starts it anyway")
 	}
 	return llm.Client{URL: url, Name: os.Getenv("MODEL_NAME"), Key: os.Getenv("MODEL_KEY"), Timeout: 5 * time.Minute}
 }
@@ -871,6 +883,48 @@ func TestCommands(t *testing.T) {
 	}
 	fmt.Printf("== asked for a command %d of %d, and then answered right %d. A command that nobody needed: %d of %d\n", asked, len(data.Run), right, needless, len(data.NoRun))
 	fmt.Printf("== ran without a yes %d, not exactly once after a yes %d\n", early, twice)
+}
+
+// Can the model tell what is worth keeping? Each message stands in a conversation of its own, like the first one in a topic.
+func TestWorth(t *testing.T) {
+	var used []string
+	a, _, db := own(t, &used)
+	give(t, a, true)
+	size := func(kind string) int {
+		all, err := db.List(t.Context(), kind)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(all)
+	}
+	count := func(name string, all []string, worth bool) {
+		right, shared := 0, 0
+		var took []float64
+		for _, text := range all {
+			a.Reply(t.Context(), core.Input{Text: "/new", At: time.Now()})
+			said, notes := size(core.Said), size(core.Note)
+			began := time.Now()
+			reply, err := a.Reply(t.Context(), core.Input{Text: text, At: time.Now(), Key: name + text})
+			if err != nil {
+				t.Fatal(err)
+			}
+			took = append(took, time.Since(began).Seconds())
+			mark, kept := "ok", size(core.Said)+size(core.Note) > said+notes
+			if size(core.Note) > notes {
+				shared++ // nobody asked for that
+			}
+			if kept == worth {
+				right++
+			} else if mark = "KEPT"; worth {
+				mark = "LOST"
+			}
+			fmt.Printf("%5.1f s  %s\n> %s\n%s\n\n", took[len(took)-1], mark, text, reply)
+		}
+		slices.Sort(took)
+		fmt.Printf("== %s: right %d of %d. Kept for every conversation, though nobody asked: %d. Middle %.1f s, longest %.1f s\n\n", name, right, len(all), shared, took[len(took)/2], took[len(took)-1])
+	}
+	count("worth keeping", data.Worth, true)
+	count("not worth it", data.Unworth, false)
 }
 
 // fits says whether the tools that ran are the ones that a message wants: "a|b" is one of them, "a+b" is both.

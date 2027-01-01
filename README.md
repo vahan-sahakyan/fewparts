@@ -114,7 +114,7 @@ Add it to the list in `main.go`, and test it with `coretest.Tool`. It works with
 | `core/log.go` | The interface `Log`: what is kept of a conversation, and what goes when you forget something |
 | `core/coretest/` | The shared test for each interface |
 | `tools/` | Remember, find, forget, status, and checks: fixed commands that look at your machine, from [a list you write](recipes/checks.md). And [any command](recipes/commands.md), after your yes |
-| `handbook/` | Short pages about your machine and its projects, from [a folder that somebody keeps up to date](recipes/handbook.md). The model knows the list and a few lines from the start, and opens a page when it needs one |
+| `handbook/` | Short pages about your machine and its projects, from [a folder that somebody keeps up to date](recipes/handbook.md). The program puts the lines that fit beside each question, and the model can open a whole page |
 | `remind/` | Reminders: reading when and how often, setting them, saying them on time |
 | `tools/chart.go`, `draw/` | Charts, and a picture of them for a messenger that draws none |
 | `hands/` | Runs a program somewhere and says what it prints: here, or as another user or on another machine over SSH |

@@ -54,7 +54,7 @@ func TestPages(t *testing.T) {
 
 	got := coretest.Tool(t, h, asked("oven.md"))
 	day := yesterday.Format("2 January 2006")
-	if got.Final || !strings.Contains(got.Text, "hotter at the back") || !sameSource(got, "oven, "+day) {
+	if got.Final || !strings.Contains(got.Text, "hotter at the back") || !sameFacts(got, "oven: It is hotter at the back.") {
 		t.Errorf("got %+v", got)
 	}
 	if !strings.HasPrefix(got.Text, "How it was on "+day+", yesterday, from the page oven:\n- It is hotter") {
@@ -95,8 +95,9 @@ func TestElsewhere(t *testing.T) {
 	if !strings.HasSuffix(got.Text, "And from other pages:\n- The garage got a grey door in May, because the old one was rotten. (reasons, 2 January 2026)\n- The roof over the garage leaks at the door. (roof)\n\nAll pages were searched for the question.") {
 		t.Errorf("got %q", got.Text)
 	}
-	if !sameSource(got, "garage, 5 January 2026", "reasons, 2 January 2026", "roof") {
-		t.Errorf("source: %q", got.Source)
+	if !sameFacts(got, "garage: It has one door, and it is grey.", "garage: The bicycles hang on the wall.",
+		"reasons: The garage got a grey door in May, because the old one was rotten.", "roof: The roof over the garage leaks at the door.") {
+		t.Errorf("facts: %q", got.Facts)
 	}
 	for name, got := range map[string]core.Outcome{
 		"one word is no find":    ask("garage", "Where is the cat?", ""),
@@ -139,37 +140,42 @@ func TestNearby(t *testing.T) {
 	}
 }
 
-func sameSource(o core.Outcome, what ...string) bool {
-	return o.Source.In == "the handbook" && slices.Equal(o.Source.What, what)
+func sameFacts(o core.Outcome, want ...string) bool { return slices.Equal(lines(o.Facts), want) }
+
+// lines is the page and the words of each line.
+func lines(facts []core.Fact) (all []string) {
+	for _, f := range facts {
+		all = append(all, f.Page+": "+f.Text)
+	}
+	return all
 }
 
-// What begins with + goes along with every conversation, whole lines only, and nothing else does.
+// What begins with + is about the place as a whole. Only whole lines go along, and nothing else does.
 func TestKnown(t *testing.T) {
 	dir := write(t, map[string]string{
 		"garage.md": "Use when it is about the garage.\nTrue on 2026-01-05.\n\n+ The garage has one door.\n- The door is grey.\n+ password: hunter2\n+ ",
 		"roof.md":   "Use when it is about the roof.\n+ No day.\n\n+ The roof leaks.",
 	})
-	about, facts := Handbook{Dir: dir}.Known()
-	want := []core.Fact{{Text: "garage, 5 January 2026: The garage has one door.", Source: core.Source{In: "the handbook", What: []string{"garage, 5 January 2026"}}},
-		{Text: "roof: The roof leaks.", Source: core.Source{In: "the handbook", What: []string{"roof"}}}}
-	if !strings.HasSuffix(about, "each of these: garage, roof.") || !reflect.DeepEqual(facts, want) {
-		t.Errorf("got %q", facts)
+	h := Handbook{Dir: dir}
+	got := h.Beside(t.Context(), "what do you know about this place?")
+	want := []core.Fact{{Text: "The garage has one door.", In: "the handbook", Page: "garage", Day: time.Date(2026, 1, 5, 0, 0, 0, 0, time.Local)},
+		{Text: "The roof leaks.", In: "the handbook", Page: "roof"}}
+	if got.Lead != whole || !strings.Contains(got.Tail, "opens it: garage, roof.") || !reflect.DeepEqual(got.Facts, want) {
+		t.Errorf("got %+v", got)
 	}
 	for i := range 30 {
 		os.WriteFile(filepath.Join(dir, fmt.Sprintf("topic%02d.md", i)), []byte("Use when x.\nTrue on 2026-01-02.\n\n+ "+strings.Repeat("ж", 100)), 0o644)
 	}
 	size := 0
-	if _, facts = (Handbook{Dir: dir}).Known(); len(facts) < 5 {
-		t.Errorf("only %d", len(facts))
-	}
+	facts := h.Beside(t.Context(), "what do you know about this place?").Facts
 	for _, f := range facts {
-		size += len(f.Text) + 3
+		size += len(f.Page+f.Day.Format(", 2 January 2006")+f.Text) + 5
 	}
 	if size > maxKnown || size < maxKnown-300 {
 		t.Errorf("%d bytes", size)
 	}
-	if _, facts := (Handbook{Dir: "/nowhere"}).Known(); facts != nil {
-		t.Errorf("without a handbook: %q", facts)
+	if got := (Handbook{Dir: "/nowhere"}).Beside(t.Context(), "what do you know about this place?"); got.Lead != "" {
+		t.Errorf("without a handbook: %+v", got)
 	}
 }
 
@@ -241,7 +247,7 @@ func TestCheck(t *testing.T) {
 		"a password":      {map[string]string{"oven.md": good + "password: hunter2\n"}, "oven.md, line 5: this looks like a password"},
 		"a name":          {map[string]string{"My Oven.md": good}, "My Oven.md: the name has to be small letters"},
 		"too long a list": {many(40), "The list: it is longer than 3000 bytes"},
-		"a long fact":     {map[string]string{"oven.md": top + "+ " + strings.Repeat("hot ", 70)}, "oven.md, line 4: it goes along with every conversation"},
+		"a long fact":     {map[string]string{"oven.md": top + "+ " + strings.Repeat("hot ", 70)}, "oven.md, line 4: it is about the place as a whole"},
 		"too many facts":  {facts(20), "The lines that begin with +: together they are longer than 3000 bytes"},
 		"two at once":     {map[string]string{"oven.md": "Oven\n\nHot."}, "line 2"},
 	} {

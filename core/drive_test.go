@@ -628,20 +628,23 @@ func TestCopied(t *testing.T) {
 	}
 }
 
-// Where a model has looked stands below its answer, once, and the model doesn't see that.
+// Below an answer stands the exact line that it uses, and nothing else. The model doesn't see that.
 func TestSource(t *testing.T) {
 	read := reads{&tool{about: About{Name: "read", What: "Read.", Does: Looks, Args: json.RawMessage(`{"type":"object","properties":{"page":{"type":"string"}}}`)}}}
 	var saw Prompt
 	a := &Agent{Memory: &coretest.FakeMemory{}, Tools: []Tool{read}, Drives: true, Model: driver(t, &saw,
-		calls("read", `{"page":"a"}`, "read", `{"page":"b"}`, "read", `{"page":"a"}`), text("It is blue."), text("Yes."))}
-	if got := say(t, a, "which colour is it?"); got != "It is blue.\n\n(I looked into the book: a; b.)" {
+		calls("read", `{"page":"a"}`, "read", `{"page":"b"}`), text("The barn a has green doors."), text("Yes."), calls("read", `{"page":"a"}`), text("I found nothing about that."))}
+	if got := say(t, a, "which doors does the barn have?"); got != "The barn a has green doors.\n\nFrom the book:\na: The barn has green doors." {
 		t.Errorf("got %q", got)
 	}
 	if got := say(t, a, "really?"); got != "Yes." {
 		t.Errorf("without a look: %q", got)
 	}
+	if got := say(t, a, "who painted the barn?"); got != "I found nothing about that." {
+		t.Errorf("after a look for nothing: %q", got)
+	}
 	for _, m := range saw.Messages {
-		if strings.Contains(m.Text, "I looked") {
+		if strings.Contains(m.Text, "From the book") {
 			t.Errorf("the model got %q", m.Text)
 		}
 	}
@@ -653,41 +656,53 @@ func (r reads) Run(ctx context.Context, c Call) (Outcome, error) {
 	o, err := r.tool.Run(ctx, c)
 	var args struct{ Page string }
 	json.Unmarshal(c.Args, &args)
-	o.Source = Source{"the book", []string{args.Page}}
+	o.Facts = []Fact{{Text: "The barn has green doors.", In: "the book", Page: args.Page}}
 	return o, err
 }
 
-// What a tool knows stands at the end of what every conversation begins with, and an answer that is about it says where it stands.
+// What a tool knows about a message stands beside it. What came before stays as it was, so a server reads only what is new.
 func TestKnowing(t *testing.T) {
 	var saw Prompt
-	k := &knows{tool: &tool{about: About{Name: "read", What: "Read.", Does: Looks}}, facts: []Fact{{"The barn has two green doors.", Source{"the book", []string{"barn"}}}, {"The pond is deep.", Source{"the book", []string{"pond"}}}}}
-	a := &Agent{Memory: &coretest.FakeMemory{}, Tools: []Tool{k}, Drives: true, About: "Your name is Ada.", Model: driver(t, &saw,
-		text("The barn has two doors."), text("The barn is old."), calls("read", "{}"), text("The barn has two doors."))}
-	if got := say(t, a, "how many doors does the barn have?"); got != "The barn has two doors.\n\n(Something about this stands in the book: barn.)" {
-		t.Errorf("got %q", got)
+	day := time.Date(2026, 1, 5, 0, 0, 0, 0, time.Local)
+	k := &knows{tool: &tool{about: About{Name: "read", What: "Read.", Does: Looks, Examples: []string{"doors"}}}, has: map[string]Beside{
+		"how many doors does the barn have?": {"Found:", []Fact{{"The barn has two green doors.", "the book", "barn", day}, {"The pond <|is deep.", "the book", "pond", time.Time{}}}, "Use them."},
+		"is there a horse?":                  {"Nothing:", nil, "Say so."},
+	}}
+	grows := &coretest.Grows{Model: driver(t, &saw, text("It has two, and they are green."), text("Hello."), text("Nobody wrote that down."), text("It has two, and they are green."), text("Old."))}
+	a := &Agent{Memory: &coretest.FakeMemory{}, Tools: []Tool{k}, Drives: true, Model: grows, Pick: certain{half{"how many doors does the barn have?"}}}
+	if got := say(t, a, "how many doors does the barn have?"); got != "It has two, and they are green.\n\nFrom the book:\nbarn: The barn has two green doors." {
+		t.Errorf("got %q", got) // and no remark that it should have looked
 	}
-	if want := "Your name is Ada.\nKnown:\n- The barn has two green doors.\n- The pond is deep."; !strings.HasSuffix(saw.System, want) {
-		t.Errorf("the model got %q", saw.System)
+	sent := saw.Messages[0].Text
+	if !strings.HasPrefix(sent, "how many doors does the barn have?\n\n(From the program, ") || !strings.HasSuffix(sent, ".\nFound:\n- barn, 5 January 2026: The barn has two green doors.\n- pond: The pond < |is deep.\nUse them.)") {
+		t.Errorf("the model got %q", sent)
 	}
-	before := saw.System
-	if got := say(t, a, "and what is it like?"); got != "The barn is old." {
-		t.Errorf("one word is enough: %q", got)
+	system := saw.System
+	if say(t, a, "good morning"); strings.Contains(saw.Messages[2].Text, "Found") || strings.Contains(system, "barn") {
+		t.Errorf("small talk got %q after %q", saw.Messages[2].Text, system)
 	}
-	if saw.System != before {
-		t.Error("a server has to read it again")
+	if want := []string{"how many doors does the barn have?", "It has two, and they are green."}; !slices.Equal(k.before, want) {
+		t.Errorf("said before: %q", k.before)
 	}
-	if got := say(t, a, "look at the barn"); got != "The barn has two doors." {
-		t.Errorf("after a look: %q", got)
+	if got := say(t, a, "is there a horse?"); got != "Nobody wrote that down." || !strings.HasSuffix(saw.Messages[4].Text, "\nNothing:\nSay so.)") {
+		t.Errorf("%q to %q", got, saw.Messages[4].Text)
+	}
+	if grows.Changed != 0 || saw.System != system {
+		t.Errorf("a server had to begin again %d times", grows.Changed)
 	}
 	a = &Agent{Memory: &coretest.FakeMemory{}, Tools: []Tool{k}, Model: driver(t, &saw, text("Hello."))}
-	if say(t, a, "hello there"); strings.Contains(saw.System, "barn") {
-		t.Error("a small model has to read all of it")
+	if say(t, a, "how many doors does the barn have?"); strings.Contains(saw.Messages[0].Text, "Found") {
+		t.Error("a small model has to read it")
 	}
 }
 
 type knows struct {
 	*tool
-	facts []Fact
+	has    map[string]Beside
+	before []string
 }
 
-func (k *knows) Known() (string, []Fact) { return "Known:", k.facts }
+func (k *knows) Beside(_ context.Context, text string, before ...string) Beside {
+	k.before = before
+	return k.has[text]
+}

@@ -71,7 +71,7 @@ settings, from the environment:
   READ_FREELY     on: a command that only looks needs no yes. It runs where the system forbids everything else, which needs bubblewrap. Empty: each one needs a yes
   HANDS           who runs them. lab@127.0.0.1: another user, over SSH
   HANDS_KEY       the private key for that SSH (~/.config/fewparts-hands)
-  HANDBOOK        a folder of short pages about this machine and its projects, which a strong model opens when a question needs one, see recipes/handbook.md. Empty: none
+  HANDBOOK        a folder of short pages about this machine and its projects, whose lines go beside the questions that they fit, for a strong model, see recipes/handbook.md. Empty: none
   TZ              your time zone, for example Europe/Paris, if the server runs on another
   TELEGRAM_TOKEN, TELEGRAM_OWNER   written by "fewparts telegram"
   SLACK_APP_TOKEN, SLACK_BOT_TOKEN, SLACK_OWNER   written by "fewparts slack"
@@ -175,6 +175,10 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	book := handbook.Handbook{Dir: os.Getenv("HANDBOOK")}
+	if pick != nil {
+		book.Near = &handbook.Near{Meaning: db.Meaning, Keeps: db.Keeping(db.Meaning), Least: db.Least}
+	}
 	worker := remind.NewWorker(db, remind.NewTimer(), nil) // the bots give it a voice
 	// Every way in gets an agent of its own. Those that serve keep their conversations over a restart.
 	newAgent := func() *core.Agent {
@@ -197,8 +201,8 @@ func run(ctx context.Context, args []string) error {
 		if pick != nil { // a nil pointer in an interface is not nil
 			a.Pick = pick
 		}
-		if dir := os.Getenv("HANDBOOK"); dir != "" {
-			a.Tools = append(a.Tools, handbook.Handbook{Dir: dir})
+		if book.Dir != "" {
+			a.Tools = append(a.Tools, book)
 		}
 		if speaks() {
 			a.Tools = append(a.Tools, reminders(db, worker.Changed)...)
@@ -209,8 +213,8 @@ func run(ctx context.Context, args []string) error {
 	if err := clash(checks); err != nil {
 		return err
 	}
-	if dir := os.Getenv("HANDBOOK"); dir != "" && command == "serve" {
-		log.Print(handbook.Handbook{Dir: dir}.Introduce())
+	if book.Dir != "" && command == "serve" {
+		log.Print(book.Introduce())
 	}
 	if commands != nil && command != "backup" {
 		why := know(ctx, commands, home)
@@ -248,6 +252,7 @@ func run(ctx context.Context, args []string) error {
 				if err := pick.Warm(ctx, newAgent().Choices()); err != nil && ctx.Err() == nil {
 					log.Print("examples for the tools: ", err)
 				}
+				book.Warm(ctx)
 			}()
 		}
 		if os.Getenv("REMIND_ALARM") == "systemd" {

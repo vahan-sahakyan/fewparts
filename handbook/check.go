@@ -38,7 +38,7 @@ func Check(out io.Writer, dir string, now time.Time) error {
 		size += len(p.line()) + 1
 	}
 	_, known := standing(pages)
-	fmt.Fprintf(out, "Pages: %d. The model always reads the list, %d of %d bytes, and the lines that begin with %q, %d of %d bytes.\n\n", len(pages), size, maxList, always, known, maxKnown)
+	fmt.Fprintf(out, "Pages: %d. The model always reads the list, %d of %d bytes. For a question about the whole place it gets the lines that begin with %q, %d of %d bytes.\n\n", len(pages), size, maxList, always, known, maxKnown)
 	for _, p := range pages {
 		day := "no day"
 		if !p.True.IsZero() {
@@ -93,7 +93,7 @@ func (p Page) problems(now time.Time) (all []Problem) {
 	}
 	for i, l := range lines {
 		if strings.HasPrefix(l, always) && len(l) > maxFact {
-			add(i+1, "it goes along with every conversation, has %d bytes, and may have %d. Put the rest into a line of its own", len(l), maxFact)
+			add(i+1, "it is about the place as a whole, has %d bytes, and may have %d. Put the rest into a line of its own", len(l), maxFact)
 		}
 	}
 	for i, why := range secrets(lines) {

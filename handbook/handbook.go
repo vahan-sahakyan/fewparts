@@ -1,8 +1,9 @@
 // Package handbook lets a model look up what is known about a place and its projects: a folder of short Markdown pages,
 // one for each topic. Somebody else writes them, by hand or with another program. Nothing here ever does.
 //
-// The model always sees only the list, which is the first line of each page. What a page says costs room only when the
-// model opens it. So there can be a lot in it, and a small context still has space for the conversation.
+// With every message, the program searches all pages by itself and puts the lines that fit beside it, see Beside. Of the
+// rest, the model always sees only the list, which is the first line of each page, and it can open a whole one. So there can
+// be a lot in it, and a small context still has space for the conversation.
 package handbook
 
 import (
@@ -29,7 +30,10 @@ import (
 // Its pages are not from Outside, see core.About: they are as much the owner's as the settings are. That holds because
 // nobody else can write them, so a folder or a page that everybody may write to stays closed. And whatever a page says,
 // a tool that changes something still asks the person.
-type Handbook struct{ Dir string }
+type Handbook struct {
+	Dir  string
+	Near *Near // finds lines by their meaning, too. If it is nil, they are found by their words alone
+}
 
 // Page is one topic.
 type Page struct {
@@ -45,7 +49,7 @@ const (
 	maxList  = 3000       // bytes of all of them, which the model reads with every conversation
 	maxBytes = 64 << 10   // more of a file is not even read
 	suffix   = ".md"      // other files may lie there too
-	maxKnown = 3000       // bytes of the lines that go along with every conversation
+	maxKnown = 3000       // bytes of the lines that are about the place as a whole
 	maxFact  = 240        // bytes of one of them
 	always   = "+ "       // how such a line begins. It is as good a list in Markdown as "- "
 	use      = "Use when" // how a page begins
@@ -212,8 +216,10 @@ func (h Handbook) Run(_ context.Context, c core.Call) (core.Outcome, error) {
 	if err != nil { // somebody took it away since Check
 		return core.Outcome{Text: "I can't open that page: " + err.Error() + "."}, nil
 	}
-	// It only says where the model has looked. Whether the answer really stands there, no program can tell.
-	o := core.Outcome{Text: p.facts(), Source: core.Source{In: "the handbook", What: []string{p.Name + p.day(", ")}}}
+	o := core.Outcome{Text: p.facts()}
+	for _, l := range p.lines() {
+		o.Facts = append(o.Facts, p.fact(l))
+	}
 	if c.By != core.ByModel {
 		o.Text = p.Name + p.day(", true on ") + "\n\n" + o.Text
 		return o, nil
@@ -229,9 +235,7 @@ func (h Handbook) Run(_ context.Context, c core.Call) (core.Outcome, error) {
 			o.Text += "\n\nAnd from other pages:"
 		}
 		o.Text += "\n- " + l.text + " (" + l.page.Name + l.page.day(", ") + ")"
-		if from := l.page.Name + l.page.day(", "); !slices.Contains(o.Source.What, from) {
-			o.Source.What = append(o.Source.What, from)
-		}
+		o.Facts = append(o.Facts, l.page.fact(l.text))
 	}
 	o.Text += "\n\nAll pages were searched for the question."
 	if len(nowhere) > 0 {
@@ -246,29 +250,12 @@ func (h Handbook) Run(_ context.Context, c core.Call) (core.Outcome, error) {
 	return o, nil
 }
 
-const about = `What you know about this place. It is from the handbook, with the page and the day on which it was true. If the person asks what you know, tell them this. Otherwise it is only for messages about this place. How something is now, only a tool can tell.`
-
-// Known returns the lines that the writer wants every conversation to begin with.
-func (h Handbook) Known() (string, []core.Fact) {
-	pages, _, _ := read(h.Dir)
-	facts, _ := standing(pages)
-	if len(facts) == 0 {
-		return "", nil
-	}
-	var names []string
-	for _, p := range pages {
-		names = append(names, p.Name)
-	}
-	return about + " There is a page about each of these: " + strings.Join(names, ", ") + ".", facts
-}
-
 // standing returns as many whole lines as fit, and how many bytes all of them have.
 func standing(pages []Page) (facts []core.Fact, size int) {
 	for _, p := range pages {
 		for _, text := range p.always() {
-			f := core.Fact{Text: p.Name + p.day(", ") + ": " + text, Source: core.Source{In: "the handbook", What: []string{p.Name + p.day(", ")}}}
-			if size += len(f.Text) + 3; size <= maxKnown {
-				facts = append(facts, f)
+			if size += len(p.Name+p.day(", ")+text) + 5; size <= maxKnown {
+				facts = append(facts, p.fact(text))
 			}
 		}
 	}
@@ -283,6 +270,25 @@ func (p Page) always() (all []string) {
 	}
 	return all
 }
+
+// fact is a line for whoever reads it alone.
+func (p Page) fact(line string) core.Fact {
+	return core.Fact{Text: line, In: "the handbook", Page: p.Name, Day: p.True}
+}
+
+// lines are those that say something, without what makes them a list, and without secrets.
+func (p Page) lines() (all []string) {
+	for i, l := range strings.Split(p.safe(), "\n") {
+		if l = strings.TrimSpace(l); i > 1 && l != hidden && !strings.HasPrefix(l, "#") {
+			if l = bullet.ReplaceAllString(l, ""); l != "" {
+				all = append(all, l)
+			}
+		}
+	}
+	return all
+}
+
+var bullet = regexp.MustCompile(`^[-*+]( +|$)`)
 
 func (p Page) day(before string) string {
 	if p.True.IsZero() {

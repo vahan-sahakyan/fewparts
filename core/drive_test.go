@@ -595,3 +595,35 @@ func TestBrief(t *testing.T) {
 		t.Errorf("got %q, the model read %+v", got, saw.Messages)
 	}
 }
+
+// A list that the program has shown doesn't come again with other numbers. What a model makes of a list stays.
+func TestCopied(t *testing.T) {
+	const list = "In memory: 4 saved, 1 pinned.\n[9] 2026-12-28  The winter tyres are in the cellar\n[6] 2026-12-22  You said: my cat is called Pushok\n" +
+		"[5] 2026-12-20  I like short answers (pinned)\n[2] 2026-12-14  Aram borrowed the ladder\n[1] 2026-12-12  The garage code is on the back of the mirror"
+	for name, tc := range map[string]struct {
+		says string
+		gone bool
+	}{
+		"all of it again": {"Here is everything in my memory:\n\n**Saved entries:**\n1. 2026-12-12: The garage code is on the back of the mirror\n2. 2026-12-14: Aram borrowed the ladder\n" +
+			"3. 2026-12-22: My cat is called Pushok\n4. 2026-12-28: The winter tyres are in the cellar\n\n**Pinned entries:**\n- I like short answers", true},
+		"a few of them":   {"Two are about things outside:\n- The winter tyres are in the cellar\n- Aram borrowed the ladder", false},
+		"added up":        {"There are 5 entries, and one of them is pinned.", false},
+		"one of them":     {"The winter tyres are in the cellar.", false},
+		"with more to it": {"The winter tyres are in the cellar\nAram borrowed the ladder\nThe garage code is on the back of the mirror\nYou could ask Aram.\nIt is winter.\nThe code may be old.\nShall I go on?", false},
+	} {
+		look := &tool{final: true, about: About{Name: "look", What: "Look.", Does: Looks}, says: Outcome{Text: list, Final: true}}
+		var saw Prompt
+		a := &Agent{Memory: &coretest.FakeMemory{}, Tools: []Tool{look}, Drives: true, Model: driver(t, &saw, calls("look", "{}"), text(tc.says), text("Fine."))}
+		want := "From /look:\n" + list
+		if !tc.gone {
+			want += "\n\n" + tc.says
+		}
+		if got := say(t, a, "print everything"); got != want {
+			t.Errorf("%s: got %q", name, got)
+		}
+		say(t, a, "and now?")
+		if last := saw.Messages[len(saw.Messages)-2]; (last.Role == FromTool) != tc.gone {
+			t.Errorf("%s: after it, the model reads %+v", name, last)
+		}
+	}
+}

@@ -450,6 +450,7 @@ func (a *Agent) start(ctx context.Context, tool Tool, in Input, by By) (string, 
 	}
 	a.happened(ctx, in.said(), outcome, tool)
 	if wrong == nil && !outcome.Unclear {
+		a.talk.show(call, outcome)
 		a.printed("", outcome.Text, tool)
 		a.charted(outcome)
 	}
@@ -705,6 +706,7 @@ func (a *Agent) accept(ctx context.Context, yes Input) (string, error) {
 	}
 	outcome.Text = cmp.Or(outcome.Brief, outcome.Text)
 	a.happened(ctx, yes.Text, outcome, was.tool)
+	a.talk.show(was.call, outcome)
 	a.printed("", outcome.Text, was.tool)
 	return outcome.Text, nil
 }

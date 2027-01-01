@@ -325,6 +325,7 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 				a.long = outcome.Text
 			}
 			if outcome.Final {
+				a.talk.show(call, outcome)
 				head, text := "From /"+call.Tool+":\n", cmp.Or(outcome.Brief, outcome.Text)
 				if tool := a.named(call.Tool); tool.About().Outside {
 					a.printed(head, text, tool)

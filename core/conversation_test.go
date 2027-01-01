@@ -321,3 +321,70 @@ type fullTalks struct{ *coretest.FakeTalks }
 func (fullTalks) SaveTalk(context.Context, string, []byte, []byte) error {
 	return errors.New("the disk is full")
 }
+
+// What a tool showed the person is a source for another tool after the model has lost it from view, and after a restart.
+// The words of the model are none, another conversation has none of it, and what was forgotten is gone from there too.
+func TestShown(t *testing.T) {
+	talks := &coretest.FakeTalks{}
+	memory := &coretest.FakeMemory{}
+	memory.Save(t.Context(), Item{Kind: Said, Text: "the lamp for sale"}) // 1
+	args := json.RawMessage(`{"type":"object"}`)
+	look := &tool{about: About{Name: "look", What: "Look.", Does: Looks, Args: args}, says: Outcome{Text: "The lamp for sale: 13 200 $\n" + strings.Repeat("page ", 300) + "77", Brief: "The lamp for sale: 13 200 $", Final: true}}
+	show := &tool{about: About{Name: "show", What: "Show.", Does: Looks, Args: args}, says: Outcome{Text: "Shown 99.", Final: true}}
+	sees := func(id string) (all string) {
+		a := &Agent{Memory: memory, Talks: talks, Drives: true, Room: 5000, Tools: []Tool{look, show}}
+		a.Model = coretest.FakeModel(func(p Prompt) (Message, error) {
+			last := p.Messages[len(p.Messages)-1]
+			for _, name := range []string{"look", "show"} {
+				if last.Role == FromPerson && strings.Contains(last.Text, name+" it") {
+					return calls(name, "{}"), nil
+				}
+			}
+			return text("I think it costs 555."), nil
+		})
+		if id == "x" {
+			in(t, a, id, "look it up")
+			for range 25 {
+				in(t, a, id, strings.Repeat("filler ", 60)+"?")
+			}
+		}
+		in(t, a, id, "show it")
+		for _, s := range show.calls[len(show.calls)-1].Seen {
+			all += s.Tool + ": " + s.Text + "\n"
+		}
+		return all
+	}
+	got := sees("x")
+	if !strings.Contains(got, "look: The lamp for sale: 13 200 $\n") || strings.Contains(got, "77") || strings.Contains(got, "555") || strings.Contains(got, "99") {
+		t.Errorf("got %q", got)
+	}
+	if got := sees("y"); strings.Contains(got, "13 200") {
+		t.Errorf("another conversation has %q", got)
+	}
+	if gone, err := Forget(t.Context(), talks, Item{ID: 1, Kind: Said, Text: "the lamp for sale"}); gone == 0 || err != nil {
+		t.Errorf("forgot %d, %v", gone, err)
+	}
+	if state, _ := talks.Talk(t.Context(), "x"); strings.Contains(string(state), "13 200") {
+		t.Errorf("it is still in %s", state)
+	}
+}
+
+// Too much is cut between two lines, never in a number.
+func TestShownLong(t *testing.T) {
+	for text, want := range map[string]int{strings.Repeat("a 15 500\n", 500): 2042, strings.Repeat("15 500 ", 500): 0, strings.Repeat("x", 2048): 2048} {
+		args := json.RawMessage(`{"type":"object"}`)
+		look := &tool{about: About{Name: "look", What: "Look.", Does: Looks, Args: args}, says: Outcome{Text: "x", Brief: text, Final: true}}
+		show := &tool{about: About{Name: "show", What: "Show.", Does: Looks, Args: args}, says: Outcome{Text: "Shown."}}
+		var saw Prompt
+		in(t, &Agent{Memory: &coretest.FakeMemory{}, Drives: true, Tools: []Tool{look, show}, Model: driver(t, &saw, calls("look", "{}"), calls("show", "{}"), Message{Role: FromModel, Text: "Done."})}, "x", "go")
+		got := 0
+		for _, s := range show.calls[0].Seen {
+			if s.Tool == "look" && !strings.Contains(s.Text, "(From the program") { // which is the result itself
+				got += len(s.Text)
+			}
+		}
+		if got != want {
+			t.Errorf("kept %d of %.20q, want %d", got, text, want)
+		}
+	}
+}

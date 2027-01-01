@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -204,4 +205,72 @@ func TestChartOfOutput(t *testing.T) {
 	if got, err := look("").Answer(t.Context(), core.Input{Text: "/chart a,1\nb,2"}); err != nil || len(got.Charts) != 1 || len(got.Parts(false)) != 0 {
 		t.Errorf("by hand: %+v, %v", got, err)
 	}
+}
+
+// The page itself is long out of the model's view, but the line that the person saw of it still counts. A price that only
+// the model wrote does not, whether in the same conversation or not.
+func TestChartOfShown(t *testing.T) {
+	page := &shows{}
+	for name, tc := range map[string]struct {
+		data, between string
+		drawn         bool
+	}{
+		"shown by a tool":            {"Kia Forte,13200\nKia K5,15500", "", true},
+		"only the model wrote it":    {"Kia Forte,13200\nKia K5,14900", "", false},
+		"of the other car":           {"Kia Forte,15500\nKia K5,13200", "", false},
+		"from another conversation":  {"Kia Forte,13200\nKia K5,15500", "/new", false},
+		"with its sign and a space":  {"Kia Forte,13 200 $\nKia K5,15 500 $", "", true},
+		"in another currency though": {"Kia Forte,13200€\nKia K5,15500€", "", false},
+	} {
+		charts, inView := 0, false
+		a := &core.Agent{Memory: &coretest.FakeMemory{}, Drives: true, Room: 5000, Tools: []core.Tool{page, Chart{}}}
+		a.Model = coretest.FakeModel(func(p core.Prompt) (core.Message, error) {
+			last := p.Messages[len(p.Messages)-1]
+			call := func(tool string, args map[string]string) (core.Message, error) {
+				b, _ := json.Marshal(args)
+				return core.Message{Role: core.FromModel, Calls: []core.Call{{ID: tool, Tool: tool, Args: b}}}, nil
+			}
+			switch {
+			case last.Role == core.FromPerson && strings.Contains(last.Text, "look at the ads"):
+				return call("page", nil)
+			case last.Role == core.FromPerson && strings.Contains(last.Text, "draw them"):
+				for _, m := range p.Messages {
+					inView = inView || m.Role == core.FromTool
+				}
+				return call("chart", map[string]string{"kind": "bars", "title": "Prices", "data": tc.data})
+			}
+			return core.Message{Role: core.FromModel, Text: "The Kia K5 costs 14 900 $."}, nil
+		})
+		say := func(text string) {
+			got, err := a.Answer(t.Context(), core.Input{Text: text, At: time.Now()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			charts = len(got.Charts)
+		}
+		say("look at the ads")
+		for range 25 {
+			say(strings.Repeat("filler ", 60) + "?")
+		}
+		if tc.between != "" {
+			say(tc.between)
+		}
+		if say("draw them"); inView || charts == 1 != tc.drawn {
+			t.Errorf("%s: %d charts, page in view: %v", name, charts, inView)
+		}
+	}
+}
+
+// shows has a long page for the model, and two lines of it for the person.
+type shows struct{}
+
+func (*shows) About() core.About {
+	return core.About{Name: "page", What: "Look at the ads.", Does: core.Looks, Args: json.RawMessage(`{"type":"object"}`)}
+}
+
+func (*shows) Check(context.Context, core.Call) (string, error) { return "look", nil }
+
+func (*shows) Run(context.Context, core.Call) (core.Outcome, error) {
+	const lines = "Kia Forte 2022 for sale - 13 200 $\nKia K5 2021 for sale - 15 500 $"
+	return core.Outcome{Text: lines + strings.Repeat("\nmore", 300), Brief: lines, Final: true}, nil
 }

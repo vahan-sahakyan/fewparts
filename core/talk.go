@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"regexp"
@@ -40,6 +41,7 @@ type turn struct {
 	own      int64     // the item that said became, see Agent.Keep
 	outside  bool      // the model reads text in it that others wrote, see About.Outside
 	done     bool      // a tool or the program did something, and the answer tells about it. A question does nothing
+	shown    []Seen    // what the person got from tools, word for word. The answer has it too, but mixed with the model's words
 }
 
 func (t *talk) begin(said, sent string, along []Item) {
@@ -79,6 +81,22 @@ func (t *talk) wrote() (all []string) {
 		}
 	}
 	return all
+}
+
+// show keeps what the person got from a tool for the last message. It counts for Call.Seen also when the model has the
+// result itself no longer in view.
+func (t *talk) show(c Call, o Outcome) {
+	if o.Gone.ID != 0 || o.Unclear || len(t.turns) == 0 {
+		return
+	}
+	text := strings.TrimSpace(cmp.Or(o.Brief, o.Text))
+	if len(text) > maxShown { // at the end of a line, because half a number is another number
+		text = text[:max(0, strings.LastIndexByte(text[:maxShown+1], '\n'))]
+	}
+	if text != "" {
+		last := &t.turns[len(t.turns)-1]
+		last.shown = append(last.shown, Seen{Text: text, Tool: c.Tool, Asked: string(c.Args)})
+	}
 }
 
 // drop takes the last turn away.
@@ -203,6 +221,7 @@ func (t *talk) silence() {
 const (
 	maxDone   = 300      // bytes of what a tool said that the model gets
 	maxOld    = 64 << 10 // of what is out of the model's view
+	maxShown  = 2 << 10  // of what one tool showed
 	maxUnread = 800      // bytes of what happened without the model, before the oldest goes
 )
 
@@ -308,6 +327,9 @@ func (t *talk) hide(gone int) {
 		size := 0
 		for _, turn := range t.old {
 			size += len(turn.said) + len(turn.answer)
+			for _, s := range turn.shown {
+				size += len(s.Text) + len(s.Asked)
+			}
 		}
 		if size <= maxOld {
 			break

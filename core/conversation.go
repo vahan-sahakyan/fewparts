@@ -68,6 +68,13 @@ type savedTurn struct {
 	Own      int64          `json:"own,omitempty"`
 	Outside  bool           `json:"outside,omitempty"`
 	Done     bool           `json:"done,omitempty"`
+	Shown    []savedShown   `json:"shown,omitempty"`
+}
+
+type savedShown struct {
+	Tool string `json:"tool"`
+	Args string `json:"args,omitempty"`
+	Text string `json:"text"`
 }
 
 type savedMessage struct {
@@ -119,6 +126,9 @@ func save(turns []turn) (all []savedTurn) {
 			}
 			one.Messages = append(one.Messages, to)
 		}
+		for _, s := range t.shown {
+			one.Shown = append(one.Shown, savedShown{s.Tool, s.Asked, s.Text})
+		}
 		all = append(all, one)
 	}
 	return all
@@ -133,6 +143,9 @@ func load(turns []savedTurn) (all []turn) {
 				to.Calls = append(to.Calls, Call{ID: c.ID, Tool: c.Tool, Args: json.RawMessage(c.Args)})
 			}
 			one.messages = append(one.messages, to)
+		}
+		for _, s := range t.Shown {
+			one.shown = append(one.shown, Seen{Tool: s.Tool, Asked: s.Args, Text: s.Text})
 		}
 		all = append(all, one)
 	}
@@ -286,6 +299,9 @@ func (c *conversation) forget(i Item) (gone int) {
 			for _, call := range m.Calls {
 				words += "\n" + string(call.Args)
 			}
+		}
+		for _, s := range t.shown {
+			words += "\n" + s.Text + "\n" + s.Asked
 		}
 		if !erase(Entry{Talk: "x", Number: t.number, Sees: t.sees, Said: t.said, Answer: t.answer, Read: words, Items: append(slices.Clone(t.items), t.own)}) {
 			return false

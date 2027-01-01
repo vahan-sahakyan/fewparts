@@ -188,6 +188,12 @@ func run(ctx context.Context, args []string) error {
 	if err := clash(checks); err != nil {
 		return err
 	}
+	if me, err := user.Current(); err == nil && commands != nil && command != "backup" {
+		commands.User = tools.FindUser(ctx, commands.Hands, me.Username, home)
+		if commands.User.Name == "" {
+			log.Print("COMMANDS: no answer from ", commands.As, ", so the model doesn't know much about it")
+		}
+	}
 
 	switch {
 	case command == "say" && text != "":

@@ -19,6 +19,48 @@ type Run struct {
 	Hands  hands.Hands
 	As     string      // who that is, for the question
 	Memory core.Memory // keeps what is allowed for good. Not for the model: only the person can put something there
+	User   User        // the same as far as the system tells, for the model. It may be empty
+}
+
+// User is what a model has to know about the one who runs its commands. Without that, it takes a closed door for an
+// empty room, and makes up a reason for the door.
+type User struct {
+	Name, Groups string
+	Owner        string // the one whose program this is
+	Closed       string // the home folder of the owner, if this one can't look into it
+}
+
+// FindUser asks the system. What it doesn't say stays empty.
+func FindUser(ctx context.Context, h hands.Hands, owner, home string) User {
+	got, err := h.Run(ctx, "sh", "-c", `id -un; id -Gn; if [ -e "$1" ] && ! [ -r "$1" ]; then echo closed; fi`, "sh", home)
+	lines := strings.Split(strings.TrimSpace(got.Out), "\n")
+	if err != nil || got.Code != 0 || len(lines) < 2 {
+		return User{}
+	}
+	u := User{Name: plain(lines[0]), Groups: plain(lines[1]), Owner: owner}
+	if len(lines) > 2 {
+		u.Closed = home
+	}
+	return u
+}
+
+func (u User) about() string {
+	if u.Name == "" {
+		return "It begins in the home folder of a user without rights"
+	}
+	text := "It begins in the home folder of " + u.Name + ", a user of its own in these groups: " + u.Groups + ". That is on purpose: no command can reach what belongs to " + u.Owner + ", like files, keys and this memory"
+	if u.Closed != "" {
+		text += ". " + u.Name + " can't look into " + u.Closed
+	}
+	return text + ". What " + u.Name + " may not read is not missing. So let error messages through, and say what was refused. There is no way around that, also not with sudo: only the person can open something for " + u.Name
+}
+
+// unseen is what an empty output doesn't say.
+func (u User) unseen() string {
+	if u.Closed == "" {
+		return ""
+	}
+	return " " + u.Name + " can't look into " + u.Closed + ", so that doesn't mean that nothing is there."
 }
 
 const (
@@ -27,9 +69,10 @@ const (
 	maxShown   = 25        // of the output, for the person
 )
 
-func (Run) About() core.About {
+func (r Run) About() core.About {
+	line, _ := json.Marshal("For bash. " + r.User.about() + ". It has 60 seconds, and nobody can type into it. Start nothing in the background")
 	return core.About{Name: "run", What: "Run a command line on this computer, and read what it prints. Only if no other tool can do it.",
-		Args: json.RawMessage(`{"type":"object","properties":{"command":{"type":"string","description":"For bash. It begins in the home folder of a user without rights, has 60 seconds, and nobody can type into it. Start nothing in the background"}},"required":["command"]}`),
+		Args: json.RawMessage(`{"type":"object","properties":{"command":{"type":"string","description":` + string(line) + `}},"required":["command"]}`),
 		Does: core.Changes, Outside: true}
 }
 
@@ -73,10 +116,12 @@ func (r Run) Run(ctx context.Context, c core.Call) (core.Outcome, error) {
 		end = "It was stopped, because it took too long. Some of it may have happened."
 	case err != nil:
 		end = "It didn't end well: " + err.Error() + "."
+	case got.Code != 0 && strings.TrimSpace(text) == "":
+		end = fmt.Sprintf("It ended with the error code %d, and printed nothing, not even why.", got.Code) + r.User.unseen()
 	case got.Code != 0:
 		end = fmt.Sprintf("It ended with the error code %d.", got.Code)
 	case strings.TrimSpace(text) == "":
-		end = "It ran, and printed nothing."
+		end = "It ran, and printed nothing." + r.User.unseen()
 	}
 	o := core.Outcome{Text: strings.TrimSpace(text + "\n" + end), Final: true}
 	if short := ends(o.Text); short != o.Text {

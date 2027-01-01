@@ -29,6 +29,7 @@ In Telegram, these are three buttons.
 - What a command prints is text from others. It can't answer the question for you, and after it, saving something needs a yes too.
 - After your yes, the model reads what came out and goes on. You see up to 25 lines, the first five and the end. The model can read all of it, in parts.
 - `/run df -h` runs at once, because you typed it.
+- The model knows from the system who runs its commands, and that your home folder is closed to that user. So "nothing found" comes with a word about what it couldn't see.
 
 ## Limits
 

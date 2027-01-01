@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -140,6 +142,33 @@ func TestRunChecks(t *testing.T) {
 	}
 }
 
+// The model gets to know who runs its commands from the system, and not from a text that somebody wrote once.
+func TestFindUser(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "ani")
+	name, _ := exec.Command("id", "-un").Output()
+	open := FindUser(t.Context(), hands.Local{}, "ani", home)
+	if open.Name != strings.TrimSpace(string(name)) || open.Groups == "" || open.Owner != "ani" || open.Closed != "" || open.unseen() != "" {
+		t.Errorf("without that folder: %+v", open)
+	}
+	closed := FindUser(t.Context(), &pretend{says: hands.Result{Out: "lab\nlab lamps\nclosed\n"}}, "ani", home)
+	if want := (User{Name: "lab", Groups: "lab lamps", Owner: "ani", Closed: home}); closed != want {
+		t.Errorf("got %+v, want %+v", closed, want)
+	}
+	if got := FindUser(t.Context(), &pretend{err: errors.New("no way")}, "ani", home); got != (User{}) {
+		t.Errorf("out of reach: %+v", got)
+	}
+	about := Run{User: closed}.About()
+	if !json.Valid(about.Args) || !strings.Contains(string(about.Args), "lab can't look into "+home) || strings.Contains(about.What, "lab") {
+		t.Errorf("the model reads %s, %s", about.What, about.Args)
+	}
+	for _, r := range []hands.Result{{}, {Code: 1}} {
+		o, _ := Run{Hands: &pretend{says: r}, User: closed}.Run(t.Context(), core.Call{Text: "find"})
+		if !strings.HasSuffix(o.Text, "lab can't look into "+home+", so that doesn't mean that nothing is there.") {
+			t.Errorf("nothing was printed: %q", o.Text)
+		}
+	}
+}
+
 func TestRunSays(t *testing.T) {
 	long := strings.Repeat("line\n", 100) + "failed: no lamp\n"
 	for name, tc := range map[string]struct {
@@ -148,6 +177,7 @@ func TestRunSays(t *testing.T) {
 		text string
 	}{
 		"nothing":  {hands.Result{}, nil, "It ran, and printed nothing."},
+		"no word":  {hands.Result{Code: 1}, nil, "It ended with the error code 1, and printed nothing, not even why."},
 		"an error": {hands.Result{Out: "one\n", Err: "no lamp\n", Code: 2}, nil, "one\n(errors)\nno lamp\nIt ended with the error code 2."},
 		"slow":     {hands.Result{Out: "one\n"}, hands.ErrSlow, "one\nIt was stopped, because it took too long. Some of it may have happened."},
 		"no way":   {hands.Result{Err: "refused", Code: 255}, fmt.Errorf("no way to lab: refused"), "It didn't end well: no way to lab: refused."},

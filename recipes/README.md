@@ -14,6 +14,7 @@ Each one says when to use it, when not to, what it costs, and what would make yo
 | [Looks at your machine](checks.md) | A list of fixed commands | **Tested** |
 | [Any command, after your yes](commands.md) | A user without rights, reached over SSH | The tool is **tested**, the user and its walls are advice |
 | [What is known about your machine](handbook.md) | A folder of short pages | The program is **tested**, how well a model uses it is not measured yet |
+| [Pages of the web](web.md) | A plain request, and Chromium only where that isn't enough | **Measured** against pages on the same machine, not with the real web |
 | [Conversations to look into](conversations.md) | A file of JSON lines for each day | **Tested** |
 | [A public address with HTTPS](https.md) | Caddy | **Tested** on localhost, not with a public domain |
 

@@ -706,3 +706,27 @@ func (k *knows) Beside(_ context.Context, text string, before ...string) Beside 
 	k.before = before
 	return k.has[text]
 }
+
+// wanted is a tool that knows what the person asked for by themselves.
+type wanted struct{ *logged }
+
+func (w wanted) Wanted(c Call) bool {
+	var args struct{ What string }
+	json.Unmarshal(c.Args, &args)
+	return strings.Contains(c.Text, args.What)
+}
+
+// After the model has read what others wrote, a call needs a yes, unless the person's own words ask for exactly that.
+func TestWanted(t *testing.T) {
+	args := json.RawMessage(`{"type":"object","properties":{"what":{"type":"string"}}}`)
+	for said, want := range map[string]string{"get a, and then b": "get get", "get a, then go on": "get"} {
+		ran := &[]string{}
+		get := wanted{&logged{tool{about: About{Name: "get", What: "Get.", Does: Adds, Outside: true, Args: args}}, ran}}
+		var saw Prompt
+		a := &Agent{Memory: &coretest.FakeMemory{}, Tools: []Tool{get}, Drives: true, Model: driver(t, &saw, calls("get", `{"what":"a"}`), calls("get", `{"what":"b"}`), text("Done."), text("Done."))}
+		got := say(t, a, said)
+		if ran := strings.Join(*ran, " "); ran != want || (ran == "get") != strings.Contains(got, "Should I?") {
+			t.Errorf("%s: ran %q, got %q", said, ran, got)
+		}
+	}
+}

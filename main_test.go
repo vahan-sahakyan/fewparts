@@ -238,3 +238,26 @@ func TestConversations(t *testing.T) {
 		t.Errorf("got %v", err)
 	}
 }
+
+// Reading the web is off until somebody switches it on, and then it stays away from home.
+func TestReadSetting(t *testing.T) {
+	for _, name := range []string{"FEWPARTS_CHECKS", "EMBED_URL", "TELEGRAM_TOKEN", "DRIVER_URL", "MODEL_URL", "LOG_DAYS", "COMMANDS", "READ_WEB", "CHROMIUM"} {
+		t.Setenv(name, "")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("FEWPARTS_DB", filepath.Join(home, "memory.db"))
+	came := false
+	s := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { came = true }))
+	defer s.Close()
+	if got := say(t, "/read "+s.URL); !strings.HasPrefix(got, "I don't know /read.") {
+		t.Errorf("got %q", got)
+	}
+	t.Setenv("READ_WEB", "on")
+	if got := say(t, "/read "+s.URL); !strings.Contains(got, "the home network") || came {
+		t.Errorf("got %q, and it came there: %v", got, came)
+	}
+	if got := say(t, "/help"); !strings.Contains(got, "/read - Read a web page") {
+		t.Errorf("got %q", got)
+	}
+}

@@ -20,7 +20,9 @@ const (
 )
 
 // drive lets the model decide: it calls tools, reads what they say, and goes on until it has an answer.
-// The person gets, word for word, what the tools said, and after that what the model writes about it.
+// The person gets, word for word, what the tools said, and after that what the model writes about it. Only what is from
+// outside, such as the output of a command, stands behind the words: those are the answer then, and that is what they
+// are about.
 // gone means that the model failed before any tool ran, so another one can start over with the message.
 // After a tool ran nobody starts over, or it could run twice.
 // With yes, the message is the person's yes to a call that waited. That one runs first, exactly as they saw it.
@@ -53,7 +55,15 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 		if last.Saved != 0 {
 			a.talk.turns[len(a.talk.turns)-1].own = last.Saved
 		}
-		return a.talk.end(strings.TrimSpace(strings.Join(append(shown[:len(shown):len(shown)], strings.TrimSpace(text)), "\n\n")))
+		a.words = strings.TrimSpace(text)
+		all := slices.Clone(shown)
+		if a.words != "" {
+			all = append(all, a.words)
+		}
+		for _, o := range a.raw {
+			all = append(all, o.head+o.text)
+		}
+		return a.talk.end(strings.Join(all, "\n\n"))
 	}
 	first, at, wrong := "", 0, 0 // the answer that got a remark from the program, and where that stands
 	// end is for whatever the model didn't write itself. Every call needs a result, or some servers refuse the conversation.
@@ -102,7 +112,7 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 			if ctx.Err() != nil {
 				return "", false, ctx.Err()
 			}
-			if errors.Is(err, ErrNoAnswer) && len(shown) > 0 && (at > 0 || !errors.Is(err, ErrNoRoom)) {
+			if errors.Is(err, ErrNoAnswer) && len(shown)+len(a.raw) > 0 && (at > 0 || !errors.Is(err, ErrNoRoom)) {
 				return end("", nil) + receipt() + a.cut() + a.changed(), false, nil // the tool has said it all
 			}
 			log.Print("model: ", err)
@@ -124,8 +134,8 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 				return "", true, nil
 			}
 			text := "I can't finish this answer, because the model stopped."
-			if len(shown) > 0 {
-				text += " What stands above is what I found out or did so far."
+			if len(shown)+len(a.raw) > 0 {
+				text += " What I found out or did so far is here."
 			}
 			return end(text, nil) + receipt(), false, nil
 		}
@@ -134,7 +144,7 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 			if m.Calls = nil; marks.MatchString(m.Text) {
 				m.Text = m.Text[:marks.FindStringIndex(m.Text)[0]]
 			}
-			if strings.TrimSpace(m.Text) == "" && len(shown) == 0 {
+			if strings.TrimSpace(m.Text) == "" && len(shown)+len(a.raw) == 0 {
 				m.Text = "I looked, but I have no answer to that."
 			}
 		}
@@ -158,7 +168,7 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 			for _, claim := range a.empty(text, in, ran) {
 				text = strings.Replace(text, claim, "", 1)
 			}
-			if strings.TrimSpace(text) == "" && len(shown) == 0 {
+			if strings.TrimSpace(text) == "" && len(shown)+len(a.raw) == 0 {
 				text = "I haven't done anything."
 			}
 			a.talk.rewrite(text)
@@ -260,7 +270,12 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 				a.long = outcome.Text
 			}
 			if outcome.Final {
-				shown = append(shown, "From /"+call.Tool+":\n"+cmp.Or(outcome.Brief, outcome.Text))
+				head, text := "From /"+call.Tool+":\n", cmp.Or(outcome.Brief, outcome.Text)
+				if tool := a.named(call.Tool); tool.About().Outside {
+					a.printed(head, text, tool)
+				} else {
+					shown = append(shown, head+text)
+				}
 			}
 			if outcome.Aside != "" {
 				a.talk.note("\n(From the program: " + outcome.Aside + ")")

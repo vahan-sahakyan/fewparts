@@ -55,6 +55,7 @@ type Agent struct {
 	*conversation // the one that is being talked in
 	open          map[string]*conversation
 	undo          []string // the commands that take back what this message did
+	spoken
 
 	entry  Entry // for the Log, about the message that is being answered
 	with   Model // what takes this message
@@ -132,7 +133,7 @@ func (a *Agent) Answer(ctx context.Context, in Input) (Answer, error) {
 	}
 	a.talk.count++
 	a.entry = Entry{At: in.At, Talk: a.talk.name, Number: a.talk.count, Said: in.Text}
-	a.undo = nil
+	a.undo, a.spoken = nil, spoken{}
 	defer a.leave(ctx)
 	answer, err := a.reply(ctx, in)
 	if err != nil {
@@ -444,7 +445,17 @@ func (a *Agent) start(ctx context.Context, tool Tool, in Input, by By) (string, 
 		outcome = Outcome{Text: sentence(wrong.Error()), Unclear: true}
 	}
 	a.happened(ctx, in.said(), outcome, tool)
+	if wrong == nil && !outcome.Unclear {
+		a.printed("", outcome.Text, tool)
+	}
 	return outcome.Text, nil
+}
+
+// printed notes what of an answer is from outside.
+func (a *Agent) printed(head, text string, by Tool) {
+	if by.About().Outside {
+		a.raw = append(a.raw, output{head, text})
+	}
 }
 
 // happened puts what came of a call into the conversation, or takes out what is gone from memory.
@@ -502,6 +513,7 @@ func (a *Agent) converse(ctx context.Context, in Input, refused Tool) (_ string,
 	if !IsQuestion(in.Text) {
 		recalled = nil // below a question they show where the answer is from
 	}
+	a.words = text
 	return a.talk.end(text) + receipt + under(recalled) + a.cut() + a.changed(), nil
 }
 
@@ -664,6 +676,7 @@ func (a *Agent) accept(ctx context.Context, yes Input) (string, error) {
 	}
 	outcome.Text = cmp.Or(outcome.Brief, outcome.Text)
 	a.happened(ctx, yes.Text, outcome, was.tool)
+	a.printed("", outcome.Text, was.tool)
 	return outcome.Text, nil
 }
 

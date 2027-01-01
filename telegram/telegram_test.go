@@ -88,6 +88,7 @@ type sent struct {
 	Chat    int64    `json:"chat_id"`
 	Text    string   `json:"text"`
 	Keys    keyboard `json:"reply_markup"`
+	Marks   []entity `json:"entities"`
 	Topic   int64    `json:"message_thread_id"`
 	Answers struct {
 		ID int64 `json:"message_id"`
@@ -650,7 +651,7 @@ func TestTopics(t *testing.T) {
 			want[i].Chat = owner
 		}
 		for i := range f.sent {
-			f.sent[i].Keys = keyboard{} // another test looks at the buttons
+			f.sent[i].Keys, f.sent[i].Marks = keyboard{}, nil // other tests look at these
 		}
 		if !reflect.DeepEqual(f.sent, want) {
 			t.Fatalf("got\n%+v, want\n%+v", f.sent, want)

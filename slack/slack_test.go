@@ -826,3 +826,33 @@ func TestPages(t *testing.T) {
 		t.Error("buttons that Slack doesn't take")
 	}
 }
+
+// Slack keeps what begins with a slash for itself. So commands have another sign here, and all texts show that one.
+func TestSign(t *testing.T) {
+	a := &core.Agent{Memory: &coretest.FakeMemory{}, Tools: []core.Tool{tools.Remember{}, tools.Find{}, tools.Forget{}}}
+	for from, want := range map[string]string{"!find lamp": "/find lamp", "!find": "/find", "!forget_3": "/forget_3", "!new": "/new", "!help": "/help",
+		"!important": "!important", "! find": "! find", "!": "!", "find lamp": "find lamp", "!finding nemo": "!finding nemo", "/find": "/find"} {
+		if got := slashed(from, a); got != want {
+			t.Errorf("%q: got %q, want %q", from, got, want)
+		}
+	}
+	for from, want := range map[string]string{
+		"Saved as 3. Undo: /forget_3":               "Saved as 3. Undo: !forget_3",
+		"/find - Look\n/forget - Delete\n(/new)":    "!find - Look\n!forget - Delete\n(!new)",
+		"/help shows it. Or `/find lamp`, or /new.": "!help shows it. Or `!find lamp`, or !new.",
+		"From /find:\n[1] the lamp":                 "From /find:\n[1] the lamp",
+		"in /find/it, ~/find, a/find and /home":     "in /find/it, ~/find, a/find and /home",
+		"/stop is none":                             "/stop is none",
+	} {
+		if got := typable(from, a); got != want {
+			t.Errorf("%q: got %q, want %q", from, got, want)
+		}
+	}
+
+	f := newFake(t)
+	_, stop := f.start(agent(&coretest.FakeMemory{}, &coretest.FakeTalks{}, &shell{}))
+	defer stop()
+	if got := f.asks(room, "", "!help").shows(); !strings.Contains(got, "\n!remember - ") || strings.Contains(got, "/forget") {
+		t.Errorf("got %q", got)
+	}
+}

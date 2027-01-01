@@ -94,6 +94,10 @@ type Input struct {
 	To   string // the question that this answers, if the person took a Choice. It answers that one or nothing
 	Talk string // the conversation that it belongs to. Every other one has a context of its own
 
+	// Sites are words in Text that the messenger takes for web addresses, although they have no https:// in front, like
+	// example.com. It knows all the endings, and this program doesn't. But notes.md looks the same.
+	Sites []string
+
 	typed string // if Text is only a part of it, or an earlier message
 	like  Weight
 	kept  int64 // the item that it became, see Agent.Keep

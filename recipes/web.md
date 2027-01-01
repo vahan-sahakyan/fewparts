@@ -7,7 +7,7 @@
 READ_WEB=on fewparts serve
 ```
 
-On a server, that line goes into `~/.config/fewparts.env`. A [strong model](local-model.md#a-stronger-model-on-another-computer) calls the tool when a message has an address in it. Without one, `/read example.com` shows you the page as text.
+On a server, that line goes into `~/.config/fewparts.env`. A [strong model](local-model.md#a-stronger-model-on-another-computer) calls the tool when a message has an address in it. A bare name like `example.com` counts too: Slack and Telegram say what looks like an address, and the model hears that it can also be the name of a file. Without one, `/read example.com` shows you the page as text.
 
 ## What happens
 

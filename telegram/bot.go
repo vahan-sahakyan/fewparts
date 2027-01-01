@@ -108,7 +108,7 @@ func (b Bot) handle(ctx context.Context, u update, new *opened, now *recent) err
 	b.Agent.Kept = func(ctx context.Context) error { return b.Client.mark(ctx, m.Chat.ID, m.ID) }
 	b.Agent.Busy = func(ctx context.Context) { b.busy(ctx, to) }
 	err := b.answer(ctx, to, core.Input{
-		Text: m.Text, At: time.Unix(m.Date, 0), Talk: talk(to.topic),
+		Text: m.Text, Sites: m.sites(), At: time.Unix(m.Date, 0), Talk: talk(to.topic),
 		Key: fmt.Sprintf("telegram:%s:%d:%d", b.Client.bot, u.ID, m.Date),
 	}, now)
 	if err != nil || to.answers == 0 {

@@ -1302,3 +1302,26 @@ func TestButtonsInTopics(t *testing.T) {
 		t.Errorf("the answers went to %d and %d", a.Topic, b.Topic)
 	}
 }
+
+// Telegram counts in units of UTF-16, so a lamp in front is two.
+func TestSites(t *testing.T) {
+	var m message
+	json.Unmarshal([]byte(`{"message_id":5,"from":{"id":1},"chat":{"id":1},"text":"💡 read a.example, https://b.example or notes.md","entities":[
+		{"type":"bold","offset":0,"length":2},{"type":"url","offset":8,"length":9},{"type":"url","offset":19,"length":17},{"type":"url","offset":40,"length":8},{"type":"url","offset":45,"length":90}]}`), &m)
+	if got := m.sites(); !slices.Equal(got, []string{"a.example", "notes.md"}) {
+		t.Errorf("got %q", got)
+	}
+	m.From.ID, m.Chat.ID = owner, owner
+	f := newFake(t)
+	var saw string
+	a := &core.Agent{Memory: &coretest.FakeMemory{}, Drives: true, Model: coretest.FakeModel(func(p core.Prompt) (core.Message, error) {
+		saw = p.Messages[0].Text
+		return core.Message{Role: core.FromModel, Text: "Fine."}, nil
+	})}
+	if err := (Bot{Client: f.client(), Owner: owner, Agent: a}).handle(t.Context(), update{ID: 1, Message: &m}, &opened{}, &recent{asked: map[int64]asked{}}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(saw, m.Text+"\n\n(From the program") || !strings.Contains(saw, `"a.example" in the message can be the web page https://a.example, or the name of a file.`) {
+		t.Errorf("the model got %q", saw)
+	}
+}

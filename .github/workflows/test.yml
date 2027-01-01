@@ -19,6 +19,7 @@ jobs:
         with: {go-version-file: go.mod}
       - run: go vet ./...
       - run: go test -race ./...
+        env: {CHROMIUM: google-chrome} # the chromium there can't start its sandbox
       - run: go vet . && go test -v .
         working-directory: recipes/postgres
         env: {DATABASE_URL: "postgres://postgres:test@localhost:5432/postgres"}

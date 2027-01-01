@@ -192,3 +192,12 @@ func (p place) Next(ctx context.Context, prompt core.Prompt) (core.Message, erro
 	}
 	return m, err
 }
+
+// Room is how many bytes a server with a context of so many tokens can read, see core.Agent. Some tokens stay free for the answer.
+func Room(tokens int, drives bool) int {
+	answer := 300
+	if drives { // such a model may think first, and that takes the same room
+		answer = tokens / 4
+	}
+	return (tokens - answer) * 5 / 2
+}

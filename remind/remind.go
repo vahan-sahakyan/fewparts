@@ -163,13 +163,13 @@ func (l List) Run(ctx context.Context, _ core.Call) (core.Outcome, error) {
 	if text == "" {
 		text = "No reminders are set."
 	} else {
-		text = "Still to come:" + text
+		text = "Reminders still to come:" + text
 	}
 	slices.SortStableFunc(all, func(a, b Reminder) int { return b.Last.Compare(a.Last) }) // the last one first
 	if len(all) == 0 || all[0].Last.IsZero() {
-		return core.Outcome{Text: text + "\n\nI haven't reminded you of anything in the last weeks.", Final: true}, nil
+		return core.Outcome{Text: text + "\n\nReminders that came already: none in the last weeks.", Final: true}, nil
 	}
-	text += "\n\nI reminded you:"
+	text += "\n\nReminders that came already:"
 	for _, r := range all[:min(len(all), lastReminded)] {
 		if !r.Last.IsZero() {
 			text += fmt.Sprintf("\n%s: %s", capital(day(r.Last, now)), r.Text)

@@ -48,16 +48,16 @@ func TestAsksForEach(t *testing.T) {
 		ran   []string
 	}{
 		"asks":           {[]string{"how many lamps?"}, []core.Message{wants("ls lamps | wc -l")}, fmt.Sprintf(ask, "ls lamps | wc -l"), nil},
-		"yes":            {[]string{"how many lamps?", "yes"}, []core.Message{wants("ls lamps"), says("Three.")}, "Three.\n\n" + out, []string{"ls lamps"}},
+		"yes":            {[]string{"how many lamps?", "yes"}, []core.Message{wants("ls lamps"), says("Three.")}, out + "\n\nThree.", []string{"ls lamps"}},
 		"no":             {[]string{"how many lamps?", "no"}, []core.Message{wants("ls lamps")}, "All right, I left it.", nil},
 		"please don't":   {[]string{"how many lamps?", "please don't"}, []core.Message{wants("ls lamps"), says("Fine.")}, "Fine.", nil},
 		"ok, but":        {[]string{"how many lamps?", "ok, but later"}, []core.Message{wants("ls lamps"), says("Fine.")}, "Fine.", nil},
 		"do not":         {[]string{"how many lamps?", "do not"}, []core.Message{wants("ls lamps"), says("Fine.")}, "Fine.", nil},
-		"go ahead":       {[]string{"how many lamps?", "Ok, go ahead."}, []core.Message{wants("ls lamps"), says("Three.")}, "Three.\n\n" + out, []string{"ls lamps"}},
+		"go ahead":       {[]string{"how many lamps?", "Ok, go ahead."}, []core.Message{wants("ls lamps"), says("Three.")}, out + "\n\nThree.", []string{"ls lamps"}},
 		"a late yes":     {[]string{"how many lamps?", "wait a moment", "yes"}, []core.Message{wants("ls lamps"), says("Fine."), says("Yes what?")}, "Yes what?", nil},
-		"two at once":    {[]string{"tidy up", "yes"}, []core.Message{wants("ls lamps", "rm lamps"), says("Three.")}, "Three.\n\n" + out, []string{"ls lamps"}},
+		"two at once":    {[]string{"tidy up", "yes"}, []core.Message{wants("ls lamps", "rm lamps"), says("Three.")}, out + "\n\nThree.", []string{"ls lamps"}},
 		"a second one":   {[]string{"tidy up", "yes"}, []core.Message{wants("ls lamps"), wants("rm lamps")}, out + "\n\n" + fmt.Sprintf(ask, "rm lamps"), []string{"ls lamps"}},
-		"always":         {[]string{"how many lamps?", "always", "and now?"}, []core.Message{wants("ls lamps"), says("Three."), wants("ls lamps"), says("Still three.")}, "Still three.\n\n" + out, []string{"ls lamps", "ls lamps"}},
+		"always":         {[]string{"how many lamps?", "always", "and now?"}, []core.Message{wants("ls lamps"), says("Three."), wants("ls lamps"), says("Still three.")}, out + "\n\nStill three.", []string{"ls lamps", "ls lamps"}},
 		"always, almost": {[]string{"how many lamps?", "yes, always", "and now?"}, []core.Message{wants("ls lamps"), says("Three."), wants("ls  lamps")}, fmt.Sprintf(ask, "ls  lamps"), []string{"ls lamps"}},
 		"taken back":     {[]string{"how many lamps?", "always", "/disallow_1", "and now?"}, []core.Message{wants("ls lamps"), says("Three."), wants("ls lamps")}, fmt.Sprintf(ask, "ls lamps"), []string{"ls lamps"}},
 		"by hand":        {[]string{"/run ls lamps"}, nil, "3 lamps", []string{"ls lamps"}},
@@ -94,7 +94,7 @@ func TestOnlyAYesDeletes(t *testing.T) {
 		m := &coretest.FakeMemory{}
 		m.Save(t.Context(), core.Item{Kind: core.Note, Text: "The lamp is blue"})
 		n := 0
-		a := &core.Agent{Memory: m, Drives: true, Tools: []core.Tool{Forget{Memory: m}}, Model: coretest.FakeModel(func(core.Prompt) (core.Message, error) {
+		a := &core.Agent{Memory: m, Drives: true, Keep: true, Tools: []core.Tool{Forget{Memory: m}}, Model: coretest.FakeModel(func(core.Prompt) (core.Message, error) {
 			if n++; n == 1 {
 				return core.Message{Role: core.FromModel, Calls: []core.Call{{ID: "1", Tool: "forget", Args: json.RawMessage(`{"number":1}`)}}}, nil
 			}
@@ -106,6 +106,9 @@ func TestOnlyAYesDeletes(t *testing.T) {
 		a.Reply(t.Context(), core.Input{Text: text, Key: "2"})
 		if all, _ := m.List(t.Context(), core.Note); len(all) != left {
 			t.Errorf("%q: %d left", text, len(all))
+		}
+		if said, _ := m.List(t.Context(), core.Said); slices.ContainsFunc(said, func(i core.Item) bool { return i.Text == text }) {
+			t.Errorf("%q is an answer to a question, and was kept as something that the person told", text)
 		}
 	}
 }

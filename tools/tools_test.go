@@ -68,7 +68,7 @@ func TestStatus(t *testing.T) {
 		return failed, nil
 	}
 	got := coretest.Tool(t, Status{Root: root, Command: command}, core.Call{Text: "How is the server?"}).Text
-	want := "On for 12 days.\nProcessor: 0.3 tasks at a time over the last 5 minutes, 48 °C.\nMemory: 1.9 of 3.7 GB free.\nDisk: 101 of 230 GB free.\nServices that failed: model.service."
+	want := "On for 12 days, since " + time.Now().Add(-1036800*time.Second).Format("Monday, 2 January 2006") + ".\nProcessor: 0.3 tasks at a time over the last 5 minutes, 48 °C.\nMemory: 1.9 of 3.7 GB free.\nDisk: 101 of 230 GB free.\nServices that failed: model.service."
 	if got != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
 	}

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/user"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -88,7 +89,7 @@ func TestTwoModels(t *testing.T) {
 
 	say := func(text string) string { t.Helper(); return say(t, text) }
 	say("/remember the lamp is blue")
-	if got := say("what do you have memorized?"); !strings.HasPrefix(got, "That is all.\n\nFrom /find:\nIn memory: 1 saved, 0 pinned, and 0 that you just told me.\n[1] ") || !strings.HasSuffix(got, "the lamp is blue") {
+	if got := say("what do you have memorized?"); !strings.HasPrefix(got, "From /find:\nIn memory: 1 saved, 0 pinned, and 0 that you told me in conversation.\n[1] ") || !strings.HasSuffix(got, "the lamp is blue\n\nThat is all.") {
 		t.Errorf("got %q", got)
 	}
 	if got := say("/status"); !strings.Contains(got, "Model strong: answers now, and it calls the tools itself.\nModel small: ready") {
@@ -140,7 +141,11 @@ func TestCommandsSettings(t *testing.T) {
 	if got := say(t, "/run id -u"); got != "[LC_ALL=C.UTF-8 'timeout' '-k' '2' '60.0' 'bash' '-c' 'id -u']" {
 		t.Errorf("got %q", got)
 	}
-	for _, hands := range []string{"", "here", "lab", "-oProxyCommand=x@y"} {
+	me, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, hands := range []string{"", "here", "lab", "@127.0.0.1", "-oProxyCommand=x@y", "root@127.0.0.1", me.Username + "@127.0.0.1", me.Username + "@elsewhere"} {
 		t.Setenv("HANDS", hands)
 		if err := run(t.Context(), []string{"say", "hi"}); err == nil || !strings.Contains(err.Error(), "COMMANDS needs HANDS") {
 			t.Errorf("HANDS=%s: got %v", hands, err)

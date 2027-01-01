@@ -45,7 +45,7 @@ func TestLogsAll(t *testing.T) {
 		t.Fatalf("got %d entries: %+v", len(all), all)
 	}
 	first := all[0]
-	if first.Said != "wake me at 7" || first.Answer != "Good night.\n\nFrom /wake:\nIt is set." || first.Version != "abc" || !slices.Equal(first.Items, []int64{9}) || !strings.HasPrefix(first.Read, "wake me at 7\n\n(From the program, not from the person: it is ") {
+	if first.Said != "wake me at 7" || first.Answer != "From /wake:\nIt is set.\n\nGood night." || first.Version != "abc" || !slices.Equal(first.Items, []int64{9}) || !strings.HasPrefix(first.Read, "wake me at 7\n\n(From the program, not from the person: it is ") {
 		t.Errorf("got %+v", first)
 	}
 	var steps []string

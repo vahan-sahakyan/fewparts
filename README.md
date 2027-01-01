@@ -48,7 +48,7 @@ That depends on the model, and the program can have two of them.
 | | A strong model, at `DRIVER_URL` | A small one, at `MODEL_URL` |
 |---|---|---|
 | Who chooses | the model. It calls tools, reads what they say, and goes on until it can answer | the program: by a command, by how a message starts, or by its meaning. The model only talks |
-| What you see | its answer, and below it, word for word, what the tools said | what the tool said, or an answer |
+| What you see | word for word what the tools said, and then what the model says about it | what the tool said, or an answer |
 | Costs | it reads the list of tools once for a conversation | nothing for a message that is for a tool |
 
 Every message goes to the strong model if it is there, and otherwise to the small one. So the strong one can run on a laptop that sleeps and travels.
@@ -57,6 +57,7 @@ The program asks it for a sign of life before each message and while it works. I
 The program keeps a strong model honest, too:
 
 - **It looks before it says no.** If it answers without a look, and a tool seems right for the message, it gets one hint and one more try.
+- **It knows what is whose.** Each result carries the name of its tool and says whether you can read it too. So the model doesn't take one result for the other, and doesn't have to retell a list.
 - **Your words stay yours.** What a model keeps has to stand in the conversation, word for word. What is in memory comes from the program and says so, and a time that only the model wrote is no reason to ask you anything.
 - **It doesn't go in circles.** A model that asks the same again has to answer with what it has.
 - **It claims nothing that no tool did.** Such a sentence gets a remark, and goes if that doesn't help.

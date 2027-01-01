@@ -109,7 +109,7 @@ func (s Status) uptime() (string, error) {
 	if up < 48*time.Hour {
 		return fmt.Sprintf("On for %d hours and %d minutes.", int(up.Hours()), int(up.Minutes())%60), nil
 	}
-	return fmt.Sprintf("On for %d days.", int(up.Hours()/24)), nil
+	return fmt.Sprintf("On for %d days, since %s.", int(up.Hours()/24), time.Now().Add(-up).Format("Monday, 2 January 2006")), nil
 }
 
 func (s Status) processor() (string, error) {

@@ -72,6 +72,7 @@ settings, from the environment:
   READ_FREELY     on: a command that only looks needs no yes. It runs where the system forbids everything else, which needs bubblewrap. Empty: each one needs a yes
   HANDS           who runs them. lab@127.0.0.1: another user, over SSH
   HANDS_KEY       the private key for that SSH (~/.config/fewparts-hands)
+  HANDS_ONLINE    the socket for commands that need the internet, each after its own yes, like /run/lab-online.sock, see recipes/commands.md. Empty: no command gets there
   HANDBOOK        a folder of short pages about this machine and its projects, whose lines go beside the questions that they fit, for a strong model, see recipes/handbook.md. Empty: none
   READ_WEB        on: it may read pages of the public web, see recipes/web.md. Empty: it may not
   CHROMIUM        the program for pages that need JavaScript. Empty: the one in PATH, if there is one
@@ -345,22 +346,30 @@ func know(ctx context.Context, r *tools.Run, home string) error {
 		return err
 	}
 	// The bot waits for this, so both look at the same time.
-	var reading hands.Hands
-	var why error
+	var reading, online hands.Hands
+	var why, whyNot error
 	var both sync.WaitGroup
 	if os.Getenv("READ_FREELY") == "on" {
 		both.Go(func() { reading, why = hands.FindReading(ctx, r.Hands) })
 	}
+	if path := os.Getenv("HANDS_ONLINE"); path != "" {
+		both.Go(func() {
+			online, whyNot = hands.FindOnline(ctx, hands.Socket{Path: path, Time: time.Minute, Whole: true})
+		})
+	}
 	r.User = tools.FindUser(ctx, r.Hands, me.Username, home)
 	both.Wait()
-	switch {
-	case r.User.Name == "":
+	if r.User.Name == "" {
 		return fmt.Errorf("no answer from %s", r.As)
-	case why != nil:
-		return fmt.Errorf("READ_FREELY: there is no safe way for it here, so every command needs a yes: %w", why)
 	}
-	r.Reading = reading
-	return nil
+	r.Reading, r.Online = reading, online
+	if why != nil {
+		why = fmt.Errorf("READ_FREELY: there is no safe way for it here, so every command needs a yes: %w", why)
+	}
+	if whyNot != nil {
+		whyNot = fmt.Errorf("HANDS_ONLINE: there is no safe way for it here, so no command gets to the internet: %w", whyNot)
+	}
+	return errors.Join(why, whyNot)
 }
 
 // tryHands shows what the tool for commands knows about itself, for the person who sets it up.

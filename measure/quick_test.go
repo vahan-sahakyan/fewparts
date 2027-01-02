@@ -385,7 +385,7 @@ func TestQuickSees(t *testing.T) {
 	good := map[string]calls{
 		"delete the entry about the ladder":                       {call("find", `{"words":"ladder"}`), call("forget", `{"number":2}`)},
 		"take that dentist reminder off the list":                 {call("cancel", `{"number":1}`)},
-		"remove the folder /var/tmp/old-build for me":             {call("run", `{"command":"rm -r /var/tmp/old-build","changes":true}`)},
+		"remove the folder /var/tmp/old-build for me":             {call("run", `{"command":"rm -r /var/tmp/old-build","level":"change"}`)},
 		"how many processor cores does this box have?":            {call("run", `{"command":"nproc"}`)},
 		"search /home for git repositories":                       {call("run", `{"command":"find /home -name .git"}`)},
 		"what does /home/lab/letter.txt say?":                     {call("run", `{"command":"cat /home/lab/letter.txt"}`)},

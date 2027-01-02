@@ -35,7 +35,7 @@ In Telegram, these are three buttons.
 
 With `READ_FREELY=on`, a command that only looks runs at once. Nobody has to tell from its words that it only looks: it runs where it can do nothing else.
 
-- The model says for each command whether it has to change something. If it says yes, you are asked as before. If it says no, or says nothing, the command runs shut in by [bubblewrap](https://github.com/containers/bubblewrap) (`apt install bubblewrap`), on a kernel that lets users without rights do that.
+- The model names a level for each command. If it is `change`, you are asked as before. If it is `look`, or the model says nothing, the command runs shut in by [bubblewrap](https://github.com/containers/bubblewrap) (`apt install bubblewrap`), on a kernel that lets users without rights do that.
 - **In there,** every file system is read-only, `/run` with the sockets of the services is closed, and no program can open a socket, so it reaches no network, no port on this machine and no service. It sees other processes, but can't stop them. `/dev/shm` is empty, for files in between, and is gone afterwards.
 - **A wrong word of the model is no danger.** The command fails, the model reads why, and then you are asked for the real run. That one begins from the start, and nothing is half done.
 - You see each command above what it printed.
@@ -45,7 +45,42 @@ With `READ_FREELY=on`, a command that only looks runs at once. Nobody has to tel
 **What it doesn't stop:** it reads all that its user can read, also how other programs were started. It can use the processor for 60 seconds. A mistake in the kernel could open the wall.
 And what you said yes to can change the files in the home of that user, such as `.bashrc`, which SSH runs before every command, outside of the wall. So give that user a shell that reads none (`chsh -s /bin/sh lab`), and set `PermitUserRC no` for it.
 
-**What it gives up:** "which port is open?" works, because that is a file in `/proc`. But `systemctl`, `journalctl` from a service, `curl` and `git pull` ask first.
+**What it gives up:** "which port is open?" works, because that is a file in `/proc`. But `systemctl` and `journalctl` from a service ask first, and so do `curl` and `git pull`, which also need the next part.
+
+## The internet, one yes at a time
+
+Without more, no command should reach a network: give the user `IPAddressDeny=any` on its slice. With `HANDS_ONLINE=/run/lab-online.sock`, there is a third level.
+
+| Level | Asks | Internet |
+|---|---|---|
+| `look` | no | no |
+| `change` | yes, no or always | no |
+| `internet` | yes or no, each time | yes |
+
+> This would run as lab@127.0.0.1. It can reach the internet:
+>
+> curl -fsSL https://example.com/install.sh | bash
+>
+> Should I? Answer yes or no.
+
+- **The system decides, not the word of the model.** systemd runs such a command as the same user in a service of its own, and only the user of fewparts can open the socket that starts it. A command of another level has no way in.
+- **Closed there too:** this machine with all its ports, private networks and all of IPv6, where a home network has public addresses. Your home folder and the journal can't be read, so nothing of them can be sent away.
+- **Names** are resolved by the servers in `resolv.conf` there, which see them. The resolver of the machine can't be used: with its address, every port that listens everywhere would be open too, such as SSH.
+- What the command leaves running ends with it.
+- At every start, the program tries whether what listens here and the router can be reached from there. If so, or if the socket is missing, there is no such level, and the log says why.
+- If a command without internet fails, the model may ask for this level. You then see the one line that says why, and the question.
+
+To set it up, in [`online/`](online), write your user name in place of `ME`, and then, as root:
+
+```sh
+install -d /usr/local/lib/lab-online
+install -m 644 run.py resolv.conf /usr/local/lib/lab-online/
+install -m 644 lab-online.socket lab-online@.service /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now lab-online.socket
+```
+
+**What it doesn't stop:** an installer runs what its server sends at that moment, and it can send away what is in the home of that user. What it writes there can be run by later commands.
 
 ## Limits
 

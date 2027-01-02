@@ -1,0 +1,28 @@
+[Unit]
+Description=A command of lab that may reach the internet
+CollectMode=inactive-or-failed
+
+[Service]
+User=lab
+WorkingDirectory=~
+Environment=LC_ALL=C.UTF-8 PATH=/usr/local/bin:/usr/bin:/bin:/usr/games
+ExecStart=/usr/bin/python3 -I /usr/local/lib/lab-online/run.py
+StandardInput=socket
+StandardOutput=journal
+StandardError=journal
+NoNewPrivileges=yes
+# What the command leaves behind ends with it, or it would keep the internet.
+KillMode=control-group
+TimeoutStopSec=2
+RuntimeMaxSec=75
+MemoryMax=512M
+MemorySwapMax=0
+TasksMax=100
+CPUWeight=20
+# This machine, the home network, other private networks, and all of IPv6, because there the home has public addresses.
+# It can't be narrower: an address is open with all its ports, and sshd also answers on the one that resolves names.
+IPAddressDeny=0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.0.0.0/24 192.168.0.0/16 198.18.0.0/15 224.0.0.0/3 ::/0
+# What lab may read of the person, it must not send away.
+InaccessiblePaths=-/home/ME -/var/log/journal -/run/log/journal
+# So names are resolved outside, and not by this machine or the router.
+BindReadOnlyPaths=/usr/local/lib/lab-online/resolv.conf:/run/systemd/resolve/stub-resolv.conf

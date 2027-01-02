@@ -64,12 +64,9 @@ type SSH struct {
 func (s SSH) Run(ctx context.Context, argv ...string) (Result, error) {
 	most := orElse(s.Time)
 	// The other end stops the program by itself, because it would not notice that this end is gone.
-	there := append([]string{"timeout", "-k", "2", fmt.Sprintf("%.1f", most.Seconds())}, argv...)
-	for i, arg := range there {
-		if strings.ContainsRune(arg, 0) {
-			return Result{}, errors.New("an argument with a zero byte")
-		}
-		there[i] = "'" + strings.ReplaceAll(arg, "'", `'\''`) + "'" // sshd gives one line to a shell
+	line, err := quoted(append([]string{"timeout", "-k", "2", fmt.Sprintf("%.1f", most.Seconds())}, argv...))
+	if err != nil {
+		return Result{}, err
 	}
 	program := s.program
 	if program == "" {
@@ -77,7 +74,7 @@ func (s SSH) Run(ctx context.Context, argv ...string) (Result, error) {
 	}
 	r, err := run(ctx, most+10*time.Second, s.Whole, append([]string{program, "-T", "-i", s.Key, "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes",
 		"-o", "ConnectTimeout=5", "-o", "ClearAllForwardings=yes", "-o", "StrictHostKeyChecking=accept-new", "--", s.To},
-		"LC_ALL=C.UTF-8 "+strings.Join(there, " ")))
+		"LC_ALL=C.UTF-8 "+line))
 	if err != nil || r.Cut && !s.Whole {
 		return r, err
 	}
@@ -91,6 +88,18 @@ func (s SSH) Run(ctx context.Context, argv ...string) (Result, error) {
 }
 
 // passed is what a program gets to know from this one. The rest stays here, above all the tokens.
+// quoted makes one line for a shell, which reads the same arguments out of it again.
+func quoted(argv []string) (string, error) {
+	line := make([]string, len(argv))
+	for i, arg := range argv {
+		if strings.ContainsRune(arg, 0) {
+			return "", errors.New("an argument with a zero byte")
+		}
+		line[i] = "'" + strings.ReplaceAll(arg, "'", `'\''`) + "'"
+	}
+	return strings.Join(line, " "), nil
+}
+
 var passed = []string{"PATH", "HOME", "USER", "LOGNAME", "TZ", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"}
 
 func run(ctx context.Context, most time.Duration, whole bool, argv []string) (Result, error) {

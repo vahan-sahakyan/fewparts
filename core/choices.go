@@ -24,6 +24,9 @@ type spoken struct {
 type output struct {
 	head, text string
 	chart      *Chart // text says the same as this
+	failed     bool
+	why        string // see Outcome.Why
+	by         string // the tool
 }
 
 // Part is a piece of an answer, for a way in that can show more than plain text.
@@ -172,6 +175,6 @@ func (a *Agent) asking(question string) *conversation {
 
 // allows says whether the person may say "always".
 func (o *offer) allows() bool {
-	_, ok := o.tool.(Allower)
-	return ok && o.in == nil
+	w, ok := o.tool.(Allower)
+	return ok && o.in == nil && w.Allowable(o.call)
 }

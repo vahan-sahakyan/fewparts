@@ -824,6 +824,14 @@ func TestGoesOn(t *testing.T) {
 	if got := say(t, a, "what can you do?"); !strings.HasPrefix(got, "From /help:") {
 		t.Errorf("got %q", got)
 	}
+	// The model can look up there who it is. Nobody has asked for the list then, so it is only for an answer without words.
+	a = drawer(t, &saw, calls("help", "{}"), text("I am Ada."), calls("help", "{}"), Message{}, Message{})
+	if got := say(t, a, "who are you"); got != "I am Ada." {
+		t.Errorf("got %q", got)
+	}
+	if got := say(t, a, "and who are you now"); !strings.Contains(got, "/chart - Draw.") || strings.Contains(got, "From /help") {
+		t.Errorf("got %q", got)
+	}
 }
 
 // An answer ends in words, or in what the person asked for. A model that stops before that gets one nudge, and if that
@@ -831,7 +839,7 @@ func TestGoesOn(t *testing.T) {
 func TestEndsInWords(t *testing.T) {
 	args := json.RawMessage(`{"type":"object"}`)
 	page := &tool{about: About{Name: "page", What: "Read.", Does: Looks, Outside: true, Args: args}, says: Outcome{Text: "A car, and 76 000 km", Brief: "A car", Final: true}}
-	find := &tool{about: About{Name: "find", What: "Find.", Does: Looks, Args: args}, says: Outcome{Text: "No such thing.", Final: true, Nothing: true}}
+	find := &tool{about: About{Name: "find", What: "Find.", Does: Looks, Args: args}, says: Outcome{Text: "No such thing.", Final: true, Quiet: true}}
 	late := &tool{about: About{Name: "save", What: "Save.", Does: Adds}, final: true}
 	bad, good, silent := calls("chart", `{"data":"bad"}`), calls("chart", `{"data":"good"}`), Message{}
 	const chart = "\n\nPrices\na: 1\nb: 2"

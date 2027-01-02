@@ -22,7 +22,11 @@ func (b Bot) charts(ctx context.Context, to place, all []core.Chart) error {
 		sleep(ctx, second)
 		drawn := chart(c)
 		if drawn != nil {
-			_, _, err := b.post(ctx, to, c.Title, []any{drawn})
+			blocks := []any{drawn}
+			if c.Note != "" {
+				blocks = append(blocks, note(c.Note))
+			}
+			_, _, err := b.post(ctx, to, c.Title, blocks)
 			if err == nil || ctx.Err() != nil {
 				continue
 			}

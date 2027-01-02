@@ -39,6 +39,7 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 			}
 		}
 	}
+	_, lists := hint.(help)
 	recalled, err := a.recall(ctx, in)
 	if err != nil {
 		return "", false, err
@@ -60,7 +61,7 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 
 	var ran []string            // the tools that did something
 	var shown []string          // what they said, for the person
-	var nothing []string        // the same of looks that found nothing. It is for the person only if nothing else comes
+	var quiet []string          // the same of an Outcome that is Quiet
 	var refusals []refusal      // the calls that were wrong
 	whole := true               // the person sees all that the tools said, and it is something
 	var last Outcome            // the newest thing that was saved
@@ -80,7 +81,7 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 			all = append(all, o.head+o.text)
 		}
 		if len(all) == 0 {
-			all = nothing
+			all = quiet
 		}
 		return a.talk.end(strings.Join(all, "\n\n"))
 	}
@@ -160,7 +161,7 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 				a.step(Step{Remark: remark})
 				continue
 			}
-			if errors.Is(err, ErrNoAnswer) && len(shown)+len(a.raw)+len(nothing)+len(refusals) > 0 && len(ran) > 0 {
+			if errors.Is(err, ErrNoAnswer) && len(shown)+len(a.raw)+len(quiet)+len(refusals) > 0 && len(ran) > 0 {
 				return end(wordless(refusals, whole, len(shown)+len(a.raw) > 0), nil) + receipt() + a.cut() + a.changed(), false, nil
 			}
 			if len(ran) == 0 && !marked {
@@ -322,11 +323,14 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 			}
 			if outcome.Unclear { // it is a question for the person, and their answer goes on from there
 				a.result(call, "The program asked the person: "+outcome.Text, false)
-				nothing = nil
+				quiet = nil
 				question := end("", m.Calls[i+1:])
 				return a.talk.end(strings.TrimSpace(question+"\n\n"+outcome.Text)) + receipt(), false, nil
 			}
 			ran = append(ran, call.Tool)
+			if call.Tool == (help{}).About().Name && !lists { // the model looked up something about itself, and nobody asked for the list
+				outcome.Quiet = true
+			}
 			// A look can be worth another one after something has changed. And more reads on in the newest text.
 			does := a.named(call.Tool).About().Does
 			maps.DeleteFunc(done, func(earlier, _ string) bool {
@@ -340,13 +344,13 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 				a.talk.turns[len(a.talk.turns)-1].outside = true
 			}
 			facts = append(facts, outcome.Facts...)
-			tell(outcome.Text, outcome.Final && !outcome.Nothing)
-			whole = whole && outcome.Final && outcome.Brief == "" && !outcome.Nothing || outcome.Chart != nil
+			tell(outcome.Text, outcome.Final && !outcome.Quiet)
+			whole = whole && outcome.Final && outcome.Brief == "" && !outcome.Quiet || outcome.Chart != nil
 			if call.Tool != "more" {
 				a.long = outcome.Text
 			}
-			if outcome.Nothing {
-				nothing = append(nothing, outcome.Text)
+			if outcome.Quiet {
+				quiet = append(quiet, outcome.Text)
 			} else if outcome.Final {
 				a.talk.show(call, outcome)
 				head, text := "From /"+call.Tool+":\n", cmp.Or(outcome.Brief, outcome.Text)
@@ -356,7 +360,7 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 					shown = append(shown, head+text)
 				}
 			}
-			if outcome.Final && outcome.Brief == "" && !outcome.Nothing && !a.named(call.Tool).About().Outside { // the rules say it too, but that was long ago
+			if outcome.Final && outcome.Brief == "" && !outcome.Quiet && !a.named(call.Tool).About().Outside { // the rules say it too, but that was long ago
 				a.talk.note("\n(From the program: the person has this above your words. Don't write it again. Answer in a sentence or two.)")
 			}
 			if why := put(refusals, call.Tool); why != "" {

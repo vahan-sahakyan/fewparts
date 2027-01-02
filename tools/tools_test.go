@@ -230,7 +230,7 @@ func TestFindsNothing(t *testing.T) {
 	m := &coretest.FakeMemory{}
 	m.Save(t.Context(), core.Item{Kind: core.Note, Text: "the lamp is upstairs", At: time.Now()})
 	for words, nothing := range map[string]bool{"lamp": false, "violin": true} {
-		if o, err := (Find{m, []string{core.Note}}).Run(t.Context(), core.Call{Text: words}); err != nil || o.Nothing != nothing {
+		if o, err := (Find{m, []string{core.Note}}).Run(t.Context(), core.Call{Text: words}); err != nil || o.Quiet != nothing {
 			t.Errorf("%s: got %+v, %v", words, o, err)
 		}
 	}

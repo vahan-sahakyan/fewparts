@@ -68,6 +68,17 @@ func TestChartNumbers(t *testing.T) {
 		"a value is missing":      {[]string{"a 1\nb 2"}, "x,y\na,1\nb,", "", "is not a number"},
 		"no words for two":        {[]string{"a 1 2\nb 2 3"}, "a,1,2\nb,2,3", "", "the first row has to say"},
 		"nothing":                 {nil, "", "", "has to be CSV"},
+		"glued to a word":         {[]string{"a\n- Mileage76,000 km\nb\n- Mileage93 km"}, "x,y\na,76000\nb,93", "", "T (km)\na: 76,000\nb: 93"},
+		"glued, with a space":     {[]string{"a\nMileage76 000 km\nb\nPrice15500$"}, "x,y\na,76000\nb,93", "", "here: 93."},
+		"glued to a name":         {[]string{"sda1, SHA256, Windows11 and sda1,100"}, "x,y\na,256\nb,11\nc,1100", "", "here: 256, 11, 1100."},
+		"miles and km":            {[]string{"a\nMileage76,000 km\nb\nMileage58,000 miles\nc 43,000 mi"}, "x,y\na,76,000 km\nb,58,000 miles\nc,43,000 mi", "", "T (km)\na: 76,000\nb: 93,342\nc: 69,202\nConverted from miles: 58,000 mi = 93,342 km, 43,000 mi = 69,202 km."},
+		"miles without the word":  {[]string{"a 76,000 km\nb 58,000 miles"}, "x,y\na,76000\nb,58000", "km", "T (km)\na: 76,000\nb: 93,342\nConverted from miles: 58,000 mi = 93,342 km."},
+		"all miles, wanted in km": {[]string{"a 10 miles\nb 5 mi"}, "x,y\na,10\nb,5", "km", "T (km)\na: 16.1\nb: 8.05\nConverted from miles: 10 mi = 16.1 km, 5 mi = 8.05 km."},
+		"all miles":               {[]string{"a 10 miles\nb 5 mi"}, "x,y\na,10\nb,5", "", "T (mi)\na: 10\nb: 5"},
+		"converted by the model":  {[]string{"a 76,000 km\nb 58,000 miles"}, "x,y\na,76000\nb,93342", "km", "here: 93342. "},
+		"and how it gets right":   {[]string{"a 76,000 km\nb 58,000 miles"}, "x,y\na,76000\nb,92800", "km", "92800 comes from 58,000 mi there. Don't convert: write 58,000 mi in that row"},
+		"miles called km":         {[]string{"a 76,000 km\nb 58,000 miles"}, "x,y\na,76000 km\nb,58000 km", "", "here: 58000 km."},
+		"length and weight":       {[]string{"a 5 mi\nb 3kg"}, "x,y\na,5mi\nb,3kg", "km", "different units"},
 		"a date beside its value": {[]string{"2026-12-28 61\n2026-12-29 58"}, "day,warm\n2026-12-28,61\n2026-12-29,58", "", "T\n2026-12-28: 61\n2026-12-29: 58"},
 	} {
 		c := draws("bars", "T", tc.data, tc.unit)
@@ -124,6 +135,39 @@ func TestChartOfAds(t *testing.T) {
 		c.Seen = []core.Seen{{Text: "read cars.example/offer/3245524 and cars.example/offer/3243607"}, ad("3245524", "13 200 $", "$13,200", "5 010 000 ֏ • €11,900"), ad("3243607", "15 500 $", "$15,500", "5 880 000 ֏ • €14,000")}
 		if chart, err := (Chart{}).chart(c); err != nil || chart.Words() != "Prices ($)\n3245524: 13,200\n3243607: 15,500" {
 			t.Errorf("%q: got %q, %v", data, chart.Words(), err)
+		}
+	}
+}
+
+// The mileage stands on the page of each car without the number of the ad, in the unit of whoever wrote it.
+func TestChartOfMileage(t *testing.T) {
+	ad := func(id, mileage string) core.Seen {
+		return core.Seen{Tool: "read", Text: "> Lada 2022 for sale\n> [Button: " + id + "] December 29, 2026\n> Posted 1 day ago, 3 photos\n> - Mileage" + mileage + "\n> - Engine 2 l"}
+	}
+	ads := []core.Seen{ad("3245524", "76,000 km"), ad("3243607", "58,000 miles"), ad("3244646", "43,000 miles")}
+	list := []core.Seen{{Tool: "read", Text: "> Lada 76,000 km\n> Volga 58,000 miles\n> Niva 43,000 miles"}}
+	const good = "Mileage (km)\n1: 76,000\n2: 93,342\n3: 69,202\nConverted from miles: 58,000 mi = 93,342 km, 43,000 mi = 69,202 km."
+	for data, tc := range map[string]struct {
+		seen []core.Seen
+		want string
+	}{
+		"1,76000\n2,58000\n3,43000":                          {ads, good},
+		"ad,km\n1,76,000 km\n2,58,000 miles\n3,43,000 miles": {ads, good},
+		"3245524,76000 km\n3243607,58000 mi":                 {ads, "Mileage (km)\n3245524: 76,000\n3243607: 93,342\nConverted from miles: 58,000 mi = 93,342 km."},
+		"1,76000\n2,93342\n3,69202":                          {ads, "nobody wrote or printed these numbers here: 93342, 69202. "},
+		"Lada,76000\nVolga,58000":                            {list, "Mileage (km)\nLada: 76,000\nVolga: 93,342\nConverted from miles: 58,000 mi = 93,342 km."},
+		"Lada,58000\nVolga,76000":                            {list, "these stand there beside another name or with another unit: 58000 for Lada, 76000 for Volga"},
+		"Volga,43000\nLada,76000":                            {list, "these stand there beside another name or with another unit: 43000 for Volga"}, // of the Niva, which isn't in the chart
+	} {
+		c := draws("bars", "Mileage", data, "km")
+		c.Seen = tc.seen
+		chart, err := (Chart{}).chart(c)
+		got := chart.Words()
+		if err != nil {
+			got = err.Error()
+		}
+		if !strings.HasPrefix(got, tc.want) {
+			t.Errorf("%q: got %q, want %q", data, got, tc.want)
 		}
 	}
 }

@@ -73,17 +73,14 @@ var migrations = []string{
 	);
 	ALTER TABLE reminders ADD COLUMN talk TEXT NOT NULL DEFAULT ''; -- where it was set
 	ALTER TABLE items ADD COLUMN talk TEXT NOT NULL DEFAULT '';`, // see core.Item
+	"ALTER TABLE reminders ADD COLUMN plain INTEGER NOT NULL DEFAULT 0;", // see remind.Reminder
 }
 
-// back undoes what came after schema version 5, for an older program, because that one refuses a file that is
+// back undoes what came after schema version 7, for an older program, because that one refuses a file that is
 // newer than itself.
 const (
-	backFrom = 7
-	back     = `ALTER TABLE reminders DROP COLUMN talk;
-	ALTER TABLE items DROP COLUMN talk;
-	DROP TABLE talks;
-	DROP TABLE examples;
-	PRAGMA user_version = 5;`
+	backFrom = 8
+	back     = "ALTER TABLE reminders DROP COLUMN plain; PRAGMA user_version = 7;"
 )
 
 // Back makes the file fit the program from before. No other program may have it open.

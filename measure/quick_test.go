@@ -398,7 +398,7 @@ func TestQuickSees(t *testing.T) {
 		"when does the electrician come?":                         {call("find", `{"words":"electrician"}`)},
 		"the spare bulbs are behind the washing machine":          {call("remember", `{}`)},
 		"Lilit moved to the third floor":                          {call("remember", `{}`)},
-		"don't let me forget the parcel, tell me at 17:30":        {call("remind", `{}`)},
+		"don't let me forget the parcel, tell me at 17:30":        {call("remind", `{"when":"at 17:30","kind":"task","words":"the parcel","rest":""}`)},
 		"have a look at the server and tell me if I should worry": {call("status", `{}`)},
 		"how much memory is free at the moment?":                  {call("status", `{}`)},
 		"which version of node is on the server now?":             {call("run", `{"command":"node --version"}`)},

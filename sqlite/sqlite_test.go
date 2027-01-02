@@ -83,11 +83,11 @@ func TestThereAndBack(t *testing.T) {
 	if err := Back(t.Context(), path); err != nil {
 		t.Fatal(err)
 	}
-	migrations = all[:5]
+	migrations = all[:7]
 	old = openTest(t, path)
 	var back, tables int
 	err = old.db.QueryRow(`SELECT (SELECT count(at) + count(last) FROM reminders), (SELECT count(*) FROM sqlite_master WHERE name IN ('talks', 'examples'))`).Scan(&back, &tables)
-	if err != nil || back != 3 || tables != 0 {
+	if err != nil || back != 3 || tables != 2 {
 		t.Errorf("back: %d times, %d tables, %v", back, tables, err)
 	}
 	var notes int // the older program searches and saves like this

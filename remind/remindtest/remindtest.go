@@ -39,12 +39,12 @@ func Store(t *testing.T, s remind.Store) {
 		t.Fatalf("a new store has %v", got)
 	}
 	once := add(remind.Reminder{Text: "say 'hi'; --", At: at, Key: "a"})
-	often := add(remind.Reminder{Text: "water", At: at.Add(time.Hour), Repeat: "0 9 * * *", Talk: "garden"})
+	often := add(remind.Reminder{Text: "water", Plain: true, At: at.Add(time.Hour), Repeat: "0 9 * * *", Talk: "garden"})
 	if once == often || once <= 0 || add(remind.Reminder{Text: "again", At: at, Key: "a"}) != once || add(remind.Reminder{Text: "no key", At: at}) == often {
 		t.Fatal("the same key has to give the same ID, and nothing else may")
 	}
 	got := all()
-	if len(got) != 3 || got[0].Text != "say 'hi'; --" || !got[0].At.Equal(at) || !got[0].Last.IsZero() || got[0].Repeat != "" || got[1].Repeat != "0 9 * * *" || got[0].Talk != "" || got[1].Talk != "garden" {
+	if len(got) != 3 || got[0].Text != "say 'hi'; --" || !got[0].At.Equal(at) || !got[0].Last.IsZero() || got[0].Repeat != "" || got[1].Repeat != "0 9 * * *" || got[0].Plain || !got[1].Plain || got[0].Talk != "" || got[1].Talk != "garden" {
 		t.Fatalf("got %+v", got)
 	}
 

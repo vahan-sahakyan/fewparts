@@ -127,7 +127,10 @@ func (w *Worker) deliver(ctx context.Context) (next time.Time) {
 			continue
 		}
 		if last.got.IsZero() {
-			text := "Reminder: " + r.Text
+			text := r.Text
+			if !r.Plain {
+				text = "Reminder: " + text
+			}
 			if now.Sub(r.At) > 5*time.Minute {
 				text += "\n(This was due " + day(r.At, now) + ".)"
 			}

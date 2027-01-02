@@ -953,3 +953,32 @@ func TestNotes(t *testing.T) {
 		t.Errorf("%d looks", len(peek.calls))
 	}
 }
+
+// What a tool says can be the whole answer. Then the model doesn't get to say it again. If anything else is open, it does.
+func TestEnough(t *testing.T) {
+	args := json.RawMessage(`{"type":"object","properties":{"n":{"type":"integer"}}}`)
+	set := &tool{about: About{Name: "set", What: "Set.", Does: Adds, Args: args}, says: Outcome{Text: "Set for 9.\nUndo: /cancel_1", Final: true, Undo: "/cancel_1", Enough: true}}
+	look := &tool{about: About{Name: "look", What: "Look.", Does: Looks, Args: args}, says: Outcome{Text: "It is warm.", Final: true}}
+	const alone, under = "Set for 9.\nUndo: /cancel_1", "From /set:\nSet for 9.\nUndo: /cancel_1"
+	for name, tc := range map[string]struct {
+		model []Message
+		want  string
+	}{
+		"alone":           {[]Message{calls("set", `{}`)}, alone},
+		"two":             {[]Message{calls("set", `{}`, "set", `{"n":2}`)}, alone + "\n\n" + alone},
+		"after a look":    {[]Message{calls("look", `{}`), calls("set", `{}`)}, "From /look:\nIt is warm.\n\n" + under},
+		"beside a look":   {[]Message{calls("set", `{}`, "look", `{}`), text("Warm it is.")}, under + "\n\nFrom /look:\nIt is warm.\n\nWarm it is."},
+		"beside no tool":  {[]Message{calls("set", `{}`, "nothing", `{}`), text("I can't do the rest.")}, under + "\n\nI can't do the rest."},
+		"after a refusal": {[]Message{calls("nothing", `{}`), calls("set", `{}`), text("I can't do the rest.")}, under + "\n\nI can't do the rest."},
+	} {
+		var saw Prompt
+		a := &Agent{Memory: &coretest.FakeMemory{}, Drives: true, Tools: []Tool{set, look}, Model: driver(t, &saw, append(tc.model, text("You're welcome."))...)}
+		got, err := a.Answer(t.Context(), Input{Text: "set it", At: time.Now()})
+		if err != nil || got.Text != tc.want || name != "two" && len(got.Choices) != 1 { // the button
+			t.Errorf("%s: got %q, %+v, %v, want %q", name, got.Text, got.Choices, err, tc.want)
+		}
+		if next := say(t, a, "thanks"); next != "You're welcome." {
+			t.Errorf("%s: the next answer is %q", name, next)
+		}
+	}
+}

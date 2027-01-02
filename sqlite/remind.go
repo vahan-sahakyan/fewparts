@@ -17,13 +17,13 @@ func unix(t time.Time) sql.NullInt64 { return sql.NullInt64{Int64: t.Unix(), Val
 
 func (d *DB) AddReminder(ctx context.Context, r remind.Reminder) (id int64, err error) {
 	// The update changes nothing. It is there because only a row that was written gets returned.
-	err = d.db.QueryRowContext(ctx, `INSERT INTO reminders (text, at, repeat, last, talk, key) VALUES (?, ?, ?, ?, ?, NULLIF(?, ''))
-		ON CONFLICT (key) DO UPDATE SET key = key RETURNING id`, r.Text, unix(r.At), string(r.Repeat), unix(r.Last), r.Talk, r.Key).Scan(&id)
+	err = d.db.QueryRowContext(ctx, `INSERT INTO reminders (text, plain, at, repeat, last, talk, key) VALUES (?, ?, ?, ?, ?, ?, NULLIF(?, ''))
+		ON CONFLICT (key) DO UPDATE SET key = key RETURNING id`, r.Text, r.Plain, unix(r.At), string(r.Repeat), unix(r.Last), r.Talk, r.Key).Scan(&id)
 	return id, err
 }
 
 func (d *DB) Reminders(ctx context.Context) ([]remind.Reminder, error) {
-	rows, err := d.db.QueryContext(ctx, "SELECT id, text, at, repeat, last, talk, COALESCE(key, '') FROM reminders")
+	rows, err := d.db.QueryContext(ctx, "SELECT id, text, plain, at, repeat, last, talk, COALESCE(key, '') FROM reminders")
 	if err != nil {
 		return nil, err
 	}
@@ -32,7 +32,7 @@ func (d *DB) Reminders(ctx context.Context) ([]remind.Reminder, error) {
 	for rows.Next() {
 		var r remind.Reminder
 		var at, last sql.NullInt64
-		if err := rows.Scan(&r.ID, &r.Text, &at, &r.Repeat, &last, &r.Talk, &r.Key); err != nil {
+		if err := rows.Scan(&r.ID, &r.Text, &r.Plain, &at, &r.Repeat, &last, &r.Talk, &r.Key); err != nil {
 			return nil, err
 		}
 		if at.Valid {

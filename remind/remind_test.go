@@ -3,6 +3,7 @@ package remind_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log"
@@ -123,6 +124,56 @@ func TestRemindInConversation(t *testing.T) {
 	coming, came, _ := strings.Cut(got, "Reminders that came already:\n")
 	if !strings.Contains(coming, "pack lunch") || strings.Contains(coming, "cup of water") || !strings.Contains(came, "pack lunch") || !strings.Contains(came, "drink a cup of water") {
 		t.Errorf("got %q", got)
+	}
+}
+
+// What a model writes is what the person reads. A question or a message comes without a label, and a task with one.
+func TestRemindWords(t *testing.T) {
+	now := time.Now()
+	for name, tc := range map[string]struct {
+		text, when, kind, words string
+		more                    []string
+		after                   time.Duration
+		comes, listed           string
+	}{
+		"a question":              {"after two minutes, ask me are you hungry?", "after two minutes", "message", "Are you hungry?", nil, 2 * time.Minute, "Are you hungry?", "Are you hungry? Undo"},
+		"a message":               {"tell me in 1 minute: well done", "in 1 minute", "message", "Well done", nil, time.Minute, "Well done", "Well done. Undo"},
+		"a task":                  {"remind me in an hour to call the bank", "in an hour", "task", "call the bank", nil, time.Hour, "Reminder: call the bank", "call the bank. Undo"},
+		"a time that it left out": {"remind me in an hour to call the bank", "", "task", "call the bank", nil, time.Hour, "Reminder: call the bank", "call the bank. Undo"},
+		"a time that came later":  {"remind me to call the bank", "", "task", "call the bank", []string{"in an hour"}, time.Hour, "Reminder: call the bank", "call the bank. Undo"},
+		"no words":                {"remind me in an hour to call the bank", "in an hour", "message", " ", nil, time.Hour, "Reminder: call the bank", "call the bank. Undo"},
+	} {
+		s := &remindtest.FakeStore{}
+		args, _ := json.Marshal(map[string]any{"when": tc.when, "kind": tc.kind, "words": tc.words, "rest": ""})
+		call := core.Call{By: core.ByModel, Args: args, Text: tc.text, More: tc.more, At: now}
+		if o := coretest.Tool(t, remind.Remind{Store: s}, call); !o.Enough || o.Undo != "/cancel_1" || !strings.HasPrefix(o.Text, "I'll remind you to") {
+			t.Errorf("%s: got %+v", name, o)
+		}
+		all, _ := s.Reminders(t.Context())
+		if got := all[0].At.Sub(now); got < tc.after-time.Minute || got > tc.after+time.Minute {
+			t.Errorf("%s: it comes after %v, want %v", name, got, tc.after)
+		}
+		if o, _ := (remind.List{Store: s}).Run(t.Context(), core.Call{}); !strings.Contains(o.Text, ": "+tc.listed+": /cancel_1") {
+			t.Errorf("%s: the list is %q", name, o.Text)
+		}
+		all[0].At = time.Now().Add(-time.Second)
+		s.ChangeReminder(t.Context(), all[0])
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
+		came := ""
+		remind.NewWorker(s, remind.NewTimer(), func(_ context.Context, _, text string) (string, error) { came += text; return "", nil }).Run(ctx)
+		cancel()
+		if came != tc.comes {
+			t.Errorf("%s: got %q, want %q", name, came, tc.comes)
+		}
+	}
+	both := core.Call{By: core.ByModel, Args: json.RawMessage(`{"when":"in an hour","kind":"task","words":"call the bank","rest":"is the disk full?"}`), Text: "remind me in an hour to call the bank, and is the disk full?", At: now}
+	if o := coretest.Tool(t, remind.Remind{Store: &remindtest.FakeStore{}}, both); o.Enough || !strings.Contains(o.Aside, "only the rest") {
+		t.Errorf("the message asks for more: got %+v", o)
+	}
+	never := core.Call{By: core.ByModel, Args: json.RawMessage(`{"when":"","kind":"task","words":"call the bank","rest":""}`), Text: "remind me to call the bank", At: now}
+	var question core.Unclear
+	if _, err := (remind.Remind{}).Check(t.Context(), never); !errors.As(err, &question) {
+		t.Errorf("no time anywhere: got %v", err)
 	}
 }
 

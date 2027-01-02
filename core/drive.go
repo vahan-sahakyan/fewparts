@@ -253,6 +253,7 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 		}
 
 		news = false
+		enough, settled := 0, 0 // the calls of this step that answer the message, and those that need no more words
 	calls:
 		for i, call := range m.Calls {
 			approved := step == 0 && yes != nil
@@ -290,6 +291,7 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 					continue
 				}
 				if call, instead = a.toKeep(ctx, tool, call, &in, &marked); instead != "" {
+					settled++
 					a.called(call, "skipped", instead)
 					tell(instead, false)
 					continue
@@ -343,6 +345,9 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 				return a.talk.end(strings.TrimSpace(question+"\n\n"+outcome.Text)) + receipt(), false, nil
 			}
 			ran = append(ran, call.Tool)
+			if outcome.Enough {
+				enough, settled = enough+1, settled+1
+			}
 			if call.Tool == (help{}).About().Name && !lists { // the model looked up something about itself, and nobody asked for the list
 				outcome.Quiet = true
 			}
@@ -375,7 +380,7 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 					shown = append(shown, head+text)
 				}
 			}
-			if outcome.Final && outcome.Brief == "" && !outcome.Quiet && !a.named(call.Tool).About().Outside { // the rules say it too, but that was long ago
+			if outcome.Final && outcome.Brief == "" && !outcome.Quiet && !outcome.Enough && !a.named(call.Tool).About().Outside { // the rules say it too, but that was long ago
 				a.talk.note("\n(From the program: the person has this above your words. Don't write it again. Answer in a sentence or two.)")
 			}
 			if why := put(refusals, call.Tool); why != "" {
@@ -388,6 +393,14 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 				a.talk.note("\n(From the program: the person sees only a part of this. Say what matters in the rest.)")
 			}
 			a.charted(outcome)
+		}
+		if open := slices.ContainsFunc(refusals, func(r refusal) bool { return !r.again }); enough > 0 && settled == len(m.Calls) && !open && len(a.raw) == 0 {
+			if enough == len(shown) { // nothing else stands there, so nobody has to know which tool it is from
+				for i, text := range shown {
+					_, shown[i], _ = strings.Cut(text, "\n")
+				}
+			}
+			return end("", nil) + receipt() + a.cut() + a.changed(), false, nil
 		}
 	}
 	return end(fmt.Sprintf("I stopped after %d steps without an answer. Try to ask in another way.", maxSteps), nil) + receipt(), false, nil

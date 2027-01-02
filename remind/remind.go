@@ -20,6 +20,7 @@ import (
 type Reminder struct {
 	ID     int64
 	Text   string
+	Plain  bool      // the Text is a question or a message, and comes as it is. Otherwise it is something to do, and comes as a reminder of that
 	At     time.Time // when it comes next. Zero: it is over
 	Repeat Repeat
 	Last   time.Time // when the person got it last. Zero: not yet
@@ -46,7 +47,12 @@ func (Remind) About() core.About {
 		Name: "remind",
 		Does: core.Adds,
 		What: "Remind the person of something at a time they name, once or every day, week or month.",
-		Args: json.RawMessage(`{"type":"object","properties":{"text":{"type":"string","description":"One sentence with the time and what it is about, like: remind me tomorrow at 9 to call mom. Leave it out to use the person's message"}}}`),
+		Args: json.RawMessage(`{"type":"object","properties":{` +
+			`"when":{"type":"string","description":"The time in the person's words, like: in two hours, tomorrow at 9, every weekday at 8:15. Empty if they named none"},` +
+			`"kind":{"type":"string","enum":["task","message"],"description":"task: something the person has to do. message: a question for the person, or words that you should say to them"},` +
+			`"words":{"type":"string","description":"What the person reads when the time comes, without the time. For a task, only what to do, like: call mom. For a message, the finished words, spoken to the person, with spelling and punctuation put right. So \"ask me if I slept well\" becomes: Did you sleep well?"},` +
+			`"rest":{"type":"string","description":"What else this message asks for, apart from reminders, like a question about another thing. Empty if it asks for nothing else"}},` +
+			`"required":["when","kind","words","rest"]}`),
 		Starts: []string{"remind me", "wake me up", "wake me", "set a reminder", "set me a reminder", "set an alarm", "set a timer",
 			"հիշեցրու ինձ", "հիշեցրու", "напомни мне", "напомни"},
 		Examples: []string{"I have to call the bank on Monday at ten, tell me then", "ping me in an hour", "wake me up at seven",
@@ -89,11 +95,41 @@ func (r Remind) Run(ctx context.Context, c core.Call) (core.Outcome, error) {
 		r.Changed()
 	}
 	undo := fmt.Sprintf("/cancel_%d", id)
-	return core.Outcome{Text: fmt.Sprintf("I'll remind you %s: %s\nUndo: %s", n.when(time.Now()), n.Text, undo), Final: true, Undo: undo}, err
+	o := core.Outcome{Text: fmt.Sprintf("I'll remind you %s: %s\nUndo: %s", n.when(time.Now()), n.Text, undo), Final: true, Undo: undo}
+	if rest := fields(c).Rest; rest != nil {
+		if o.Enough = strings.TrimSpace(*rest) == ""; !o.Enough {
+			o.Aside = "The person knows about the reminder now, so leave it out. Answer only the rest of their message."
+		}
+	}
+	return o, err
+}
+
+// args is what a model fills in. The time stays in the person's words, because code reads that better.
+type args struct {
+	When, Kind, Words string
+	Rest              *string // nil if the model left it out
+}
+
+func fields(c core.Call) (a args) {
+	if c.By == core.ByModel {
+		json.Unmarshal(c.Args, &a) // they fit About.Args
+	}
+	return a
 }
 
 // read counts from when the message was written.
 func read(c core.Call) (r Reminder, err error) {
+	if a := fields(c); strings.TrimSpace(a.Words) != "" {
+		if r.Text, r.Plain = strings.TrimSpace(a.Words), a.Kind == "message"; utf8.RuneCountInString(r.Text) > core.MaxText {
+			return r, core.ErrTooLong
+		}
+		if r.At, r.Repeat, err = When(c.At, a.When, c.More...); err != nil { // the model may have left out a part of the time
+			if at, repeat, own := When(c.At, c.Text, c.More...); own == nil {
+				return Reminder{Text: r.Text, Plain: r.Plain, At: at, Repeat: repeat}, nil
+			}
+		}
+		return r, err
+	}
 	if strings.TrimSpace(c.Text) == "" {
 		return r, core.ErrEmpty
 	}
@@ -158,7 +194,7 @@ func (l List) Run(ctx context.Context, _ core.Call) (core.Outcome, error) {
 			late = ", but I couldn't reach you yet"
 		}
 		if !r.At.IsZero() {
-			text += fmt.Sprintf("\n%s%s: %s. Undo: /cancel_%d", capital(r.when(now)), late, r.Text, r.ID)
+			text += fmt.Sprintf("\n%s%s: %s Undo: /cancel_%d", capital(r.when(now)), late, ended(r.Text), r.ID)
 		}
 	}
 	if text == "" {
@@ -177,6 +213,14 @@ func (l List) Run(ctx context.Context, _ core.Call) (core.Outcome, error) {
 		}
 	}
 	return core.Outcome{Text: text, Final: true}, nil
+}
+
+// ended puts a full stop behind a text, if it has no end of its own.
+func ended(text string) string {
+	if strings.ContainsAny(text[max(0, len(text)-1):], ".!?") {
+		return text
+	}
+	return text + "."
 }
 
 func capital(text string) string { return strings.ToUpper(text[:1]) + text[1:] }

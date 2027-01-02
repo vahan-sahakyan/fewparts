@@ -218,13 +218,14 @@ func (u Unclear) Error() string { return string(u) }
 // Outcome is what a tool has to say. If it is Final, the person gets it as it is.
 // Otherwise the model gets it, and answers with it.
 type Outcome struct {
-	Text  string
-	Final bool
-	Brief string // what the person gets in place of a long Text, if a model called the tool and read all of it
-	Saved int64  // the ID of an item that this put into memory, if any
-	Gone  Item   // what this took out of memory, if anything
-	Quiet bool   // the person gets the Text only if nothing else comes, like an answer. For a look that found nothing
-	Aside string // a word about it for the model alone, which the person doesn't see
+	Text   string
+	Final  bool
+	Brief  string // what the person gets in place of a long Text, if a model called the tool and read all of it
+	Saved  int64  // the ID of an item that this put into memory, if any
+	Gone   Item   // what this took out of memory, if anything
+	Quiet  bool   // the person gets the Text only if nothing else comes, like an answer. For a look that found nothing
+	Enough bool   // the Text answers the whole message, if nothing else came up. So the model that called the tool writes nothing below it
+	Aside  string // a word about it for the model alone, which the person doesn't see
 
 	// Facts are the lines in a Text that the person doesn't get to see. If the answer uses one, it stands below it.
 	Facts []Fact

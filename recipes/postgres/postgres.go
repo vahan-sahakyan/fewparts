@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS reminders (
 	key    text   UNIQUE
 );
 ALTER TABLE reminders ADD COLUMN IF NOT EXISTS talk text NOT NULL DEFAULT '';
+ALTER TABLE reminders ADD COLUMN IF NOT EXISTS plain boolean NOT NULL DEFAULT false;
 ALTER TABLE items ADD COLUMN IF NOT EXISTS talk text NOT NULL DEFAULT '';
 CREATE TABLE IF NOT EXISTS talks (
 	id    text        PRIMARY KEY,
@@ -96,16 +97,16 @@ func null(t time.Time) *time.Time {
 }
 
 func (d *DB) AddReminder(ctx context.Context, r remind.Reminder) (id int64, err error) {
-	err = d.pool.QueryRow(ctx, `INSERT INTO reminders (text, at, repeat, last, talk, key) VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''))
-		ON CONFLICT (key) DO UPDATE SET key = excluded.key RETURNING id`, r.Text, null(r.At), string(r.Repeat), null(r.Last), r.Talk, r.Key).Scan(&id)
+	err = d.pool.QueryRow(ctx, `INSERT INTO reminders (text, plain, at, repeat, last, talk, key) VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''))
+		ON CONFLICT (key) DO UPDATE SET key = excluded.key RETURNING id`, r.Text, r.Plain, null(r.At), string(r.Repeat), null(r.Last), r.Talk, r.Key).Scan(&id)
 	return id, err
 }
 
 func (d *DB) Reminders(ctx context.Context) ([]remind.Reminder, error) {
-	rows, _ := d.pool.Query(ctx, "SELECT id, text, at, repeat, last, talk, COALESCE(key, '') FROM reminders") // CollectRows returns the error
+	rows, _ := d.pool.Query(ctx, "SELECT id, text, plain, at, repeat, last, talk, COALESCE(key, '') FROM reminders") // CollectRows returns the error
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (r remind.Reminder, err error) {
 		var at, last *time.Time
-		err = row.Scan(&r.ID, &r.Text, &at, &r.Repeat, &last, &r.Talk, &r.Key)
+		err = row.Scan(&r.ID, &r.Text, &r.Plain, &at, &r.Repeat, &last, &r.Talk, &r.Key)
 		if at != nil {
 			r.At = *at
 		}

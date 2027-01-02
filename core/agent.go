@@ -451,17 +451,36 @@ func (a *Agent) start(ctx context.Context, tool Tool, in Input, by By) (string, 
 	a.happened(ctx, in.said(), outcome, tool)
 	if wrong == nil && !outcome.Unclear {
 		a.talk.show(call, outcome)
-		a.printed("", outcome.Text, tool)
+		a.printed("", outcome, tool)
 		a.charted(outcome)
 	}
 	return outcome.Text, nil
 }
 
 // printed notes what of an answer is from outside.
-func (a *Agent) printed(head, text string, by Tool) {
-	if by.About().Outside {
-		a.raw = append(a.raw, output{head: head, text: text})
+func (a *Agent) printed(head string, o Outcome, by Tool) {
+	if about := by.About(); about.Outside {
+		a.raw = append(a.raw, output{head: head, text: cmp.Or(o.Brief, o.Text), failed: o.Failed, why: o.Why, by: about.Name})
 	}
+}
+
+// retried shortens what failed tries of a tool printed, when the next one waits for a yes. The newest says why that is
+// needed, and the others would only stand in front of the question.
+func (a *Agent) retried(tool string) {
+	var left []output
+	newest := true
+	for i := len(a.raw) - 1; i >= 0; i-- {
+		o := a.raw[i]
+		if o.by == tool && o.failed {
+			if !newest || o.why == "" {
+				continue
+			}
+			o.text, newest = o.why, false
+		}
+		left = append(left, o)
+	}
+	slices.Reverse(left)
+	a.raw = left
 }
 
 func (a *Agent) charted(o Outcome) {
@@ -614,7 +633,8 @@ func (a *Agent) use(ctx context.Context, tool Tool, call Call) (_ Outcome, wrong
 		}
 		return Outcome{}, wrong, nil
 	}
-	if w, ok := tool.(Allower); a.mustAsk(tool, call) && !(ok && w.Allowed(ctx, call)) {
+	w, ok := tool.(Allower)
+	if a.mustAsk(tool, call) && !(ok && w.Allowed(ctx, call)) {
 		a.offer = &offer{tool: tool, call: call, last: true}
 		a.called(call, "asked", would)
 		question := would + ". Should I?"
@@ -625,7 +645,7 @@ func (a *Agent) use(ctx context.Context, tool Tool, call Call) (_ Outcome, wrong
 		if call.By == ByModel && a.talk.reading() && (!tool.About().Outside || asksOnly(a.talk.turns[len(a.talk.turns)-1].said)) {
 			question = "I came to this after I had read the text above, so check that you want it.\n" + question
 		}
-		if _, ok := tool.(Allower); ok {
+		if ok && w.Allowable(call) {
 			return Outcome{Text: question + yesOrAlways, Final: true, Unclear: true}, nil, nil
 		}
 		return Outcome{Text: question + yesOrNo, Final: true, Unclear: true}, nil, nil
@@ -683,7 +703,7 @@ func (a *Agent) accept(ctx context.Context, yes Input) (string, error) {
 		}
 		return answer, err
 	}
-	if w, ok := was.tool.(Allower); ok && only(yes.Text, alwaysWords) {
+	if w, ok := was.tool.(Allower); ok && was.allows() && only(yes.Text, alwaysWords) {
 		if err := w.Allow(ctx, was.call); err != nil {
 			a.offer = was
 			return "", err
@@ -707,7 +727,7 @@ func (a *Agent) accept(ctx context.Context, yes Input) (string, error) {
 	outcome.Text = cmp.Or(outcome.Brief, outcome.Text)
 	a.happened(ctx, yes.Text, outcome, was.tool)
 	a.talk.show(was.call, outcome)
-	a.printed("", outcome.Text, was.tool)
+	a.printed("", outcome, was.tool)
 	return outcome.Text, nil
 }
 

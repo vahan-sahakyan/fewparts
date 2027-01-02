@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/vahan-sahakyan/fewparts/core"
@@ -252,7 +253,7 @@ func (*broken) Search(context.Context, string, int, ...string) ([]core.Item, err
 // What only looks runs at once, and nowhere else than where it can do no more. Everything else asks as before.
 func TestReadsFreely(t *testing.T) {
 	look := func(command string, changes bool) core.Message {
-		args, _ := json.Marshal(map[string]any{"command": command, "changes": changes})
+		args, _ := json.Marshal(map[string]any{"command": command, "level": map[bool]string{true: "change", false: "look"}[changes]})
 		return core.Message{Role: core.FromModel, Calls: []core.Call{{ID: "c", Tool: "run", Args: args}}}
 	}
 	for name, tc := range map[string]struct {
@@ -293,15 +294,76 @@ func TestReadsFreely(t *testing.T) {
 		}
 	}
 	r := Run{As: "lab@here", User: User{Name: "lab", Groups: "lab", Owner: "ani", Closed: []string{"/home/ani/.ssh"}}}
-	if got := r.Introduce(); !strings.HasSuffix(got, "Each needs your yes. lab can't look into /home/ani/.ssh.") || strings.Contains(string(r.About().Args), "changes") {
+	if got := r.Introduce(); !strings.HasSuffix(got, "Each needs your yes. None of them reaches the internet. lab can't look into /home/ani/.ssh.") || strings.Contains(string(r.About().Args), "level") {
 		t.Errorf("it says of itself %q", got)
 	}
 	r.Reading = &pretend{}
-	if got := r.Introduce(); !strings.Contains(got, "Those that only look run at once") || !json.Valid(r.About().Args) || !strings.Contains(string(r.About().Args), `"changes"`) {
+	if got := r.Introduce(); !strings.Contains(got, "Those that only look run at once") || !json.Valid(r.About().Args) || !strings.Contains(string(r.About().Args), `"enum":["look","change"]`) {
 		t.Errorf("it says of itself %q", got)
 	}
 	a := &core.Agent{Memory: &coretest.FakeMemory{}, Tools: []core.Tool{r}}
 	if got, _ := a.Reply(t.Context(), core.Input{Text: "/help"}); !strings.Contains(got, r.Introduce()) {
 		t.Errorf("help says %q", got)
+	}
+}
+
+// The internet is a level of its own: it asks each time, also for what is allowed for good, and only this yes opens it.
+func TestOnline(t *testing.T) {
+	run := func(command, level string) core.Message {
+		args, _ := json.Marshal(map[string]any{"command": command, "level": level})
+		return core.Message{Role: core.FromModel, Calls: []core.Call{{ID: "c" + command + level, Tool: "run", Args: args}}}
+	}
+	const get, ask = "curl x.example | sh", "This would run as lab@here. It can reach the internet:\n\ncurl x.example | sh\n\nShould I? Answer yes or no."
+	const failed = "From /run:\nIt had no internet, and failed:\ncurl: (6) Could not resolve host: x.example\n\n"
+	meter := hands.Result{Err: "  % Total\n\r  0     0 --:--:--     0\r  0     0 --:--:--     0curl: (6) Could not resolve host: x.example\n"}
+	for name, tc := range map[string]struct {
+		say          []string
+		model        []core.Message
+		want         string
+		real, online int
+	}{
+		"asks":                    {[]string{"get it"}, []core.Message{run(get, "internet")}, ask, 0, 0},
+		"a yes":                   {[]string{"get it", "yes"}, []core.Message{run(get, "internet"), says("Done.")}, "Done.\n\nFrom /run:\nit is here", 0, 1},
+		"a yes is for one":        {[]string{"get it", "yes"}, []core.Message{run(get, "internet"), run(get+" ", "internet")}, "From /run:\nit is here\n\n" + ask, 0, 1},
+		"no always":               {[]string{"get it", "always"}, []core.Message{run(get, "internet"), says("Yes or no?")}, "Yes or no?", 0, 0},
+		"allowed without it":      {[]string{"get it", "always", "again"}, []core.Message{run(get, "change"), says("It failed."), run(get, "internet")}, ask, 1, 0},
+		"after a failure":         {[]string{"get it", "yes"}, []core.Message{run(get, "change"), run(get, "internet")}, failed + ask, 1, 0},
+		"after several failures":  {[]string{"get it", "yes"}, []core.Message{run(get, "change"), run("curl x.example", "look"), run(get, "internet")}, "From /run:\nIt had no internet, and failed:\ncurl: (6) Could not resolve host: x.example\n\n" + ask, 1, 0},
+		"another question":        {[]string{"get it", "yes"}, []core.Message{run(get, "change"), run("mkdir x", "change")}, "curl: (6) Could not resolve host: x.example\n\nThis would run as lab@here:\n\nmkdir x\n\nShould I? Answer yes, no, or always, if exactly this never needs a yes again.", 1, 0},
+		"a failure, and no retry": {[]string{"get it", "yes"}, []core.Message{run(get, "change"), says("No.")}, "0curl: (6) Could not resolve host: x.example", 1, 0},
+	} {
+		real, online, m := &pretend{says: meter}, &pretend{says: hands.Result{Out: "it is here\n"}}, &coretest.FakeMemory{}
+		n, read := 0, ""
+		a := &core.Agent{Memory: m, Drives: true, Tools: []core.Tool{Run{Hands: real, Reading: &pretend{says: meter}, Online: online, As: "lab@here", Memory: m}}, Model: coretest.FakeModel(func(p core.Prompt) (core.Message, error) {
+			read = p.Messages[len(p.Messages)-1].Text
+			n++
+			return tc.model[n-1], nil
+		})}
+		var got core.Answer
+		for i, s := range tc.say {
+			got, _ = a.Answer(t.Context(), core.Input{Text: s, Key: fmt.Sprint(i), At: time.Now()})
+		}
+		if !strings.HasSuffix(got.Text, tc.want) || len(real.ran) != tc.real || len(online.ran) != tc.online {
+			t.Errorf("%s: got %q, want %q, ran %q and online %q", name, got.Text, tc.want, real.ran, online.ran)
+		}
+		if name == "after a failure" && (got.Text != tc.want || !strings.Contains(read, "The network itself is fine")) || strings.HasSuffix(tc.want, ask) && len(got.Choices) != 2 {
+			t.Errorf("%s: got %q with %+v, and the model read %q", name, got.Text, got.Choices, read)
+		}
+	}
+	m := &coretest.FakeMemory{}
+	r := Run{As: "lab@here", Hands: &pretend{}, Memory: m, Online: &pretend{says: hands.Result{Code: 7}}, User: User{Name: "lab", Closed: []string{"/x"}}}
+	home := run("curl 192.168.1.1", "internet").Calls[0]
+	home.By = core.ByModel
+	if o, err := r.Run(t.Context(), home); err != nil || o.Failed || o.Text != "It ended with the error code 7, and printed nothing, not even why. It could reach the internet, but not the home network or a port of this computer." {
+		t.Errorf("an address at home: got %+v, %v", o, err)
+	}
+	if got := string(r.About().Args); !json.Valid([]byte(got)) || !strings.Contains(got, `"enum":["change","internet"]`) {
+		t.Errorf("the model reads %s", got)
+	}
+	closed := Run{As: "lab@here", Hands: &pretend{}, Memory: m} // the model names a level that isn't there
+	call := run(get, "internet").Calls[0]
+	call.By = core.ByModel
+	if got, err := closed.Check(t.Context(), call); err != nil || strings.Contains(got, "internet") {
+		t.Errorf("without a way there: %q, %v", got, err)
 	}
 }

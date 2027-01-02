@@ -174,7 +174,12 @@ type Fitter interface{ Fits(text string) bool }
 type Allower interface {
 	Allowed(context.Context, Call) bool
 	Allow(context.Context, Call) error
+	Allowable(Call) bool // whether "always" is an answer to this one
 }
+
+// Retrier is a Tool that can tell whether a call makes up for failed ones. While it waits for a yes, the person sees only
+// Outcome.Why of the newest one.
+type Retrier interface{ Retries(Call) bool }
 
 // Wanter is a Tool that can tell from the person's own words, in Call.Text or Call.Earlier, that they want exactly this call.
 // Then nobody has to ask them again, also if the model has read text from Outside before.
@@ -224,6 +229,8 @@ type Outcome struct {
 	Saved  int64  // the ID of an item that this put into memory, if any
 	Gone   Item   // what this took out of memory, if anything
 	Quiet  bool   // the person gets the Text only if nothing else comes, like an answer. For a look that found nothing
+	Failed bool   // the try failed
+	Why    string // what is left of the Text then, while the next try waits for a yes, see Retrier. Empty: nothing
 	Enough bool   // the Text answers the whole message, if nothing else came up. So the model that called the tool writes nothing below it
 	Aside  string // a word about it for the model alone, which the person doesn't see
 

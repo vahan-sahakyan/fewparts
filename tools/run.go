@@ -25,6 +25,50 @@ type Run struct {
 	// Reading is for commands that only look. It is a place where they can't do more, so they don't need a yes.
 	// Where there is none, it is nil, and every command needs one. See hands.FindReading.
 	Reading hands.Hands
+
+	// Online is for commands that need the internet. Each of them needs its own yes. Where there is none, it is nil, and no
+	// command gets there. See hands.FindOnline.
+	Online hands.Hands
+}
+
+// Level is how far a command may go. The model names it, and the system holds the command to it.
+const (
+	look     = "look"
+	change   = "change"
+	internet = "internet"
+)
+
+// level is the one that the model named. Without a name, it is the narrowest. What the person typed is a change.
+func (r Run) level(c core.Call) string {
+	if c.By != core.ByModel {
+		return change
+	}
+	var args struct{ Level string }
+	json.Unmarshal(c.Args, &args)
+	switch {
+	case args.Level == internet && r.Online != nil:
+		return internet
+	case args.Level == look || args.Level == "" && r.Reading != nil:
+		return look
+	}
+	return change
+}
+
+// levels describes them for the model, if there is more than one.
+func (r Run) levels() string {
+	var names, about []string
+	if r.Reading != nil {
+		names, about = append(names, look), append(about, "look: it only looks at files and processes. It runs at once, and can change nothing and reach no network and no service")
+	}
+	names, about = append(names, change), append(about, "change: it changes, starts or stops something here, or needs a service. It has no internet. The person is asked first")
+	if r.Online != nil {
+		names, about = append(names, internet), append(about, "internet: it downloads or sends something, like curl, git clone or an installer. The person is asked first")
+	}
+	if len(names) == 1 {
+		return ""
+	}
+	field, _ := json.Marshal(map[string]any{"type": "string", "enum": names, "description": strings.Join(about, ". ") + ". None of them reaches the home network or a port of this computer. Without it: " + names[0]})
+	return `,"level":` + string(field)
 }
 
 // User is what a model has to know about the one who runs its commands. Without that, it takes a closed door for an
@@ -89,12 +133,8 @@ const (
 
 func (r Run) About() core.About {
 	line, _ := json.Marshal("For bash. " + r.User.about() + ". It has 60 seconds, and nobody can type into it. Start nothing in the background")
-	changes := ""
-	if r.Reading != nil {
-		changes = `,"changes":{"type":"boolean","description":"true if it has to change, start or stop something, or needs the network or a service. Then the person is asked first. Without it, the command runs at once, but can only look at files and processes"}`
-	}
 	return core.About{Name: "run", What: "Run a command line on this computer, and read what it prints. Only if no other tool can do it.",
-		Args: json.RawMessage(`{"type":"object","properties":{"command":{"type":"string","description":` + string(line) + `}` + changes + `},"required":["command"]}`),
+		Args: json.RawMessage(`{"type":"object","properties":{"command":{"type":"string","description":` + string(line) + `}` + r.levels() + `},"required":["command"]}`),
 		Does: core.Changes, Outside: true}
 }
 
@@ -108,6 +148,11 @@ func (r Run) Introduce() string {
 		text += ". Those that only look run at once, and can change nothing and reach no network. All others need your yes."
 	} else {
 		text += ". Each needs your yes."
+	}
+	if r.Online != nil {
+		text += " One that needs the internet says so when it asks, and the yes counts for that one alone. The home network stays closed for it."
+	} else {
+		text += " None of them reaches the internet."
 	}
 	if closed := r.User.closed(12); closed != "" {
 		text += " " + closed + "."
@@ -126,9 +171,7 @@ func (Run) command(c core.Call) string {
 
 // looks says whether a command runs where it can only look. What the person typed or has allowed for good does not.
 func (r Run) looks(ctx context.Context, c core.Call) bool {
-	var args struct{ Changes bool }
-	json.Unmarshal(c.Args, &args)
-	return r.Reading != nil && c.By == core.ByModel && !args.Changes && !r.always(ctx, c)
+	return r.Reading != nil && r.level(c) == look && !r.always(ctx, c)
 }
 
 func (r Run) Check(_ context.Context, c core.Call) (string, error) {
@@ -144,13 +187,18 @@ func (r Run) Check(_ context.Context, c core.Call) (string, error) {
 			return "", fmt.Errorf("there is a sign in it that nobody can see, %U", c)
 		}
 	}
+	if r.level(c) == internet {
+		return "This would run as " + r.As + ". It can reach the internet:\n\n" + line + "\n", nil
+	}
 	return "This would run as " + r.As + ":\n\n" + line + "\n", nil
 }
 
 func (r Run) Run(ctx context.Context, c core.Call) (core.Outcome, error) {
-	where, looks := r.Hands, r.looks(ctx, c)
+	where, looks, online := r.Hands, r.looks(ctx, c), r.level(c) == internet
 	if looks {
 		where = r.Reading
+	} else if online {
+		where = r.Online
 	}
 	got, err := where.Run(ctx, "bash", "--norc", "-c", r.command(c)) // what stands in .bashrc is no part of what the person saw
 	if ctx.Err() != nil {
@@ -173,10 +221,25 @@ func (r Run) Run(ctx context.Context, c core.Call) (core.Outcome, error) {
 	case strings.TrimSpace(text) == "":
 		end = "It ran, and printed nothing." + r.User.unseen()
 	}
+	if online && end != "" && got.Code != 0 { // what it can't read is not why
+		end = strings.TrimSuffix(end, r.User.unseen()) + " It could reach the internet, but not the home network or a port of this computer."
+	}
 	o := core.Outcome{Text: strings.TrimSpace(text + "\n" + end), Final: true}
 	if looks { // nobody has seen this command before it ran
 		o.Text = "$ " + r.command(c) + "\n" + o.Text
-		o.Aside = `Nothing could be changed in this run, and it saw no network and no services. If the command needs that, call run again with "changes": true.`
+		o.Aside = `Nothing could be changed in this run, and it saw no internet and no services. If the command needs to change something or a service, call run again with "level": "change".`
+		if r.Online != nil {
+			o.Aside = strings.TrimSuffix(o.Aside, ".") + `, and if it needs the internet, with "level": "internet".`
+		}
+	}
+	failed := err != nil || got.Code != 0 || got.Err != "" && strings.TrimSpace(got.Out) == ""
+	if why := lastLine(got.Err); failed && !online {
+		if o.Failed = true; why != "" {
+			o.Why = "It had no internet, and failed:\n" + why
+		}
+	}
+	if c.By == core.ByModel && (failed || got.Err != "") {
+		o.Aside = strings.TrimSpace(o.Aside + " " + r.shut(looks, online))
 	}
 	if short := ends(o.Text); short != o.Text {
 		if o.Brief = short; c.By != core.ByModel {
@@ -184,6 +247,41 @@ func (r Run) Run(ctx context.Context, c core.Call) (core.Outcome, error) {
 		}
 	}
 	return o, nil
+}
+
+// shut is what a model has to know about a failure, or it takes a closed door for a broken network.
+func (r Run) shut(looks, online bool) string {
+	if online {
+		return "This command could reach the internet, but never the home network or a port of this computer, on purpose. If it was for one of those, say that commands can't get there. Don't say that nothing answers there."
+	}
+	text := "This command had no network at all, on purpose. The network itself is fine, and a failed connection says nothing about the other side."
+	switch {
+	case r.Online == nil:
+		text += " If it failed because of that, say that commands here have no internet."
+	case looks:
+		text += " If it was for an address at home or a port of this computer, no command can get there, so say that."
+	default:
+		text += ` If it failed because of that, call run again at once, with the same command and "level": "internet". The program asks the person, so don't ask them yourself.`
+	}
+	return text
+}
+
+// Retries is true for the internet, because what failed before had none.
+func (r Run) Retries(c core.Call) bool { return r.level(c) == internet }
+
+// lastLine is where a program mostly says why it failed. Behind a progress line, which begins again and again, it starts
+// with the first letter.
+func lastLine(text string) string {
+	lines := strings.Split(strings.TrimSpace(text), "\n")
+	last := lines[len(lines)-1]
+	if i := strings.LastIndexByte(last, '\r'); i >= 0 {
+		last = strings.TrimLeftFunc(last[i:], func(r rune) bool { return !unicode.IsLetter(r) })
+	}
+	r := []rune(plain(last))
+	if len(r) > 300 {
+		return string(r[:300]) + " ..."
+	}
+	return string(r)
 }
 
 func eachPlain(text string) string {
@@ -221,9 +319,13 @@ func ends(text string) string {
 }
 
 // Allowed says whether a command needs no yes: because it can only look, or because the person has allowed it for good.
+// That was never for the internet.
 func (r Run) Allowed(ctx context.Context, c core.Call) bool {
-	return r.looks(ctx, c) || r.always(ctx, c)
+	return r.Allowable(c) && (r.looks(ctx, c) || r.always(ctx, c))
 }
+
+// Allowable is about "always". A command for the internet runs what others can change at any time, so each needs its own yes.
+func (r Run) Allowable(c core.Call) bool { return r.level(c) != internet }
 
 // always says whether the person has allowed exactly this command for good, letter by letter. If memory can't say it, nobody has.
 func (r Run) always(ctx context.Context, c core.Call) bool {

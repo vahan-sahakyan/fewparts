@@ -341,6 +341,9 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 			if outcome.Unclear { // it is a question for the person, and their answer goes on from there
 				a.result(call, "The program asked the person: "+outcome.Text, false)
 				quiet = nil
+				if r, ok := a.named(call.Tool).(Retrier); ok && r.Retries(call) {
+					a.retried(call.Tool)
+				}
 				question := end("", m.Calls[i+1:])
 				return a.talk.end(strings.TrimSpace(question+"\n\n"+outcome.Text)) + receipt(), false, nil
 			}
@@ -375,7 +378,7 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 				a.talk.show(call, outcome)
 				head, text := "From /"+call.Tool+":\n", cmp.Or(outcome.Brief, outcome.Text)
 				if tool := a.named(call.Tool); tool.About().Outside {
-					a.printed(head, text, tool)
+					a.printed(head, outcome, tool)
 				} else {
 					shown = append(shown, head+text)
 				}

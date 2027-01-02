@@ -1059,6 +1059,7 @@ func (w *wipe) Run(_ context.Context, c core.Call) (core.Outcome, error) {
 	return core.Outcome{Text: "It is clean.", Final: true}, nil
 }
 func (w *wipe) Allowed(_ context.Context, c core.Call) bool { return w.allowed == c.Text }
+func (w *wipe) Allowable(core.Call) bool                    { return true }
 func (w *wipe) Allow(_ context.Context, c core.Call) error  { w.allowed = c.Text; return nil }
 
 const question = "This would run:\n\nwipe the kitchen\n\nShould I?"

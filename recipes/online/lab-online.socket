@@ -1,0 +1,13 @@
+[Unit]
+Description=Commands of lab that may reach the internet
+
+[Socket]
+ListenStream=/run/lab-online.sock
+# The user of fewparts, and nobody else. If lab could open it, each of its commands could reach the internet.
+SocketUser=ME
+SocketMode=0600
+Accept=yes
+MaxConnections=2
+
+[Install]
+WantedBy=sockets.target

@@ -578,7 +578,7 @@ func (h *heard) Next(ctx context.Context, p core.Prompt) (core.Message, error) {
 		h.short++
 	}
 	for _, m := range p.Messages {
-		if m.Role == core.FromPerson && !strings.HasPrefix(m.Text, "(A remark") {
+		if m.Role == core.FromPerson && !strings.HasPrefix(m.Text, "<harness-note>") {
 			h.got = m.Text
 		}
 	}

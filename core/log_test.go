@@ -56,7 +56,7 @@ func TestLogsAll(t *testing.T) {
 	}
 	want := []string{
 		`{"model":"big","wrote":"I've set it."}`, // which nobody gets to see otherwise
-		`{"remark":"(A remark from the program. The person sees neither this nor your answer above. You wrote \"I've set it.\", but no tool did that. Call the tool now, or answer the message of the person again, without that.)"}`,
+		`{"remark":"The person did not get your answer. You wrote \"I've set it.\", but no tool did that. Call the tool now, or answer the message of the person again, without that."}`,
 		`{"model":"big","calls":[{"tool":"wake","args":{}},{"tool":"fly","args":"seven"}]}`,
 		`{"tool":"wake","by":"model","how":"refused","said":"\"when\" is missing"}`,
 		`{"tool":"fly","by":"model","how":"refused","said":"there is no such tool"}`,

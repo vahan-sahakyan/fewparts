@@ -98,7 +98,7 @@ func (t *talk) seen(but string) (all []Seen) {
 				}
 			case m.Role == FromTool:
 				c := calls[m.ID]
-				_, text, _ := strings.Cut(m.Text, "\n") // the first line repeats the call
+				_, text, _ := strings.Cut(notes.ReplaceAllString(m.Text, ""), "\n") // the first line repeats the call, and a note the answer
 				if c.Tool != but {
 					all = append(all, Seen{Text: text, Tool: c.Tool, Asked: string(c.Args)})
 				}

@@ -200,7 +200,7 @@ func (f Find) Run(ctx context.Context, c core.Call) (core.Outcome, error) {
 		return q.Since != "" && day < q.Since || q.Until != "" && day > q.Until
 	})
 	if len(found) == 0 {
-		return core.Outcome{Text: "Nothing in memory about that.", Final: true}, nil
+		return core.Outcome{Text: "Nothing in memory about that.", Final: true, Quiet: true}, nil
 	}
 	for n, i := range found {
 		if i.Kind == core.Said && i.Elsewhere(c.Talk) {

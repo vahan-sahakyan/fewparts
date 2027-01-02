@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -33,8 +34,8 @@ func (Chart) About() core.About {
 		Args: json.RawMessage(`{"type":"object","properties":{` +
 			`"kind":{"type":"string","enum":["bars","line"],"description":"line only for steps in time"},` +
 			`"title":{"type":"string","description":"At most 50 characters"},` +
-			`"data":{"type":"string","description":"CSV with a header, one row for each bar or point, at most 20, like:\nfolder,size\nmusic,1.2G\nphotos,800M\nCopy each number with its unit as it stands there. Let a command add up, count and sort"},` +
-			`"unit":{"type":"string","description":"Only if the numbers have none, like km"}},"required":["kind","title","data"]}`),
+			`"data":{"type":"string","description":"CSV with a header, one row for each bar or point, at most 20, like:\nfolder,size\nmusic,1.2G\nphotos,800M\nCopy each number with its unit as it stands there, also if the units differ. Never convert: the program turns miles into km by itself. Let a command add up, count and sort"},` +
+			`"unit":{"type":"string","description":"Only if the numbers have none, or km to get miles as km"}},"required":["kind","title","data"]}`),
 		Does: core.Looks, Verbs: []string{"drawn", "drew", "plotted", "charted"}}
 }
 
@@ -51,7 +52,38 @@ func (t Chart) Run(_ context.Context, c core.Call) (core.Outcome, error) {
 	if c.By != core.ByModel {
 		return core.Outcome{Text: chart.Words(), Final: true, Chart: &chart}, nil
 	}
-	return core.Outcome{Text: "It is done. The person sees the chart below your answer. Say in a sentence what it shows, and don't list the numbers again.", Chart: &chart}, nil
+	return core.Outcome{Text: "It is done. The person sees the chart below your answer. Say in a sentence what it shows, and don't list the numbers again." + tells(chart), Chart: &chart}, nil
+}
+
+// tells is what a model easily gets wrong about a chart: it compares badly.
+func tells(c core.Chart) (text string) {
+	for i, name := range c.Names {
+		most, least := c.Rows[0].Values[i], c.Rows[0].Values[i]
+		for _, r := range c.Rows {
+			most, least = max(most, r.Values[i]), min(least, r.Values[i])
+		}
+		if name != "" && len(c.Names) > 1 {
+			text += " In " + name + ":"
+		}
+		if most == least {
+			text += " All are the same."
+			continue
+		}
+		with := func(value float64) string {
+			var all []string
+			for _, r := range c.Rows {
+				if r.Values[i] == value {
+					all = append(all, r.Label)
+				}
+			}
+			return some(all) + " (" + strings.TrimSpace(core.Number(value)+" "+c.Unit) + ")"
+		}
+		text += " The highest is " + with(most) + ", and the lowest is " + with(least) + "."
+	}
+	if c.Note != "" {
+		text += " Below the chart stands: " + c.Note
+	}
+	return text
 }
 
 // chart reads a call. What the person types behind the slash is only the data.
@@ -66,6 +98,11 @@ func (Chart) chart(c core.Call) (chart core.Chart, err error) {
 		return chart, fmt.Errorf("the title needs 1 to %d characters", maxTitle)
 	}
 	names, rows, err := table(args.Data)
+	if form := (misshapen{}); errors.As(err, &form) && c.By == core.ByModel { // "4,guess,14700" has a worse fault than its form
+		if err := vouch(rows, c.Seen); err != nil {
+			return chart, err
+		}
+	}
 	if err != nil {
 		return chart, err
 	}
@@ -85,7 +122,13 @@ func (Chart) chart(c core.Call) (chart core.Chart, err error) {
 			return chart, err
 		}
 	}
-	chart.Unit, err = oneUnit(rows, unitName(strings.TrimSpace(args.Unit)))
+	before := make([][]amount, len(rows))
+	for i, r := range rows {
+		before[i] = append(before[i], r.values...)
+	}
+	if chart.Unit, err = oneUnit(rows, unitName(strings.TrimSpace(args.Unit))); err == nil && chart.Unit == "km" {
+		chart.Note = fromMiles(before)
+	}
 	for _, r := range rows {
 		row := core.Row{Label: r.label}
 		for _, v := range r.values {
@@ -99,6 +142,37 @@ func (Chart) chart(c core.Call) (chart core.Chart, err error) {
 type tableRow struct {
 	label  string
 	values []amount
+}
+
+// misshapen is a table with a row that has too many words. Its numbers are clear all the same, so they come along.
+type misshapen struct{ error }
+
+// loose reads such a row.
+func loose(cells []string, width int) (one tableRow, ok bool) {
+	var numbers []string
+	label := cells[0]
+	for _, cell := range cells[1:] {
+		if _, ok := readAmount(cell); !ok && !strings.ContainsAny(cell, "0123456789") {
+			label += " " + cell
+			continue
+		}
+		numbers = append(numbers, cell)
+	}
+	if all := strings.Join(numbers, ","); width == 2 && len(numbers) > 1 && thousands.MatchString(all) {
+		numbers = []string{all}
+	}
+	for _, cell := range numbers {
+		v, ok := readAmount(cell)
+		if all := amounts(cell); !ok && len(all) == 1 { // "14700 (guess)"
+			v, ok = all[0], true
+		}
+		if !ok {
+			return one, false
+		}
+		one.values = append(one.values, v)
+	}
+	one.label = shown(label)
+	return one, len(numbers) == width-1
 }
 
 // table reads CSV. The first row is a header if no number stands in it behind the first column.
@@ -154,8 +228,17 @@ func table(text string) (names []string, rows []tableRow, err error) {
 		labels[name] = true
 	}
 	clear(labels)
+	var form error
 	for _, cells := range all {
 		one := tableRow{label: shown(cells[0])}
+		if len(cells) != width || slices.ContainsFunc(cells[1:], func(c string) bool { _, ok := readAmount(c); return !ok }) {
+			if clear, ok := loose(cells, width); ok {
+				if rows = append(rows, clear); form == nil {
+					form = misshapen{fmt.Errorf("the row %q has more than a name and its numbers. Put all words into the name, without a comma", strings.Join(cells, ","))}
+				}
+				continue
+			}
+		}
 		switch {
 		case len(cells) != width:
 			return nil, nil, fmt.Errorf("the row %q has %d cells in place of %d. Write numbers without commas, and a value in every cell", strings.Join(cells, ","), len(cells), width)
@@ -174,7 +257,7 @@ func table(text string) (names []string, rows []tableRow, err error) {
 		}
 		rows = append(rows, one)
 	}
-	return names, rows, nil
+	return names, rows, form
 }
 
 var thousands = regexp.MustCompile(`^\s*\p{Sc}?\s*[-−]?[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]+)?\s*(?:\p{Sc}|\pL+)?\s*$`)
@@ -197,16 +280,17 @@ func vouch(rows []tableRow, seen []core.Seen) error {
 	var texts []seenText
 	for _, s := range seen {
 		// A command like printf "a 5" prints what the model made up. If all numbers stand in the command, it is no source.
-		wrote := breaks.Replace(s.Asked)
+		wrote := unglued(breaks.Replace(s.Asked))
 		if asked := append(amounts(wrote), whole(wrote, false)...); !every(rows, func(a amount) bool { return a.in(asked) != nil }) {
 			texts = append(texts, readSeen(s.Text, s.Tool != "" && s.Tool != Read{}.About().Name))
 		}
 	}
 	var missing, swapped []string
+	converted := ""
 	for i := range rows {
 		for j := range rows[i].values {
 			v := &rows[i].values[j]
-			found, elsewhere := lookUp(*v, rows[i].label, texts)
+			found, elsewhere := lookUp(*v, rows[i].label, others(rows, i), texts)
 			switch {
 			case found != nil:
 				v.unit = found.unit
@@ -214,16 +298,49 @@ func vouch(rows []tableRow, seen []core.Seen) error {
 				swapped = append(swapped, v.text+" for "+rows[i].label)
 			default:
 				missing = append(missing, v.text)
+				if miles := inMiles(*v, texts); miles != "" && converted == "" {
+					converted = fmt.Sprintf(". %s comes from %s there. Don't convert: write %s in that row, and km as the unit. The program converts it, and says so below the chart", v.text, miles, miles)
+				}
 			}
 		}
 	}
 	switch {
 	case len(missing) > 0:
-		return fmt.Errorf("nobody wrote or printed these numbers here: %s. Look them up with a tool first, then copy them as they stand there, without adding up or converting. If no tool has them, say in words that you don't know them", some(missing))
+		return fmt.Errorf("a chart takes no guesses, and nobody wrote or printed these numbers here: %s. Look them up with a tool first, then copy them as they stand there, without adding up or converting. If no tool has them, say in words that you don't know them. If the person wants a guess, give it in words, and call it one%s", some(missing), converted)
 	case len(swapped) > 0:
 		return fmt.Errorf("these stand there beside another name or with another unit: %s. Copy each number from the line with its name", some(swapped))
 	}
 	return nil
+}
+
+// inMiles finds the miles that a model made its km from. It may have rounded, or taken 1.6.
+func inMiles(km amount, texts []seenText) string {
+	for _, text := range texts {
+		for _, line := range text {
+			for _, a := range line.numbers {
+				if is := a.value * kmInMile; a.unit == "mi" && is > 0 && km.unit != "mi" && math.Abs(km.value-is) <= is/100 {
+					return core.Number(a.value) + " mi"
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// fromMiles is the note for a chart in km. Each value is there as it was, so that the person can find it again.
+func fromMiles(rows [][]amount) string {
+	var all []string
+	for _, values := range rows {
+		for _, v := range values {
+			if v.unit == "mi" {
+				all = append(all, core.Number(v.value)+" mi = "+core.Number(rounded(v.value*kmInMile))+" km")
+			}
+		}
+	}
+	if len(all) == 0 {
+		return ""
+	}
+	return "Converted from miles: " + some(all) + "."
 }
 
 // breaks is for what stands in a command as a line break or a tab, and is a letter in front of the next number.
@@ -254,6 +371,7 @@ type seenLine struct {
 	words    map[string]bool
 	numbers  []amount
 	count    int  // of the numbers, each one with spaces as several
+	page     bool // no command printed it
 	nameless bool // it has nothing but numbers, so they don't belong to another name
 }
 
@@ -261,8 +379,10 @@ type seenLine struct {
 // link leads says nothing about what stands in front of it.
 func readSeen(text string, printed bool) (all seenText) {
 	for line := range strings.Lines(text) {
-		line = address.ReplaceAllString(line, "")
-		one := seenLine{words: map[string]bool{}, numbers: amounts(line), nameless: !strings.ContainsFunc(line, unicode.IsLetter)}
+		if line = address.ReplaceAllString(line, ""); !printed {
+			line = unglued(line)
+		}
+		one := seenLine{words: map[string]bool{}, numbers: amounts(line), page: !printed, nameless: !strings.ContainsFunc(line, unicode.IsLetter)}
 		one.count = len(one.numbers)
 		one.numbers = append(whole(line, printed), one.numbers...)
 		for _, w := range parts(line) {
@@ -277,31 +397,58 @@ func parts(text string) []string {
 	return strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
 }
 
+// others are the words of all names but one.
+func others(rows []tableRow, but int) (all [][]string) {
+	for i, r := range rows {
+		if words := parts(r.label); i != but && len(words) > 0 {
+			all = append(all, words)
+		}
+	}
+	return all
+}
+
+func (l seenLine) has(words []string) bool {
+	return !slices.ContainsFunc(words, func(w string) bool { return !l.words[w] })
+}
+
 // lookUp finds a number. Where its name stands in lines with numbers, it has to be in one of those. elsewhere says that
-// it is only in another one.
-func lookUp(v amount, label string, texts []seenText) (found *amount, elsewhere bool) {
+// it is only in another one. But a page about one thing has "Mileage 76,000 km" in a line without the name of the thing.
+// That counts if it has no other name of the chart, and if no line with the name has a number in this unit.
+func lookUp(v amount, label string, others [][]string, texts []seenText) (found *amount, elsewhere bool) {
 	words := parts(label)
 	for _, text := range texts {
 		var here, there *amount
 		own := false   // the number is there, and with no name at all
 		named := false // the name has a line with a number of its own
+		kinds := map[string]bool{}
+		var apart *amount // the number in such a line of a page
 		for _, line := range text {
-			has := len(words) > 0
-			for _, w := range words {
-				has = has && line.words[w]
-			}
+			has := len(words) > 0 && line.has(words)
 			match := v.in(line.numbers)
 			if has && line.count > len(amounts(label)) {
+				for _, n := range line.numbers {
+					kinds[n.unit] = true
+				}
 				if named = true; match != nil && here == nil {
 					here = match
 				}
-			} else if match != nil && (there == nil || line.nameless && !own) {
+				continue
+			}
+			if match != nil && line.page && apart == nil && !slices.ContainsFunc(others, line.has) &&
+				slices.ContainsFunc(line.numbers, func(n amount) bool { return n.unit != "" && n.unit == match.unit && n.value == match.value }) {
+				apart = match
+			}
+			if match != nil && (there == nil || line.nameless && !own) {
 				there, own = match, line.nameless
 			}
 		}
 		switch {
 		case here != nil:
 			return here, false
+		case apart != nil && !kinds[apart.unit]:
+			if found == nil {
+				found = apart
+			}
 		case there != nil && (!named || own) && found == nil:
 			found = there
 		case there != nil:
@@ -333,7 +480,7 @@ func oneUnit(rows []tableRow, otherwise string) (string, error) {
 	if bare != "" && len(units) > 0 {
 		return "", fmt.Errorf("%s has no unit, and others have one. Copy each number with its unit", bare)
 	}
-	if family != "size" && len(units) < 2 {
+	if family != "size" && len(units) < 2 && !(units["mi"] && otherwise == "km") {
 		for u := range units {
 			return u, nil
 		}

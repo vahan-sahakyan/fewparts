@@ -36,7 +36,7 @@ var (
 // PNG draws it.
 func PNG(c core.Chart) ([]byte, error) {
 	c.Names, c.Rows = slices.Clone(c.Names), slices.Clone(c.Rows)
-	texts := []*string{&c.Title, &c.Unit}
+	texts := []*string{&c.Title, &c.Unit, &c.Note}
 	for i := range c.Names {
 		texts = append(texts, &c.Names[i])
 	}
@@ -95,6 +95,13 @@ func page(p *canvas, c core.Chart, end *float64) {
 		y = lines(p, c, y)
 	} else {
 		y = bars(p, c, y)
+	}
+	if c.Note != "" {
+		y += 6
+		for _, l := range wrap(c.Note, regular, 11, width-2*edge, 10) {
+			y += 15
+			p.text(l, edge, y-4, regular, 11, gray)
+		}
 	}
 	*end = y + 14
 }

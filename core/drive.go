@@ -39,6 +39,7 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 			}
 		}
 	}
+	_, lists := hint.(help)
 	recalled, err := a.recall(ctx, in)
 	if err != nil {
 		return "", false, err
@@ -60,6 +61,9 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 
 	var ran []string            // the tools that did something
 	var shown []string          // what they said, for the person
+	var quiet []string          // the same of an Outcome that is Quiet
+	var refusals []refusal      // the calls that were wrong
+	whole := true               // the person sees all that the tools said, and it is something
 	var last Outcome            // the newest thing that was saved
 	done := map[string]string{} // what the model got for each call
 	marked := false             // the program has kept the message, because the model wanted to
@@ -76,8 +80,12 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 		for _, o := range a.raw {
 			all = append(all, o.head+o.text)
 		}
+		if len(all) == 0 {
+			all = quiet
+		}
 		return a.talk.end(strings.Join(all, "\n\n"))
 	}
+	nudged := false              // the model wrote no answer, and was told so
 	first, at, wrong := "", 0, 0 // the answer that got a remark from the program, and where that stands
 	var refused Tool             // the last one that the model called in a wrong way
 	kept := ""                   // what stays of the first answer, if only its picture was wrong
@@ -116,11 +124,12 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 		}
 		return ""
 	}
+	failed := "" // what the person gets after too many wrong calls, if the model has no words for that
 	news := true // the last step brought something that the model didn't have yet
 	for step := range maxSteps {
 		a.talk.fit(a.room(100) - size)
 		// Whoever asks the same again goes in circles. Then it has to answer, and also when it has looked long enough.
-		p := Prompt{System: a.system(), Messages: a.talk.messages(), Tools: offered, Answer: !news || step == maxSteps-1}
+		p := Prompt{System: a.system(), Messages: a.talk.messages(), Tools: offered, Answer: !news || failed != "" || step == maxSteps-1}
 		var m Message
 		var err error
 		if approved := step == 0 && yes != nil; approved {
@@ -133,21 +142,32 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 			if ctx.Err() != nil {
 				return "", false, ctx.Err()
 			}
-			if errors.Is(err, ErrNoAnswer) && len(shown)+len(a.raw) > 0 && (at > 0 || !errors.Is(err, ErrNoRoom)) {
-				return end("", nil) + receipt() + a.cut() + a.changed(), false, nil // the tool has said it all
+			if failed != "" {
+				log.Print("model: ", err)
+				return end(failed, nil) + receipt() + a.cut() + a.changed(), false, nil
+			}
+			// Something was done, and the person reads that it was. That needs no more words.
+			did := len(ran) > 0 && a.named(ran[len(ran)-1]).About().Does != Looks && whole && len(refusals) == 0
+			if errors.Is(err, ErrNoAnswer) && did && len(shown)+len(a.raw) > 0 && !errors.Is(err, ErrNoRoom) {
+				return end("", nil) + receipt() + a.cut() + a.changed(), false, nil
 			}
 			log.Print("model: ", err)
-			if errors.Is(err, ErrNoAnswer) && at == 0 && limited.Err() == nil { // most of the time, a nudge is enough
-				remark := "(A remark from the program, not from the person: you wrote no answer. Answer now, or call a tool.)"
+			if errors.Is(err, ErrNoAnswer) && !nudged && (at == 0 || len(ran) > 0) && limited.Err() == nil { // most of the time, a nudge is enough
+				remark := "(A remark from the program, not from the person: you wrote no answer. " + lacks(refusals, len(ran) > 0) + "Answer now, or call a tool.)"
 				if errors.Is(err, ErrNoRoom) {
-					remark = "(A remark from the program, not from the person: you used up your room with thinking, and wrote no answer. Answer now, or call a tool, and think only briefly.)"
+					remark = "(A remark from the program, not from the person: you used up your room with thinking, and wrote no answer. " + lacks(refusals, len(ran) > 0) + "Answer now, or call a tool, and think only briefly.)"
 				}
+				nudged = true
+				a.talk.calm(at) // of an earlier remark
 				at = len(a.talk.turns[len(a.talk.turns)-1].messages) + 1
 				a.talk.add(Message{Role: FromModel, Text: "(No answer.)"})
 				a.talk.add(Message{Role: FromPerson, Text: remark})
 				news = true
 				a.step(Step{Remark: remark})
 				continue
+			}
+			if errors.Is(err, ErrNoAnswer) && len(shown)+len(a.raw)+len(quiet)+len(refusals) > 0 && len(ran) > 0 {
+				return end(wordless(refusals, whole, len(shown)+len(a.raw) > 0), nil) + receipt() + a.cut() + a.changed(), false, nil
 			}
 			if len(ran) == 0 && !marked {
 				a.talk.drop()
@@ -165,8 +185,11 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 			if m.Calls = nil; marks.MatchString(m.Text) {
 				m.Text = m.Text[:marks.FindStringIndex(m.Text)[0]]
 			}
-			if strings.TrimSpace(m.Text) == "" && len(shown)+len(a.raw) == 0 {
-				m.Text = "I looked, but I have no answer to that."
+			if strings.TrimSpace(m.Text) == "" {
+				if m.Text = failed; m.Text != "" {
+				} else if m.Text = wordless(refusals, whole, len(shown)+len(a.raw) > 0); m.Text == "" && len(shown)+len(a.raw) == 0 {
+					m.Text = "I looked, but I have no answer to that."
+				}
 			}
 		}
 		a.talk.add(m)
@@ -196,7 +219,10 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 				return unpictured(text)
 			}
 			if kept != "" {
-				m.Text, first = undrawn(), ""
+				if failed == "" { // what came after it was for the remark
+					m.Text = ""
+				}
+				m.Text, first = strings.TrimSpace(undrawn()+"\n\n"+m.Text), ""
 			}
 			text := m.Text
 			// If the remark brought no tool, the first answer was written for the person, and this one may be written for the
@@ -206,8 +232,12 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 			}
 			a.talk.calm(at)
 			text = honest(text)
-			if strings.TrimSpace(text) == "" && len(shown)+len(a.raw) == 0 {
+			if strings.TrimSpace(text) == "" && failed != "" {
+				text = failed
+			} else if strings.TrimSpace(text) == "" && len(shown)+len(a.raw) == 0 {
 				text = "I haven't done anything."
+			} else if strings.TrimSpace(text) == "" {
+				text = wordless(refusals, whole, true)
 			}
 			if a.talk.rewrite(text); copied(text, shown) { // as if the model had nothing to add
 				text = ""
@@ -225,6 +255,7 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 		}
 
 		news = false
+	calls:
 		for i, call := range m.Calls {
 			approved := step == 0 && yes != nil
 			same := call.Tool + " " + string(call.Args)
@@ -292,21 +323,30 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 			case bad != nil:
 				tell("This call is wrong: "+bad.Error()+".", false)
 				refused = a.named(call.Tool)
-				if wrong++; wrong == maxWrong {
-					text := "I could not do that: " + bad.Error() + "."
+				refusals = append(refusals, refusal{call.Tool, bad.Error(), false})
+				if wrong++; wrong == maxWrong { // no more tools, but the last words are for the model, which knows more than the error
+					failed = "I could not do that: " + refusals[len(refusals)-1].reason() + "."
 					if first != "" && kept == "" && len(ran) == 0 && len(a.empty(first, in, ran)) == 0 {
-						text = first // it was for the person, and nothing better came
+						failed = first // it was for the person, and nothing better came
 					}
-					return end(text, m.Calls[i+1:]) + receipt(), false, nil
+					for _, left := range m.Calls[i+1:] {
+						a.result(left, "Not run.", false)
+					}
+					a.talk.note("\n(From the program: that was the last try, and there are no more tools for this message. Tell the person in words what you found, what could not be done, and why.)")
+					break calls
 				}
 				continue
 			}
 			if outcome.Unclear { // it is a question for the person, and their answer goes on from there
 				a.result(call, "The program asked the person: "+outcome.Text, false)
+				quiet = nil
 				question := end("", m.Calls[i+1:])
 				return a.talk.end(strings.TrimSpace(question+"\n\n"+outcome.Text)) + receipt(), false, nil
 			}
 			ran = append(ran, call.Tool)
+			if call.Tool == (help{}).About().Name && !lists { // the model looked up something about itself, and nobody asked for the list
+				outcome.Quiet = true
+			}
 			// A look can be worth another one after something has changed. And more reads on in the newest text.
 			does := a.named(call.Tool).About().Does
 			maps.DeleteFunc(done, func(earlier, _ string) bool {
@@ -320,11 +360,14 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 				a.talk.turns[len(a.talk.turns)-1].outside = true
 			}
 			facts = append(facts, outcome.Facts...)
-			tell(outcome.Text, outcome.Final)
+			tell(outcome.Text, outcome.Final && !outcome.Quiet)
+			whole = whole && outcome.Final && outcome.Brief == "" && !outcome.Quiet || outcome.Chart != nil
 			if call.Tool != "more" {
 				a.long = outcome.Text
 			}
-			if outcome.Final {
+			if outcome.Quiet {
+				quiet = append(quiet, outcome.Text)
+			} else if outcome.Final {
 				a.talk.show(call, outcome)
 				head, text := "From /"+call.Tool+":\n", cmp.Or(outcome.Brief, outcome.Text)
 				if tool := a.named(call.Tool); tool.About().Outside {
@@ -333,8 +376,11 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 					shown = append(shown, head+text)
 				}
 			}
-			if outcome.Final && outcome.Brief == "" && !a.named(call.Tool).About().Outside { // the rules say it too, but that was long ago
-				a.talk.note("\n(From the program: the person has this above your words. Don't write it again. Answer in a sentence or two, or not at all.)")
+			if outcome.Final && outcome.Brief == "" && !outcome.Quiet && !a.named(call.Tool).About().Outside { // the rules say it too, but that was long ago
+				a.talk.note("\n(From the program: the person has this above your words. Don't write it again. Answer in a sentence or two.)")
+			}
+			if why := put(refusals, call.Tool); why != "" {
+				a.talk.note("\n(From the program: an earlier call was refused, because " + why + ". If this one leaves out something that the person asked for, tell them what and why.)")
 			}
 			if outcome.Aside != "" {
 				a.talk.note("\n(From the program: " + outcome.Aside + ")")
@@ -346,6 +392,59 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 		}
 	}
 	return end(fmt.Sprintf("I stopped after %d steps without an answer. Try to ask in another way.", maxSteps), nil) + receipt(), false, nil
+}
+
+// refusal is a call that Check didn't let through.
+type refusal struct {
+	tool, why string
+	again     bool // the same tool ran after that
+}
+
+// reason is the part for the person. After it comes what the model should do.
+func (r refusal) reason() string {
+	why, _, _ := strings.Cut(r.why, ". ")
+	return strings.TrimSuffix(why, ".")
+}
+
+// put notes that a tool ran after all, and returns why it did not before.
+func put(all []refusal, tool string) (why string) {
+	for i := range all {
+		if all[i].tool == tool && !all[i].again {
+			all[i].again, why = true, all[i].reason()
+		}
+	}
+	return why
+}
+
+// lacks tells a model that wrote nothing what the person still doesn't have.
+func lacks(refusals []refusal, ran bool) (text string) {
+	if ran {
+		text = "The person sees what stands under \"From /name:\" and a chart, and nothing else. What they asked for may still be missing. "
+	}
+	if len(refusals) > 0 {
+		last := refusals[len(refusals)-1]
+		text += "Your call of " + last.tool + " was refused, because " + last.reason() + ". If something can't be done, say what and why. "
+	}
+	return text
+}
+
+// wordless is for the person, if the model wrote nothing in the end. It is empty if the tools have said it all.
+func wordless(refusals []refusal, whole, more bool) string {
+	if whole && len(refusals) == 0 || !more && len(refusals) == 0 {
+		return ""
+	}
+	text := "I found no words for an answer, so something that you asked for may be missing."
+	if len(refusals) > 0 {
+		last := refusals[len(refusals)-1]
+		text = "This is not all that you asked for. /" + last.tool + " could not do it: " + last.reason() + "."
+		if last.again {
+			text = "Something may be missing here. I first wanted to call /" + last.tool + " in another way, and it could not do that: " + last.reason() + "."
+		}
+	}
+	if more {
+		text += " What I have is here."
+	}
+	return text
 }
 
 // result puts what came of a call into the conversation, and returns it as the model reads it. It says which call it

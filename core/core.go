@@ -223,6 +223,7 @@ type Outcome struct {
 	Brief string // what the person gets in place of a long Text, if a model called the tool and read all of it
 	Saved int64  // the ID of an item that this put into memory, if any
 	Gone  Item   // what this took out of memory, if anything
+	Quiet bool   // the person gets the Text only if nothing else comes, like an answer. For a look that found nothing
 	Aside string // a word about it for the model alone, which the person doesn't see
 
 	// Facts are the lines in a Text that the person doesn't get to see. If the answer uses one, it stands below it.

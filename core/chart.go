@@ -14,7 +14,8 @@ type Chart struct {
 	Unit  string // of all values. It may be empty
 	Line  bool   // the rows are steps in time, in their order. Otherwise they are things to compare, and get bars
 	Names []string
-	Rows  []Row // each one has as many values as there are Names
+	Rows  []Row  // each one has as many values as there are Names
+	Note  string // stands below it, if the program changed something about the numbers
 }
 
 type Row struct {
@@ -38,6 +39,9 @@ func (c Chart) Words() string {
 			values = append(values, value)
 		}
 		text += "\n" + r.Label + ": " + strings.Join(values, ", ")
+	}
+	if c.Note != "" {
+		text += "\n" + c.Note
 	}
 	return text
 }

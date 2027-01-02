@@ -56,7 +56,7 @@ settings, from the environment:
   MODEL_URL       for example http://127.0.0.1:8081/v1; empty means no model
   MODEL_NAME, MODEL_KEY, MODEL_TIMEOUT (90s)
   MODEL_CONTEXT   how many tokens the model can read at once (2048)
-  MODEL_ABOUT     who the model is, for example: Your name is Ada. You run on a small server at home.
+  MODEL_ABOUT     who it is, for example: Your name is Ada. You run on a small server at home. Every model reads it, so don't name one
   EMBED_URL       a model that compares meanings, for example http://127.0.0.1:8082/v1; empty means words only
   EMBED_NAME, EMBED_QUESTION, EMBED_TEXT   its name, and what it wants in front of a question and of a text
   EMBED_LEAST     how near a meaning has to be, from 0 to 1 (0.4). go test ./measure shows a good number

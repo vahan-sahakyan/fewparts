@@ -85,10 +85,11 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 		}
 		return a.talk.end(strings.Join(all, "\n\n"))
 	}
-	nudged := false              // the model wrote no answer, and was told so
-	first, at, wrong := "", 0, 0 // the answer that got a remark from the program, and where that stands
-	var refused Tool             // the last one that the model called in a wrong way
-	kept := ""                   // what stays of the first answer, if only its picture was wrong
+	nudged := false       // the model wrote no answer, and was told so
+	first, wrong := "", 0 // the answer that got a remark from the program
+	var at remarked       // where that stands
+	var refused Tool      // the last one that the model called in a wrong way
+	kept := ""            // what stays of the first answer, if only its picture was wrong
 	undrawn := func() string {
 		if kept == "" || slices.ContainsFunc(a.raw, func(o output) bool { return o.chart != nil }) {
 			return kept
@@ -152,16 +153,14 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 				return end("", nil) + receipt() + a.cut() + a.changed(), false, nil
 			}
 			log.Print("model: ", err)
-			if errors.Is(err, ErrNoAnswer) && !nudged && (at == 0 || len(ran) > 0) && limited.Err() == nil { // most of the time, a nudge is enough
-				remark := "(A remark from the program, not from the person: you wrote no answer. " + lacks(refusals, len(ran) > 0) + "Answer now, or call a tool.)"
+			if errors.Is(err, ErrNoAnswer) && !nudged && (!at.there() || len(ran) > 0) && limited.Err() == nil { // most of the time, a nudge is enough
+				remark := "You wrote no answer. " + lacks(refusals, len(ran) > 0) + "Answer now, or call a tool."
 				if errors.Is(err, ErrNoRoom) {
-					remark = "(A remark from the program, not from the person: you used up your room with thinking, and wrote no answer. " + lacks(refusals, len(ran) > 0) + "Answer now, or call a tool, and think only briefly.)"
+					remark = "You used up your room with thinking, and wrote no answer. " + lacks(refusals, len(ran) > 0) + "Answer now, or call a tool, and think only briefly."
 				}
 				nudged = true
 				a.talk.calm(at) // of an earlier remark
-				at = len(a.talk.turns[len(a.talk.turns)-1].messages) + 1
-				a.talk.add(Message{Role: FromModel, Text: "(No answer.)"})
-				a.talk.add(Message{Role: FromPerson, Text: remark})
+				at = a.talk.remark("", remark)
 				news = true
 				a.step(Step{Remark: remark})
 				continue
@@ -194,19 +193,18 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 		}
 		a.talk.add(m)
 		if len(m.Calls) == 0 {
-			if at == 0 && !p.Answer {
+			if !at.there() && !p.Answer {
 				remark := ""
 				drawn := slices.ContainsFunc(a.raw, func(o output) bool { return o.chart != nil })
 				if picture(m.Text) && !drawn && len(a.empty(m.Text, in, ran)) == 0 {
 					kept = cmp.Or(unpictured(m.Text), "(The answer was only a picture.)")
-					remark = "(A remark from the program. You wrote a picture into your answer, but nobody can see that. Only a tool can show one. The person gets the rest of your answer as it is, so don't write it again. If a tool can draw the picture, call it now. If not, write only \"ok\".)"
+					remark = "You wrote a picture into your answer, but nobody can see that. Only a tool can show one. The person gets the rest of your answer as it is, so don't write it again. If a tool can draw the picture, call it now. If not, write only \"ok\"."
 				} else {
 					remark = a.remark(m.Text, in, ran, hint, refused, facts)
 				}
 				if remark != "" {
 					// One more try. A remark is no word of the person, so it doesn't stay in the conversation.
-					first, at = m.Text, len(a.talk.turns[len(a.talk.turns)-1].messages)
-					a.talk.add(Message{Role: FromPerson, Text: remark})
+					first, at = m.Text, a.talk.remark(m.Text, remark)
 					news = true
 					a.step(Step{Remark: remark})
 					continue
@@ -332,7 +330,8 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 					for _, left := range m.Calls[i+1:] {
 						a.result(left, "Not run.", false)
 					}
-					a.talk.note("\n(From the program: that was the last try, and there are no more tools for this message. Tell the person in words what you found, what could not be done, and why.)")
+					a.talk.calm(at) // of an earlier remark
+					at = a.talk.remark("", "That was the last try, and there are no more tools for this message. Tell the person in words what you found, what could not be done, and why.")
 					break calls
 				}
 				continue
@@ -624,13 +623,13 @@ func (a *Agent) look(ctx context.Context, in *Input) Tool {
 // from a line that stood beside the message, the program has looked already.
 func (a *Agent) remark(text string, in Input, ran []string, hint, refused Tool, facts []Fact) string {
 	if claims := a.empty(text, in, ran); len(claims) > 0 {
-		return "(A remark from the program. The person sees neither this nor your answer above. You wrote \"" + strings.TrimSpace(claims[0]) + "\", but no tool did that. Call the tool now, or answer the message of the person again, without that.)"
+		return "The person did not get your answer. You wrote \"" + strings.TrimSpace(claims[0]) + "\", but no tool did that. Call the tool now, or answer the message of the person again, without that."
 	}
 	if hint != nil && refused != nil && len(ran) == 0 { // it did look for a tool, and doesn't need another one
-		return "(A remark from the program. The person sees neither this nor your answer above. Your call of the tool \"" + refused.About().Name + "\" was wrong, and nothing was done. If you can put it right, call it again. If not, answer the message of the person again.)"
+		return "The person did not get your answer. Your call of the tool \"" + refused.About().Name + "\" was wrong, and nothing was done. If you can put it right, call it again. If not, answer the message of the person again."
 	}
 	if hint != nil && len(ran) == 0 && len(uses(text, in.Text, facts)) == 0 {
-		return "(A remark from the program. The person sees neither this nor your answer above. You answered without a look. The tool \"" + hint.About().Name + "\" may be right for this. If a tool helps, call it now. If not, answer the message of the person again.)"
+		return "The person did not get your answer. You answered without a look. The tool \"" + hint.About().Name + "\" may be right for this. If a tool helps, call it now. If not, answer the message of the person again."
 	}
 	return ""
 }

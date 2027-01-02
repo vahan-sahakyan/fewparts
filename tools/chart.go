@@ -219,7 +219,7 @@ func vouch(rows []tableRow, seen []core.Seen) error {
 	}
 	switch {
 	case len(missing) > 0:
-		return fmt.Errorf("nobody wrote or printed these numbers here: %s. Look them up with a tool first, then copy them as they stand there, without adding up or converting. If no tool has them, say in words that you don't know them", some(missing))
+		return fmt.Errorf("nobody wrote or printed these numbers here: %s. Look them up with a tool first, then copy them as they stand there, without adding up or converting. If no tool has them, say in words that you don't know them. A guess is no number for a chart: if the person wants one, give it in words, and call it a guess", some(missing))
 	case len(swapped) > 0:
 		return fmt.Errorf("these stand there beside another name or with another unit: %s. Copy each number from the line with its name", some(swapped))
 	}

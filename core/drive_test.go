@@ -117,7 +117,7 @@ func TestDrive(t *testing.T) {
 		"only thinks at first":   {[]string{"wake me at 7", "what now then?"}, []Message{text("THINK"), calls("wake", `{"when":"7"}`), text("Set."), text("Sleep.")}, "", want{"Sleep.", "wake", 0}},
 		"thinks after a tool":    {[]string{"what is there?"}, []Message{calls("look", "{}"), text("THINK"), text("Lamps.")}, "", want{"From /look:\nlook done\n\nLamps.", "look", 0}},
 		"only thinks after one":  {[]string{"what is there?"}, []Message{calls("look", "{}"), text("THINK"), text("THINK")}, "", want{"From /look:\nlook done", "look", 0}},
-		"has nothing to add":     {[]string{"what is there?", "and now?"}, []Message{calls("look", "{}"), {}, text("Lamps.")}, "", want{"Lamps.", "look", 0}},
+		"has nothing to add":     {[]string{"what is there?", "and now?"}, []Message{calls("look", "{}"), {}, {}, text("Lamps.")}, "", want{"Lamps.", "look", 0}},
 		"says nothing at first":  {[]string{"hello there"}, []Message{{}, text("Hello.")}, "", want{"Hello.", "", 0}},
 		"only thinks, all along": {[]string{"hello there"}, []Message{text("THINK"), text("THINK"), text("THINK"), text("THINK"), text("THINK"), text("THINK")}, "", want{noAnswer, "", 0}},
 		"needs more":             {[]string{"tell me later"}, []Message{calls("late", "{}")}, "", want{"When exactly?", "", 0}},
@@ -445,8 +445,8 @@ func TestSwitch(t *testing.T) {
 		s.gone = err != nil // as an adapter does it
 		return m, err
 	})
-	a := &Agent{Memory: &coretest.FakeMemory{}, Tools: []Tool{look}, Model: s, Self: "a test"}
-	if got := say(t, a, "what is there?"); got != "From /look:\nlook done\n\nBig here." || !strings.Contains(saw.System, "You are the model big.") || !strings.Contains(saw.System, "a test") {
+	a := &Agent{Memory: &coretest.FakeMemory{}, Tools: []Tool{look}, Model: s, Self: "a test", About: "You are Ada, and run the model Old."}
+	if got := say(t, a, "what is there?"); got != "From /look:\nlook done\n\nBig here." || !names(saw, "big") || !strings.Contains(saw.System, "a test") {
 		t.Errorf("got %q, the model read %q", got, saw.System)
 	}
 	// The big one fails with this message, so the small one gets it, once, and without anything that it can't read.
@@ -462,7 +462,7 @@ func TestSwitch(t *testing.T) {
 			n++
 		}
 	}
-	if n != 1 || len(low.Tools) != 0 || !strings.Contains(low.System, "The only tools here are /look") {
+	if n != 1 || !names(low, "small") || len(low.Tools) != 0 || !strings.Contains(low.System, "The only tools here are /look") {
 		t.Errorf("the small one got the message %d times, and %+v", n, low)
 	}
 	if got := say(t, a, "and now?"); got != "Small here." {
@@ -475,6 +475,11 @@ func TestSwitch(t *testing.T) {
 	if got := say(t, a, "/help"); !strings.HasPrefix(got, "I run in a test.\nModel big.\nModel small.\nIn memory: 0 saved, 0 pinned, and 0 that you told me in conversation.\n") {
 		t.Errorf("got %q", got)
 	}
+}
+
+// names says whether the model reads its own name, and after everything else that could name one.
+func names(p Prompt, model string) bool {
+	return strings.Index(p.System, "answers right now, and that is you, is "+model+".") > strings.Index(p.System, "the model Old.")
 }
 
 // What a tool says is long. The person sees all of it, the model a part, and the conversation keeps fitting.
@@ -736,7 +741,7 @@ type draws struct{ *tool }
 
 func (d draws) Check(_ context.Context, c Call) (string, error) {
 	if strings.Contains(string(c.Args), "bad") {
-		return "", errors.New("that is no number")
+		return "", errors.New("that is no number. Copy it as it stands there")
 	}
 	return "Draw", nil
 }
@@ -818,5 +823,54 @@ func TestGoesOn(t *testing.T) {
 	a.Pick = helps{}
 	if got := say(t, a, "what can you do?"); !strings.HasPrefix(got, "From /help:") {
 		t.Errorf("got %q", got)
+	}
+}
+
+// An answer ends in words, or in what the person asked for. A model that stops before that gets one nudge, and if that
+// brings nothing, the program says what is missing. That a look found nothing is only for an answer that has nothing else.
+func TestEndsInWords(t *testing.T) {
+	args := json.RawMessage(`{"type":"object"}`)
+	page := &tool{about: About{Name: "page", What: "Read.", Does: Looks, Outside: true, Args: args}, says: Outcome{Text: "A car, and 76 000 km", Brief: "A car", Final: true}}
+	find := &tool{about: About{Name: "find", What: "Find.", Does: Looks, Args: args}, says: Outcome{Text: "No such thing.", Final: true, Nothing: true}}
+	late := &tool{about: About{Name: "save", What: "Save.", Does: Adds}, final: true}
+	bad, good, silent := calls("chart", `{"data":"bad"}`), calls("chart", `{"data":"good"}`), Message{}
+	const chart = "\n\nPrices\na: 1\nb: 2"
+	for name, tc := range map[string]struct {
+		model []Message
+		want  string
+		nudge string // what the remark says, if there is one
+	}{
+		"stops after a page":        {[]Message{bad, calls("find", "{}"), calls("page", "{}"), silent, text("It has 76,000 km.")}, "It has 76,000 km.\n\nFrom /page:\nA car", "chart was refused, because that is no number."},
+		"goes on after the nudge":   {[]Message{bad, calls("page", "{}"), silent, good, text("There.")}, "There.\n\nFrom /page:\nA car" + chart, "no number"},
+		"says nothing at all":       {[]Message{bad, calls("find", "{}"), calls("page", "{}"), silent, silent}, "This is not all that you asked for. /chart could not do it: that is no number. What I have is here.\n\nFrom /page:\nA car", "no number"},
+		"only read":                 {[]Message{calls("page", "{}"), silent, silent}, "I found no words for an answer, so something that you asked for may be missing. What I have is here.\n\nFrom /page:\nA car", "may still be missing"},
+		"leaves out the guess":      {[]Message{bad, good, silent, text("My guess is 3, but it isn't in the chart.")}, "My guess is 3, but it isn't in the chart." + chart, "no number"},
+		"and doesn't say so":        {[]Message{bad, good, silent, silent}, "Something may be missing here. I first wanted to call /chart in another way, and it could not do that: that is no number. What I have is here." + chart, "no number"},
+		"a chart, as it was wanted": {[]Message{good, silent, silent}, strings.TrimSpace(chart), "no answer"},
+		"finds nothing":             {[]Message{calls("find", "{}"), silent, silent}, "No such thing.", "no answer"},
+		"says that it found none":   {[]Message{calls("find", "{}"), text("I know of none.")}, "I know of none.", ""},
+		"has it for itself only":    {[]Message{calls("peek", "{}"), silent, silent}, "I can't finish this answer, because the model stopped.", "no answer"},
+		"did it":                    {[]Message{calls("save", "{}"), silent}, "From /save:\nsave done", ""},
+	} {
+		var saw Prompt
+		a := drawer(t, &saw, tc.model...)
+		a.Tools = append(a.Tools, page, find, late, &tool{about: About{Name: "peek", What: "Peek.", Does: Looks, Args: args}})
+		nudge, model := "", a.Model
+		a.Model = coretest.FakeModel(func(p Prompt) (Message, error) {
+			if last := p.Messages[len(p.Messages)-1]; strings.Contains(last.Text, "you wrote no answer") {
+				nudge += last.Text
+			}
+			return model.Next(t.Context(), p)
+		})
+		if got := say(t, a, "look at the car and save and draw it"); got != tc.want || !strings.Contains(nudge, tc.nudge) || (tc.nudge == "") != (nudge == "") || strings.Count(nudge, "A remark") > 1 {
+			t.Errorf("%s: got %q after the nudge %q, want %q", name, got, nudge, tc.want)
+		}
+		drew := false
+		for _, m := range saw.Messages {
+			drew = drew || m.Role == FromTool && strings.Contains(m.Text, "Drawn.") && strings.Contains(m.Text, "an earlier call was refused, because that is no number. If this one leaves out")
+		}
+		if (name == "leaves out the guess" || name == "goes on after the nudge") != drew && name != "and doesn't say so" {
+			t.Errorf("%s: the model read about the refused call: %v", name, drew)
+		}
 	}
 }

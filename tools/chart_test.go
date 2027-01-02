@@ -190,7 +190,7 @@ func TestChartOfOutput(t *testing.T) {
 		t.Errorf("without the chart: %q", shown)
 	}
 	// The next message can use what was printed for this one.
-	if got := plays(a, chart("x,size\nmusic,500M\nfilms,2.0G"), says("")); len(got.Charts) != 1 || len(got.Parts(false)) != 0 || got.Text == "" {
+	if got := plays(a, chart("x,size\nmusic,500M\nfilms,2.0G"), says(""), says("")); len(got.Charts) != 1 || len(got.Parts(false)) != 0 || got.Text == "" {
 		t.Errorf("a message later: %+v, %+v", got, got.Parts(false))
 	}
 	// A wrong call repeats its numbers, and that is no source for the next one.

@@ -387,10 +387,14 @@ func (a *Agent) system() string {
 	if a.Self != "" {
 		text += "\nThe program is " + a.Self + "."
 	}
-	if a.traits.Name != "" {
-		text += "\nYou are the model " + a.traits.Name + "."
+	if a.About != "" {
+		text += "\n" + a.About
 	}
-	return strings.TrimSpace(text + "\n" + a.About)
+	if a.traits.Name != "" {
+		// It stands last, because About and older texts can name a model too, and then it is another one.
+		text += "\nThe model that answers right now, and that is you, is " + a.traits.Name + ". If another text says that you are or run another model, that is out of date."
+	}
+	return strings.TrimSpace(text)
 }
 
 // beside asks the tools what they have about a message, and writes it down for the model. facts are those that there was room for.

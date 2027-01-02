@@ -124,11 +124,12 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 		}
 		return ""
 	}
+	failed := "" // what the person gets after too many wrong calls, if the model has no words for that
 	news := true // the last step brought something that the model didn't have yet
 	for step := range maxSteps {
 		a.talk.fit(a.room(100) - size)
 		// Whoever asks the same again goes in circles. Then it has to answer, and also when it has looked long enough.
-		p := Prompt{System: a.system(), Messages: a.talk.messages(), Tools: offered, Answer: !news || step == maxSteps-1}
+		p := Prompt{System: a.system(), Messages: a.talk.messages(), Tools: offered, Answer: !news || failed != "" || step == maxSteps-1}
 		var m Message
 		var err error
 		if approved := step == 0 && yes != nil; approved {
@@ -140,6 +141,10 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 		if err != nil {
 			if ctx.Err() != nil {
 				return "", false, ctx.Err()
+			}
+			if failed != "" {
+				log.Print("model: ", err)
+				return end(failed, nil) + receipt() + a.cut() + a.changed(), false, nil
 			}
 			// Something was done, and the person reads that it was. That needs no more words.
 			did := len(ran) > 0 && a.named(ran[len(ran)-1]).About().Does != Looks && whole && len(refusals) == 0
@@ -181,7 +186,8 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 				m.Text = m.Text[:marks.FindStringIndex(m.Text)[0]]
 			}
 			if strings.TrimSpace(m.Text) == "" {
-				if m.Text = wordless(refusals, whole, len(shown)+len(a.raw) > 0); m.Text == "" && len(shown)+len(a.raw) == 0 {
+				if m.Text = failed; m.Text != "" {
+				} else if m.Text = wordless(refusals, whole, len(shown)+len(a.raw) > 0); m.Text == "" && len(shown)+len(a.raw) == 0 {
 					m.Text = "I looked, but I have no answer to that."
 				}
 			}
@@ -213,7 +219,10 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 				return unpictured(text)
 			}
 			if kept != "" {
-				m.Text, first = undrawn(), ""
+				if failed == "" { // what came after it was for the remark
+					m.Text = ""
+				}
+				m.Text, first = strings.TrimSpace(undrawn()+"\n\n"+m.Text), ""
 			}
 			text := m.Text
 			// If the remark brought no tool, the first answer was written for the person, and this one may be written for the
@@ -223,7 +232,9 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 			}
 			a.talk.calm(at)
 			text = honest(text)
-			if strings.TrimSpace(text) == "" && len(shown)+len(a.raw) == 0 {
+			if strings.TrimSpace(text) == "" && failed != "" {
+				text = failed
+			} else if strings.TrimSpace(text) == "" && len(shown)+len(a.raw) == 0 {
 				text = "I haven't done anything."
 			} else if strings.TrimSpace(text) == "" {
 				text = wordless(refusals, whole, true)
@@ -244,6 +255,7 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 		}
 
 		news = false
+	calls:
 		for i, call := range m.Calls {
 			approved := step == 0 && yes != nil
 			same := call.Tool + " " + string(call.Args)
@@ -312,12 +324,16 @@ func (a *Agent) drive(ctx context.Context, in Input, yes *offer) (_ string, gone
 				tell("This call is wrong: "+bad.Error()+".", false)
 				refused = a.named(call.Tool)
 				refusals = append(refusals, refusal{call.Tool, bad.Error(), false})
-				if wrong++; wrong == maxWrong {
-					text := "I could not do that: " + refusals[len(refusals)-1].reason() + "."
+				if wrong++; wrong == maxWrong { // no more tools, but the last words are for the model, which knows more than the error
+					failed = "I could not do that: " + refusals[len(refusals)-1].reason() + "."
 					if first != "" && kept == "" && len(ran) == 0 && len(a.empty(first, in, ran)) == 0 {
-						text = first // it was for the person, and nothing better came
+						failed = first // it was for the person, and nothing better came
 					}
-					return end(text, m.Calls[i+1:]) + receipt(), false, nil
+					for _, left := range m.Calls[i+1:] {
+						a.result(left, "Not run.", false)
+					}
+					a.talk.note("\n(From the program: that was the last try, and there are no more tools for this message. Tell the person in words what you found, what could not be done, and why.)")
+					break calls
 				}
 				continue
 			}

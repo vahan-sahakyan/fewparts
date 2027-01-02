@@ -84,7 +84,7 @@ func TestDrive(t *testing.T) {
 		"unknown tool":    {[]string{"can you fly?"}, []Message{calls("fly", "{}"), text("No.")}, "", want{"No.", "", 0}},
 		"only by hand":    {[]string{"pin it?"}, []Message{calls("pin", "{}"), text("Send /pin.")}, "", want{"Send /pin.", "", 0}},
 		"not JSON":        {[]string{"wake me?"}, []Message{calls("wake", "when=7"), text("Sorry.")}, "", want{"Sorry.", "", 0}},
-		"wrong each time": {[]string{"wake me?"}, []Message{calls("wake", `{"when":7}`), calls("wake", `{"when":"past"}`), calls("wake", `{"who":"me"}`, "look", "{}")}, "", want{`I could not do that: "when" is missing.`, "", 0}},
+		"wrong each time": {[]string{"wake me?"}, []Message{calls("wake", `{"when":7}`), calls("wake", `{"when":"past"}`), calls("wake", `{"who":"me"}`, "look", "{}"), {}}, "", want{`I could not do that: "when" is missing.`, "", 0}},
 		// Taking something away needs a yes, whatever the model or a text that it read thinks of that.
 		"asks before it removes":     {[]string{"get rid of that"}, []Message{calls("wipe", "{}", "look", "{}")}, "", want{"Do wipe{}. Should I? Answer yes or no.", "", 0}},
 		"looks and then asks":        {[]string{"get rid of that"}, []Message{calls("look", "{}"), calls("wipe", "{}")}, "", want{"From /look:\nlook done\n\nDo wipe{}. Should I? Answer yes or no.", "look", 0}},
@@ -779,7 +779,8 @@ func TestPictures(t *testing.T) {
 		"draws at once":          {[]Message{good, text(fake)}, rest + chart},
 		"can't draw":             {[]Message{text(fake), text("ok")}, rest + none},
 		"draws the second time":  {[]Message{text(fake), bad, good, text("ok")}, rest + chart},
-		"draws wrong":            {[]Message{text(fake), calls("chart", `{"data":"bad1"}`), calls("chart", `{"data":"bad2"}`), calls("chart", `{"data":"bad3"}`)}, rest + none + "\n\nI could not do that: that is no number."},
+		"draws wrong":            {[]Message{text(fake), calls("chart", `{"data":"bad1"}`), calls("chart", `{"data":"bad2"}`), calls("chart", `{"data":"bad3"}`), {}}, rest + none + "\n\nI could not do that: that is no number."},
+		"has last words":         {[]Message{text(fake), calls("chart", `{"data":"bad1"}`), calls("chart", `{"data":"bad2"}`), calls("chart", `{"data":"bad3"}`), text("It needs numbers.")}, rest + none + "\n\nIt needs numbers."},
 		"from the web":           {[]Message{text("See ![a barn](https://example.com/a.png)."), text("ok")}, "See [a barn](https://example.com/a.png)." + none},
 		"only an example":        {[]Message{text("Write it like this:\n```\n![text](file.png)\n```")}, "Write it like this:\n```\n![text](file.png)\n```"},
 	} {
@@ -799,9 +800,9 @@ func TestGoesOn(t *testing.T) {
 		model []Message
 		last  string
 	}{
-		"called it wrong again": {[]Message{bad("1"), bad("2"), bad("3"), bad("4"), text("I can't."), calls("chart", `{"data":"good"}`), text("There it is.")}, "There it is.\n\nPrices\na: 1\nb: 2"},
-		"only talked":           {[]Message{bad("1"), bad("2"), bad("3"), text("I can't."), calls("chart", `{"data":"good"}`), text("There it is.")}, "There it is.\n\nPrices\na: 1\nb: 2"},
-		"stays with it":         {[]Message{bad("1"), bad("2"), bad("3"), bad("4"), text("I can't."), text("No.")}, "I can't."},
+		"called it wrong again": {[]Message{bad("1"), bad("2"), bad("3"), text("No."), bad("4"), text("I can't."), calls("chart", `{"data":"good"}`), text("There it is.")}, "There it is.\n\nPrices\na: 1\nb: 2"},
+		"only talked":           {[]Message{bad("1"), bad("2"), bad("3"), text("No."), text("I can't."), calls("chart", `{"data":"good"}`), text("There it is.")}, "There it is.\n\nPrices\na: 1\nb: 2"},
+		"stays with it":         {[]Message{bad("1"), bad("2"), bad("3"), text("No."), bad("4"), text("I can't."), text("No.")}, "I can't."},
 	} {
 		a := drawer(t, &saw, tc.model...)
 		a.Pick = helps{}
@@ -879,6 +880,31 @@ func TestEndsInWords(t *testing.T) {
 		}
 		if (name == "leaves out the guess" || name == "goes on after the nudge") != drew && name != "and doesn't say so" {
 			t.Errorf("%s: the model read about the refused call: %v", name, drew)
+		}
+	}
+}
+
+// After too many wrong calls, the model gets no more tools, but it still has the last words.
+func TestLastWords(t *testing.T) {
+	bad := func(n string) Message { return calls("chart", `{"data":"bad`+n+`"}`) }
+	two := calls("chart", `{"data":"bad3"}`, "chart", `{"data":"good"}`)
+	const fault = "I could not do that: that is no number."
+	for name, tc := range map[string]struct {
+		model []Message
+		want  string
+	}{
+		"in words":            {[]Message{bad("1"), bad("2"), two, text("My guess is 3. It can't go into the chart.")}, "My guess is 3. It can't go into the chart."},
+		"none":                {[]Message{bad("1"), bad("2"), two, {}}, fault},
+		"thinks":              {[]Message{bad("1"), bad("2"), two, text("THINK")}, fault},
+		"no connection":       {[]Message{bad("1"), bad("2"), two, text("FAIL")}, fault},
+		"calls it once more":  {[]Message{bad("1"), bad("2"), two, calls("chart", `{"data":"good"}`)}, fault},
+		"says that it has it": {[]Message{bad("1"), bad("2"), two, text("I've drawn it.")}, fault},
+	} {
+		var saw Prompt
+		got := say(t, drawer(t, &saw, tc.model...), "draw the guess")
+		last := saw.Messages[len(saw.Messages)-1]
+		if got != tc.want || !saw.Answer || last.Role != FromTool || !strings.Contains(last.Text, "no more tools for this message") {
+			t.Errorf("%s: got %q, want %q, and the model read %+v", name, got, tc.want, last)
 		}
 	}
 }

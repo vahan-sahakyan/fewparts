@@ -98,6 +98,11 @@ func (Chart) chart(c core.Call) (chart core.Chart, err error) {
 		return chart, fmt.Errorf("the title needs 1 to %d characters", maxTitle)
 	}
 	names, rows, err := table(args.Data)
+	if form := (misshapen{}); errors.As(err, &form) && c.By == core.ByModel { // "4,guess,14700" has a worse fault than its form
+		if err := vouch(rows, c.Seen); err != nil {
+			return chart, err
+		}
+	}
 	if err != nil {
 		return chart, err
 	}
@@ -137,6 +142,37 @@ func (Chart) chart(c core.Call) (chart core.Chart, err error) {
 type tableRow struct {
 	label  string
 	values []amount
+}
+
+// misshapen is a table with a row that has too many words. Its numbers are clear all the same, so they come along.
+type misshapen struct{ error }
+
+// loose reads such a row.
+func loose(cells []string, width int) (one tableRow, ok bool) {
+	var numbers []string
+	label := cells[0]
+	for _, cell := range cells[1:] {
+		if _, ok := readAmount(cell); !ok && !strings.ContainsAny(cell, "0123456789") {
+			label += " " + cell
+			continue
+		}
+		numbers = append(numbers, cell)
+	}
+	if all := strings.Join(numbers, ","); width == 2 && len(numbers) > 1 && thousands.MatchString(all) {
+		numbers = []string{all}
+	}
+	for _, cell := range numbers {
+		v, ok := readAmount(cell)
+		if all := amounts(cell); !ok && len(all) == 1 { // "14700 (guess)"
+			v, ok = all[0], true
+		}
+		if !ok {
+			return one, false
+		}
+		one.values = append(one.values, v)
+	}
+	one.label = shown(label)
+	return one, len(numbers) == width-1
 }
 
 // table reads CSV. The first row is a header if no number stands in it behind the first column.
@@ -192,8 +228,17 @@ func table(text string) (names []string, rows []tableRow, err error) {
 		labels[name] = true
 	}
 	clear(labels)
+	var form error
 	for _, cells := range all {
 		one := tableRow{label: shown(cells[0])}
+		if len(cells) != width || slices.ContainsFunc(cells[1:], func(c string) bool { _, ok := readAmount(c); return !ok }) {
+			if clear, ok := loose(cells, width); ok {
+				if rows = append(rows, clear); form == nil {
+					form = misshapen{fmt.Errorf("the row %q has more than a name and its numbers. Put all words into the name, without a comma", strings.Join(cells, ","))}
+				}
+				continue
+			}
+		}
 		switch {
 		case len(cells) != width:
 			return nil, nil, fmt.Errorf("the row %q has %d cells in place of %d. Write numbers without commas, and a value in every cell", strings.Join(cells, ","), len(cells), width)
@@ -212,7 +257,7 @@ func table(text string) (names []string, rows []tableRow, err error) {
 		}
 		rows = append(rows, one)
 	}
-	return names, rows, nil
+	return names, rows, form
 }
 
 var thousands = regexp.MustCompile(`^\s*\p{Sc}?\s*[-−]?[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]+)?\s*(?:\p{Sc}|\pL+)?\s*$`)
@@ -261,7 +306,7 @@ func vouch(rows []tableRow, seen []core.Seen) error {
 	}
 	switch {
 	case len(missing) > 0:
-		return fmt.Errorf("nobody wrote or printed these numbers here: %s. Look them up with a tool first, then copy them as they stand there, without adding up or converting. If no tool has them, say in words that you don't know them. A guess is no number for a chart: if the person wants one, give it in words, and call it a guess%s", some(missing), converted)
+		return fmt.Errorf("a chart takes no guesses, and nobody wrote or printed these numbers here: %s. Look them up with a tool first, then copy them as they stand there, without adding up or converting. If no tool has them, say in words that you don't know them. If the person wants a guess, give it in words, and call it one%s", some(missing), converted)
 	case len(swapped) > 0:
 		return fmt.Errorf("these stand there beside another name or with another unit: %s. Copy each number from the line with its name", some(swapped))
 	}

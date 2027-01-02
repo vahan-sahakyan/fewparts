@@ -44,7 +44,7 @@ func TestChartNumbers(t *testing.T) {
 		"several numbers":         {[]string{"total used free\nMem: 3.7Gi 1.2Gi 2.5Gi\nSwap: 4.0Gi 0.1Gi 3.9Gi"}, "kind,used,free\nMem,1.2Gi,2.5Gi\nSwap,0.1Gi,3.9Gi", "", "T (GB)\nMem: used 1.2, free 2.5\nSwap: used 0.1, free 3.9"},
 		"line breaks in letters":  {[]string{"a 1\nb 2"}, `x,y\na,1\nb,2`, "", "T\na: 1\nb: 2"},
 		"tabs":                    {[]string{"a 1\nb 2"}, "x\ty\na\t1\nb\t2", "", "T\na: 1\nb: 2"},
-		"made up":                 {[]string{"draw how warm it was"}, "day,warm\nMon,61\nTue,58", "", "nobody wrote or printed these numbers here: 61, 58."},
+		"made up":                 {[]string{"draw how warm it was"}, "day,warm\nMon,61\nTue,58", "", "a chart takes no guesses, and nobody wrote or printed these numbers here: 61, 58."},
 		"one made up":             {[]string{"Mon 61"}, "day,warm\nMon,61\nTue,58", "", "here: 58."},
 		"added up":                {[]string{"a 1\nb 2"}, "x,y\na,1\nboth,3", "", "here: 3."},
 		"turned around":           {[]string{"a 10\nb 20"}, "x,y\na,20\nb,10", "", "beside another name or with another unit: 20 for a, 10 for b"},
@@ -79,6 +79,11 @@ func TestChartNumbers(t *testing.T) {
 		"and how it gets right":   {[]string{"a 76,000 km\nb 58,000 miles"}, "x,y\na,76000\nb,92800", "km", "92800 comes from 58,000 mi there. Don't convert: write 58,000 mi in that row"},
 		"miles called km":         {[]string{"a 76,000 km\nb 58,000 miles"}, "x,y\na,76000 km\nb,58000 km", "", "here: 58000 km."},
 		"length and weight":       {[]string{"a 5 mi\nb 3kg"}, "x,y\na,5mi\nb,3kg", "km", "different units"},
+		"a guess with a word":     {[]string{"a 13,200\nb 15,500"}, "x,y\na,13200\nb,15500\nc,guess,14700", "", "a chart takes no guesses, and nobody wrote or printed these numbers here: 14700."},
+		"a guess with a comma":    {[]string{"a 13,200\nb 15,500"}, "x,y\na,$13,200\nb,$15,500\nc,guess,$14,700", "", "here: $14,700."},
+		"a guess, and then why":   {[]string{"a 13,200\nb 15,500"}, "x,y\na,13200\nb,15500\nc,14700 (guess)", "", "here: 14700."},
+		"a guess behind":          {[]string{"a 1 2\nb 3 4"}, "x,y,z\na,1,2\nb,3,4\nc,8,9,guess", "", "here: 8, 9."},
+		"a word too many":         {[]string{"a 13,200\nb 15,500"}, "x,y\na,red,13200\nb,15500", "", "the row \"a,red,13200\" has more than a name and its numbers."},
 		"a date beside its value": {[]string{"2026-12-28 61\n2026-12-29 58"}, "day,warm\n2026-12-28,61\n2026-12-29,58", "", "T\n2026-12-28: 61\n2026-12-29: 58"},
 	} {
 		c := draws("bars", "T", tc.data, tc.unit)
@@ -105,7 +110,7 @@ func TestChartColumns(t *testing.T) {
 	for _, tc := range []struct {
 		tool, text, data, want string
 	}{
-		{"run", "a 15 500\nb 17 300", "x,y\na,15 500\nb,17 300", "nobody wrote or printed these numbers here: 15 500, 17 300."},
+		{"run", "a 15 500\nb 17 300", "x,y\na,15 500\nb,17 300", "a chart takes no guesses, and nobody wrote or printed these numbers here: 15 500, 17 300."},
 		{"run", "a 15 500\nb 17 300", "x,y\na,500\nb,300", "T\na: 500\nb: 300"},
 		{"run", "a 15 500 $\nb 17 300 $", "x,y\na,15500\nb,17300", "T ($)\na: 15,500\nb: 17,300"},
 		{"read", "> a 15 500\n> b 17 300", "x,y\na,15500\nb,17300", "T\na: 15,500\nb: 17,300"},
@@ -154,7 +159,7 @@ func TestChartOfMileage(t *testing.T) {
 		"1,76000\n2,58000\n3,43000":                          {ads, good},
 		"ad,km\n1,76,000 km\n2,58,000 miles\n3,43,000 miles": {ads, good},
 		"3245524,76000 km\n3243607,58000 mi":                 {ads, "Mileage (km)\n3245524: 76,000\n3243607: 93,342\nConverted from miles: 58,000 mi = 93,342 km."},
-		"1,76000\n2,93342\n3,69202":                          {ads, "nobody wrote or printed these numbers here: 93342, 69202. "},
+		"1,76000\n2,93342\n3,69202":                          {ads, "a chart takes no guesses, and nobody wrote or printed these numbers here: 93342, 69202. "},
 		"Lada,76000\nVolga,58000":                            {list, "Mileage (km)\nLada: 76,000\nVolga: 93,342\nConverted from miles: 58,000 mi = 93,342 km."},
 		"Lada,58000\nVolga,76000":                            {list, "these stand there beside another name or with another unit: 58000 for Lada, 76000 for Volga"},
 		"Volga,43000\nLada,76000":                            {list, "these stand there beside another name or with another unit: 43000 for Volga"}, // of the Niva, which isn't in the chart

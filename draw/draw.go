@@ -36,12 +36,16 @@ var (
 // PNG draws it.
 func PNG(c core.Chart) ([]byte, error) {
 	c.Names, c.Rows = slices.Clone(c.Names), slices.Clone(c.Rows)
-	texts := []*string{&c.Title, &c.Unit, &c.Note}
+	texts := []*string{&c.Title, &c.Unit}
 	for i := range c.Names {
 		texts = append(texts, &c.Names[i])
 	}
 	for i := range c.Rows {
 		texts = append(texts, &c.Rows[i].Label)
+	}
+	notes := strings.Split(c.Note, "\n")
+	for i := range notes {
+		texts = append(texts, &notes[i])
 	}
 	for _, t := range texts {
 		var err error
@@ -49,6 +53,7 @@ func PNG(c core.Chart) ([]byte, error) {
 			return nil, err
 		}
 	}
+	c.Note = strings.Join(notes, "\n")
 	if len(c.Rows) < 2 || len(c.Names) == 0 || len(c.Names) > len(series) {
 		return nil, errors.New("draw: no chart has this form")
 	}
@@ -98,9 +103,11 @@ func page(p *canvas, c core.Chart, end *float64) {
 	}
 	if c.Note != "" {
 		y += 6
-		for _, l := range wrap(c.Note, regular, 11, width-2*edge, 10) {
-			y += 15
-			p.text(l, edge, y-4, regular, 11, gray)
+		for line := range strings.Lines(c.Note) {
+			for _, l := range wrap(line, regular, 11, width-2*edge, 10) {
+				y += 15
+				p.text(l, edge, y-4, regular, 11, gray)
+			}
 		}
 	}
 	*end = y + 14

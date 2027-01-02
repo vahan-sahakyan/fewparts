@@ -52,23 +52,19 @@ func (t Chart) Run(_ context.Context, c core.Call) (core.Outcome, error) {
 	if c.By != core.ByModel {
 		return core.Outcome{Text: chart.Words(), Final: true, Chart: &chart}, nil
 	}
-	return core.Outcome{Text: "It is done. The person sees the chart below your answer. Say in a sentence what it shows, and don't list the numbers again." + tells(chart), Chart: &chart}, nil
+	return core.Outcome{Text: "It is done. The person sees the chart below your answer. Say in a sentence what it is about. Don't list the numbers again, and don't compare them: below the chart, the program has written this for the person: " + chart.Note, Chart: &chart}, nil
 }
 
-// tells is what a model easily gets wrong about a chart: it compares badly.
-func tells(c core.Chart) (text string) {
+// outermost says which value is the highest and which the lowest, for each column. A model that compares gets that wrong, also
+// if it was told. So it stands below the chart, from the program.
+func outermost(c core.Chart) string {
+	var lines []string
 	for i, name := range c.Names {
 		most, least := c.Rows[0].Values[i], c.Rows[0].Values[i]
 		for _, r := range c.Rows {
 			most, least = max(most, r.Values[i]), min(least, r.Values[i])
 		}
-		if name != "" && len(c.Names) > 1 {
-			text += " In " + name + ":"
-		}
-		if most == least {
-			text += " All are the same."
-			continue
-		}
+		number := func(value float64) string { return strings.TrimSpace(core.Number(value) + " " + c.Unit) }
 		with := func(value float64) string {
 			var all []string
 			for _, r := range c.Rows {
@@ -76,14 +72,18 @@ func tells(c core.Chart) (text string) {
 					all = append(all, r.Label)
 				}
 			}
-			return some(all) + " (" + strings.TrimSpace(core.Number(value)+" "+c.Unit) + ")"
+			return some(all) + " (" + number(value) + ")"
 		}
-		text += " The highest is " + with(most) + ", and the lowest is " + with(least) + "."
+		line := "Highest: " + with(most) + ". Lowest: " + with(least) + "."
+		if most == least {
+			line = "All are the same: " + number(most) + "."
+		}
+		if len(c.Names) > 1 {
+			line = name + " - " + line
+		}
+		lines = append(lines, line)
 	}
-	if c.Note != "" {
-		text += " Below the chart stands: " + c.Note
-	}
-	return text
+	return strings.Join(lines, "\n")
 }
 
 // chart reads a call. What the person types behind the slash is only the data.
@@ -122,12 +122,12 @@ func (Chart) chart(c core.Call) (chart core.Chart, err error) {
 			return chart, err
 		}
 	}
-	before := make([][]amount, len(rows))
+	miles, before := "", make([][]amount, len(rows))
 	for i, r := range rows {
 		before[i] = append(before[i], r.values...)
 	}
 	if chart.Unit, err = oneUnit(rows, unitName(strings.TrimSpace(args.Unit))); err == nil && chart.Unit == "km" {
-		chart.Note = fromMiles(before)
+		miles = fromMiles(before)
 	}
 	for _, r := range rows {
 		row := core.Row{Label: r.label}
@@ -136,6 +136,7 @@ func (Chart) chart(c core.Call) (chart core.Chart, err error) {
 		}
 		chart.Rows = append(chart.Rows, row)
 	}
+	chart.Note = strings.TrimSpace(outermost(chart) + "\n" + miles)
 	return chart, err
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -99,7 +100,7 @@ func TestChartNumbers(t *testing.T) {
 			continue
 		}
 		o, err := Chart{}.Run(t.Context(), c)
-		if err != nil || o.Chart == nil || o.Chart.Words() != tc.want {
+		if err != nil || o.Chart == nil || unmarked(*o.Chart) != tc.want {
 			t.Errorf("%s: got %+v, %v, want %q", name, o.Chart, err, tc.want)
 		}
 	}
@@ -118,7 +119,7 @@ func TestChartColumns(t *testing.T) {
 		c := draws("bars", "T", tc.data, "")
 		c.Seen = []core.Seen{{Text: tc.text, Tool: tc.tool}}
 		chart, err := Chart{}.chart(c)
-		got := chart.Words()
+		got := unmarked(chart)
 		if err != nil {
 			got = err.Error()
 		}
@@ -138,7 +139,7 @@ func TestChartOfAds(t *testing.T) {
 	for _, data := range []string{"3245524,13200$\n3243607,15500$", "3245524,13200\n3243607,15500", "3245524,13 200 $\n3243607,15 500 $", "ad,price\n3245524,$13,200\n3243607,$15,500"} {
 		c := draws("bars", "Prices", data, "")
 		c.Seen = []core.Seen{{Text: "read cars.example/offer/3245524 and cars.example/offer/3243607"}, ad("3245524", "13 200 $", "$13,200", "5 010 000 ֏ • €11,900"), ad("3243607", "15 500 $", "$15,500", "5 880 000 ֏ • €14,000")}
-		if chart, err := (Chart{}).chart(c); err != nil || chart.Words() != "Prices ($)\n3245524: 13,200\n3243607: 15,500" {
+		if chart, err := (Chart{}).chart(c); err != nil || unmarked(chart) != "Prices ($)\n3245524: 13,200\n3243607: 15,500" {
 			t.Errorf("%q: got %q, %v", data, chart.Words(), err)
 		}
 	}
@@ -167,7 +168,7 @@ func TestChartOfMileage(t *testing.T) {
 		c := draws("bars", "Mileage", data, "km")
 		c.Seen = tc.seen
 		chart, err := (Chart{}).chart(c)
-		got := chart.Words()
+		got := unmarked(chart)
 		if err != nil {
 			got = err.Error()
 		}
@@ -177,22 +178,27 @@ func TestChartOfMileage(t *testing.T) {
 	}
 }
 
-// The model hears which value is the highest and which the lowest, because it gets that wrong by itself.
-func TestChartTells(t *testing.T) {
+// The program says which value is the highest and which the lowest, because a model gets that wrong, also if it was told.
+func TestChartEnds(t *testing.T) {
 	for data, want := range map[string]string{
-		"a,76000\nb,93342\nc,69202": " The highest is b (93,342 km), and the lowest is c (69,202 km).",
-		"a,5\nb,-3\nc,5":            " The highest is a, c (5 km), and the lowest is b (-3 km).",
-		"a,5\nb,5":                  " All are the same.",
-		"x,in,out\na,1,9\nb,2,8":    " In in: The highest is b (2 km), and the lowest is a (1 km). In out: The highest is a (9 km), and the lowest is b (8 km).",
-		"a,5 km\nb,10 miles":        " The highest is b (16.1 km), and the lowest is a (5 km). Below the chart stands: Converted from miles: 10 mi = 16.1 km.",
+		"a,76000\nb,93342\nc,69202": "Highest: b (93,342 km). Lowest: c (69,202 km).",
+		"a,5\nb,-3\nc,5":            "Highest: a, c (5 km). Lowest: b (-3 km).",
+		"a,5\nb,5":                  "All are the same: 5 km.",
+		"x,in,out\na,1,9\nb,2,8":    "in - Highest: b (2 km). Lowest: a (1 km).\nout - Highest: a (9 km). Lowest: b (8 km).",
+		"a,5 km\nb,10 miles":        "Highest: b (16.1 km). Lowest: a (5 km).\nConverted from miles: 10 mi = 16.1 km.",
 	} {
 		c := draws("bars", "T", data, "km")
 		c.Seen = []core.Seen{{Text: strings.ReplaceAll(data, ",", " ")}}
-		if o := coretest.Tool(t, Chart{}, c); !strings.HasSuffix(o.Text, "list the numbers again."+want) {
-			t.Errorf("%q: got %q, want %q", data, o.Text, want)
+		if o := coretest.Tool(t, Chart{}, c); o.Chart.Note != want || !strings.HasSuffix(o.Chart.Words(), "\n"+want) || !strings.HasSuffix(o.Text, "don't compare them: below the chart, the program has written this for the person: "+want) {
+			t.Errorf("%q: got %q and %q, want %q", data, o.Chart.Note, o.Text, want)
 		}
 	}
 }
+
+// unmarked is a chart in words without that line.
+func unmarked(c core.Chart) string { return endsLine.ReplaceAllString(c.Words(), "") }
+
+var endsLine = regexp.MustCompile(`\n(?:[^\n]* - )?(?:Highest|All are the same): .*`)
 
 func many(n int) (text string) {
 	for i := range n {
@@ -208,7 +214,7 @@ func TestChartTool(t *testing.T) {
 		t.Errorf("got %+v", o)
 	}
 	// What the person types is theirs, so nothing has to vouch for it.
-	if o := coretest.Tool(t, Chart{}, core.Call{Text: "Mon,10\nTue,20"}); o.Text != "Chart\nMon: 10\nTue: 20" || !o.Final {
+	if o := coretest.Tool(t, Chart{}, core.Call{Text: "Mon,10\nTue,20"}); o.Text != "Chart\nMon: 10\nTue: 20\nHighest: Tue (20). Lowest: Mon (10)." || !o.Final {
 		t.Errorf("got %+v", o)
 	}
 }
@@ -241,7 +247,7 @@ func TestChartOfOutput(t *testing.T) {
 	}
 	a := look("2.0G\tfilms\n500M\tmusic\n")
 	got := plays(a, wants("du -sh *"), chart("x,size\nfilms,2.0G\nmusic,500M"), says("Films take the most."))
-	const words = "Big things (GB)\nfilms: 2\nmusic: 0.49"
+	const words = "Big things (GB)\nfilms: 2\nmusic: 0.49\nHighest: films (2 GB). Lowest: music (0.49 GB)."
 	if want := "Films take the most.\n\nFrom /run:\n$ du -sh *\n2.0G    films\n500M    music\n\n" + words; got.Text != want {
 		t.Errorf("got %q, want %q", got.Text, want)
 	}

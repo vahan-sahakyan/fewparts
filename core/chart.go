@@ -15,7 +15,7 @@ type Chart struct {
 	Line  bool   // the rows are steps in time, in their order. Otherwise they are things to compare, and get bars
 	Names []string
 	Rows  []Row  // each one has as many values as there are Names
-	Note  string // stands below it, if the program changed something about the numbers
+	Note  string // stands below it, in lines: what the program says about the numbers
 }
 
 type Row struct {

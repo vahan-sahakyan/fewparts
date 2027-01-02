@@ -34,7 +34,7 @@ var charts = map[string]core.Chart{
 	"crowded":  {Title: "Nearly the same", Names: []string{"a", "b", "c", "d"}, Line: true, Rows: rows([]string{"2026-12-28", "2026-12-29", "2026-12-30"}, []float64{50, 51, 52}, []float64{50, 52, 52}, []float64{49, 50, 51}, []float64{20, 22, 25})},
 	"flat":     {Title: "Nothing happens", Names: []string{""}, Line: true, Rows: rows(days, []float64{0, 0, 0, 0, 0, 0, 0})},
 	"nothing":  {Title: "Nothing at all", Names: []string{""}, Rows: rows(days, []float64{0, 0, 0, 0, 0, 0, 0})},
-	"miles":    {Title: "Mileage", Unit: "km", Names: []string{""}, Rows: rows([]string{"1", "2", "3"}, []float64{76000, 93342, 69202}), Note: "Converted from miles: 58,000 mi = 93,342 km, 43,000 mi = 69,202 km."},
+	"miles":    {Title: "Mileage", Unit: "km", Names: []string{""}, Rows: rows([]string{"1", "2", "3"}, []float64{76000, 93342, 69202}), Note: "Highest: 2 (93,342 km). Lowest: 3 (69,202 km).\nConverted from miles: 58,000 mi = 93,342 km, 43,000 mi = 69,202 km."},
 	"millions": {Title: "Запросы по месяцам 📈", Names: []string{""}, Line: true, Rows: rows([]string{"Oct", "Nov", "Dec"}, []float64{1200000, 2450000, 1900000})},
 }
 

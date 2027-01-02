@@ -421,7 +421,7 @@ func TestChart(t *testing.T) {
 	for _, step := range []struct {
 		write, want string
 		trouble     func(http.ResponseWriter, string) (bool, bool)
-	}{{"/chart a,1\nb,2", "picture: a", nil}, {"/chart ա,1\nb,2", "Chart\nա: 1\nb: 2", nil}, {"/chart a,1\nb,2", "Chart\na: 1\nb: 2", refuse}} {
+	}{{"/chart a,1\nb,2", "picture: a", nil}, {"/chart ա,1\nb,2", "Chart\nա: 1\nb: 2\nHighest: b (2). Lowest: ա (1).", nil}, {"/chart a,1\nb,2", "Chart\na: 1\nb: 2\nHighest: b (2). Lowest: a (1).", refuse}} {
 		before := len(f.replies())
 		f.setTrouble(step.trouble)
 		f.write(step.write)

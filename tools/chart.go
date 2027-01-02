@@ -52,14 +52,38 @@ func (t Chart) Run(_ context.Context, c core.Call) (core.Outcome, error) {
 	if c.By != core.ByModel {
 		return core.Outcome{Text: chart.Words(), Final: true, Chart: &chart}, nil
 	}
-	return core.Outcome{Text: "It is done. The person sees the chart below your answer. Say in a sentence what it shows, and don't list the numbers again." + tells(chart.Note), Chart: &chart}, nil
+	return core.Outcome{Text: "It is done. The person sees the chart below your answer. Say in a sentence what it shows, and don't list the numbers again." + tells(chart), Chart: &chart}, nil
 }
 
-func tells(note string) string {
-	if note == "" {
-		return ""
+// tells is what a model easily gets wrong about a chart: it compares badly.
+func tells(c core.Chart) (text string) {
+	for i, name := range c.Names {
+		most, least := c.Rows[0].Values[i], c.Rows[0].Values[i]
+		for _, r := range c.Rows {
+			most, least = max(most, r.Values[i]), min(least, r.Values[i])
+		}
+		if name != "" && len(c.Names) > 1 {
+			text += " In " + name + ":"
+		}
+		if most == least {
+			text += " All are the same."
+			continue
+		}
+		with := func(value float64) string {
+			var all []string
+			for _, r := range c.Rows {
+				if r.Values[i] == value {
+					all = append(all, r.Label)
+				}
+			}
+			return some(all) + " (" + strings.TrimSpace(core.Number(value)+" "+c.Unit) + ")"
+		}
+		text += " The highest is " + with(most) + ", and the lowest is " + with(least) + "."
 	}
-	return " Below the chart stands: " + note
+	if c.Note != "" {
+		text += " Below the chart stands: " + c.Note
+	}
+	return text
 }
 
 // chart reads a call. What the person types behind the slash is only the data.

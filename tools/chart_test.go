@@ -172,6 +172,23 @@ func TestChartOfMileage(t *testing.T) {
 	}
 }
 
+// The model hears which value is the highest and which the lowest, because it gets that wrong by itself.
+func TestChartTells(t *testing.T) {
+	for data, want := range map[string]string{
+		"a,76000\nb,93342\nc,69202": " The highest is b (93,342 km), and the lowest is c (69,202 km).",
+		"a,5\nb,-3\nc,5":            " The highest is a, c (5 km), and the lowest is b (-3 km).",
+		"a,5\nb,5":                  " All are the same.",
+		"x,in,out\na,1,9\nb,2,8":    " In in: The highest is b (2 km), and the lowest is a (1 km). In out: The highest is a (9 km), and the lowest is b (8 km).",
+		"a,5 km\nb,10 miles":        " The highest is b (16.1 km), and the lowest is a (5 km). Below the chart stands: Converted from miles: 10 mi = 16.1 km.",
+	} {
+		c := draws("bars", "T", data, "km")
+		c.Seen = []core.Seen{{Text: strings.ReplaceAll(data, ",", " ")}}
+		if o := coretest.Tool(t, Chart{}, c); !strings.HasSuffix(o.Text, "list the numbers again."+want) {
+			t.Errorf("%q: got %q, want %q", data, o.Text, want)
+		}
+	}
+}
+
 func many(n int) (text string) {
 	for i := range n {
 		text += fmt.Sprintf("\nr%d,%d", i, i)
@@ -182,7 +199,7 @@ func many(n int) (text string) {
 func TestChartTool(t *testing.T) {
 	c := draws("line", "Steps", "day,steps\nMon,10\nTue,20", "")
 	c.Seen = []core.Seen{{Text: "Mon 10, Tue 20"}}
-	if o := coretest.Tool(t, Chart{}, c); !o.Chart.Line || strings.Contains(o.Text, "20") {
+	if o := coretest.Tool(t, Chart{}, c); !o.Chart.Line || strings.Contains(o.Text, "Mon: 10") {
 		t.Errorf("got %+v", o)
 	}
 	// What the person types is theirs, so nothing has to vouch for it.
